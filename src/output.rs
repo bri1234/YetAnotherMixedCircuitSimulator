@@ -48,6 +48,7 @@ pub struct Output {
     pub time: Option<f64>,
     pub diagnostics: Vec<Value>,
     pending: usize,
+    compressor: Option<Compression>,
 }
 impl Output {
     /// Create the output set only in an empty directory.
@@ -84,12 +85,18 @@ impl Output {
             time: None,
             diagnostics: vec![],
             pending: 0,
+            compressor: if o["sampling"] == "compressed" {
+                Some(Compression::new(job)?)
+            } else {
+                None
+            },
         };
         out.flush()?;
         Ok(out)
     }
     /// Flush both streams before advancing the metadata watermark.
     pub fn flush(&mut self) -> Result<()> {
+        self.corner()?;
         self.analog.flush()?;
         self.digital.flush()?;
         self.pending = 0;
@@ -98,6 +105,27 @@ impl Output {
     }
     /// Serialize an accepted analog sample in SI units.
     pub fn sample(&mut self, t: f64, values: &[f64]) -> Result<()> {
+        if let Some(c) = &mut self.compressor {
+            if let Some((t, row)) = c.push(t, values) {
+                self.write_row(t, &row)?;
+            }
+            return Ok(());
+        }
+        self.write_row(t, values)
+    }
+    /// Keep the last accepted sample before a source or switch discontinuity.
+    pub fn corner(&mut self) -> Result<()> {
+        if let Some(c) = &mut self.compressor {
+            let last = c.last.take();
+            c.anchor = None;
+            if let Some((t, row)) = last {
+                self.write_row(t, &row)?
+            }
+        }
+        Ok(())
+    }
+    /// Write one retained row to the CSV stream.
+    fn write_row(&mut self, t: f64, values: &[f64]) -> Result<()> {
         if values.is_empty() {
             return Ok(());
         }
@@ -168,5 +196,63 @@ impl Output {
         writeln!(self.log, "{status} at {:?} s", self.time)?;
         self.meta["status"] = json!(status);
         save(&self.dir, "metadata.json", &self.meta)
+    }
+}
+/// Streaming slope bounds from the most recent emitted point.
+struct Compression {
+    tolerance: Vec<f64>,
+    bounds: Vec<(f64, f64)>,
+    anchor: Option<(f64, Vec<f64>)>,
+    last: Option<(f64, Vec<f64>)>,
+}
+impl Compression {
+    /// Derive absolute bounds for each requested unit.
+    fn new(job: &Job) -> Result<Self> {
+        let o = &job.spec["output"];
+        let volts = crate::input::positive(&o["voltage_error"], "V")?;
+        let amps = crate::input::positive(&o["current_error"], "A")?;
+        Ok(Self {
+            tolerance: job
+                .analog
+                .iter()
+                .map(|s| if s.starts_with('V') { volts } else { amps })
+                .collect(),
+            bounds: vec![(f64::NEG_INFINITY, f64::INFINITY); job.analog.len()],
+            anchor: None,
+            last: None,
+        })
+    }
+    /// Retain the previous row when a new endpoint leaves any feasible slope interval.
+    fn push(&mut self, t: f64, row: &[f64]) -> Option<(f64, Vec<f64>)> {
+        let Some((base, start)) = &self.anchor else {
+            self.bounds.fill((f64::NEG_INFINITY, f64::INFINITY));
+            self.anchor = Some((t, row.to_vec()));
+            return self.anchor.clone();
+        };
+        let keep = row
+            .iter()
+            .zip(start)
+            .zip(&self.bounds)
+            .any(|((&v, &x), &(lo, hi))| {
+                let slope = (v - x) / (t - base);
+                slope < lo || slope > hi
+            });
+        let emitted = if keep {
+            self.anchor = self.last.take();
+            self.bounds.fill((f64::NEG_INFINITY, f64::INFINITY));
+            self.anchor.clone()
+        } else {
+            None
+        };
+        let (base, start) = self.anchor.as_ref().unwrap();
+        for (i, &v) in row.iter().enumerate() {
+            let diff = v - start[i];
+            let e = self.tolerance[i];
+            let (lo, hi) = &mut self.bounds[i];
+            *lo = lo.max((diff - e) / (t - base));
+            *hi = hi.min((diff + e) / (t - base));
+        }
+        self.last = Some((t, row.to_vec()));
+        emitted
     }
 }

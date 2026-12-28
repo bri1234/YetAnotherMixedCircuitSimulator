@@ -243,3 +243,51 @@ fn comparator() {
     let path = execute(&job, true);
     assert!((4.4..4.6).contains(&samples(&path)[0][1]));
 }
+
+/// Check variable-step BDF2 and the reconstruction envelope at every accepted point.
+#[test]
+fn compression_and_bdf() {
+    let mut job = project("rc");
+    job.interval = None;
+    job.spec["analysis"]["method"] = json!("bdf2");
+    let raw = samples(&execute(&job, true));
+    let err = raw
+        .iter()
+        .map(|r| (r[2] - 5. * (1. - (-1000. * r[0]).exp())).abs())
+        .fold(0., f64::max);
+    job.spec["output"] = json!({"sampling":"compressed","format":"csv","analog":job.analog,"digital":[],"voltage_error":"1 mV","current_error":"1 uA"});
+    let compact = samples(&execute(&job, true));
+    println!(
+        "BDF2 max error {err} V, {} -> {} points",
+        raw.len(),
+        compact.len()
+    );
+    assert!(err < 0.005);
+    assert!(compact.len() < raw.len());
+    assert_eq!(compact.last(), raw.last());
+    for r in raw {
+        let i = compact.partition_point(|v| v[0] < r[0]).max(1);
+        let (a, b) = (&compact[i - 1], &compact[i]);
+        let f = (r[0] - a[0]) / (b[0] - a[0]);
+        for j in 1..4 {
+            assert!((r[j] - a[j] - f * (b[j] - a[j])).abs() <= if j == 3 { 1e-6 } else { 1e-3 });
+        }
+    }
+}
+/// Check a loaded n-channel switch and a single-pole amplifier.
+#[test]
+fn active_devices() {
+    let mut job = project("counter");
+    let parts = job.circuit["components"].as_array_mut().unwrap();
+    parts.truncate(1);
+    parts.push(json!({"id":"U","model":"NMOS_demo","pins":{"G":"v5","S":"0","D":"y"}}));
+    parts.push(json!({"id":"R","kind":"resistor","pins":{"p":"v5","n":"y"},"value":"1 kOhm"}));
+    job.digital.clear();
+    job.analog = vec!["V(y)".to_string()];
+    job.stop = 1e-8;
+    assert!((0.01..0.2).contains(&samples(&execute(&job, true))[0][1]));
+    job.circuit["components"][1] =
+        json!({"id":"U","model":"OP_demo","pins":{"P":"v5","N":"0","VCC":"v5","GND":"0","Y":"y"}});
+    job.circuit["components"][2]["pins"] = json!({"p":"y","n":"0"});
+    assert!((4.4..4.6).contains(&samples(&execute(&job, true))[0][1]));
+}

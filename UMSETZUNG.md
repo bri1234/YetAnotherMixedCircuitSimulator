@@ -33,3 +33,12 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.json ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.json bleibt erhalten.
 - KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Hierarchische Netze und 74HC00-Gehäuse wurden mit synthetischem XML geprüft. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
 - Aktuell sind R, C, V und I mit zwei Pins, DC-Quellen sowie 74HC00 und 74LS00 vorgesehen. Zuordnung über Referenzpräfix bzw. Wert. Andere Modelle erfordern manuelle Zuordnung oder eine Erweiterung des Importers. Beim Aktualisieren werden Änderungen pro Referenz und entfernte Spannungsmessungen geprüft. Individuelle Modellzuordnungen und eine interaktive Konfliktauflösung stehen noch aus.
+
+## M6 – Skalierung und Vergleich
+
+- Unter 64 Unbekannten rechnet die dichte Matrix, ab 64 mit dünnbesetzten Zeilen. Der Leitertest vergleicht beide Wege. Die Grenze ist eine erste Annahme. Der Zeilensolver hat noch keine optimierte Füllungsreduktion.
+- RC-Vergleich (1 kΩ, 1 µF, 5 V, ungeladen, 5 ms). Maximale Abweichungen zur Exponentialfunktion auf dem jeweiligen Ausgaberaster, kein Geschwindigkeitsvergleich.
+  - Backward Euler mit Schrittverdopplung, 501 Rasterpunkte, 2,0832 mV.
+  - BDF2 mit Euler-Start, 138 adaptive Werte, 0,20094 mV. Kompression auf 65 Werte. Die Rekonstruktion aller gespeicherten Kanäle liegt an den ursprünglichen Zeitpunkten innerhalb 1 mV und 1 µA.
+  - ngspice 46 aus KiCad 10.0.3, 114 Werte, 0,36061 mV. Aufruf unter Windows mit `python tools/compare_rc.py target/debug/yacs.exe "C:\Program Files\KiCad\10.0\bin\ngspice.dll"`. Die DLL meldete eine fehlende spinit-Datei. Der einfache RC-Lauf ohne externe Modelle war erfolgreich.
+- Die absichtlich schwebende Schaltung, das ausgeschöpfte Schrittbudget und die Nullzeitschleife enden kontrolliert mit Fehler. NMOS und OPV sind vereinfachte Makromodelle. Es fehlen Originalschaltungen des Anwenders, belastbare Laufzeitmessungen und ein Vergleich der gemischten Modelle mit XSPICE. Aus dem RC-Test folgt keine allgemeine Stabilitätsaussage.

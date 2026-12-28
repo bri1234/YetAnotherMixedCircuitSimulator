@@ -33,10 +33,7 @@ impl Limits {
             min <= first && first <= job.max_step,
             "min_step <= initial_step <= max_step required"
         );
-        ensure!(
-            a["method"] == "backward_euler",
-            "UNSUPPORTED_FEATURE: integration method"
-        );
+
         let tol = |key: &str, unit: &str, default| {
             if s[key].is_null() {
                 Ok(default)
@@ -115,15 +112,13 @@ impl Grid {
 /// Integrate with step doubling, respecting source boundaries and user budgets.
 pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
     let lim = Limits::new(job)?;
-    ensure!(
-        text(&job.spec["output"]["sampling"]) != "compressed",
-        "UNSUPPORTED_FEATURE: compression"
-    );
+    let bdf = text(&job.spec["analysis"]["method"]) == "bdf2";
     let mut t = 0.;
     let mut h = lim.first;
     let zero = vec![0.; net.names.len()];
     let mut x = net.implicit(
         Step {
+            history: None,
             time: 0.,
             h: 0.,
             prev: &zero,
@@ -145,6 +140,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
         );
         x = net.implicit(
             Step {
+                history: None,
                 time: 0.,
                 h: 0.,
                 prev: &x,
@@ -163,6 +159,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
         index: 1,
         prev: initial,
     };
+    let mut history: Option<(f64, Vec<f64>)> = None;
     let mut retries = 0;
     while t < job.stop {
         ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED: interrupted");
@@ -178,12 +175,26 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
         };
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
-        let mut solve =
-            |time, h, prev: &[f64]| net.implicit(Step { time, h, prev }, &lim, &mut out.stats);
+        let old = history
+            .as_ref()
+            .filter(|(dt, _)| h <= 2. * dt)
+            .map(|(dt, state)| (*dt, state.as_slice()));
+        let mut solve = |time, h, prev: &[f64], history: Option<(f64, &[f64])>| {
+            net.implicit(
+                Step {
+                    time,
+                    h,
+                    prev,
+                    history,
+                },
+                &lim,
+                &mut out.stats,
+            )
+        };
         let trial = (|| -> Result<_> {
-            let full = solve(end, h, &x)?;
-            let mid = solve(t + h / 2., h / 2., &x)?;
-            let fine = solve(end, h / 2., &mid)?;
+            let full = solve(end, h, &x, old)?;
+            let mid = solve(t + h / 2., h / 2., &x, old)?;
+            let fine = solve(end, h / 2., &mid, old.map(|_| (h / 2., x.as_slice())))?;
             let a = net.crossing(&digital, &x, &mid);
             let b = net.crossing(&digital, &mid, &fine);
             let fraction = if a < 1. {
@@ -215,7 +226,13 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
             out.stats.rejected += 1;
             continue;
         }
-        let factor = (0.9 / error.sqrt()).clamp(0.2, 2.);
+        let factor = (0.9
+            / if old.is_some() {
+                error.cbrt()
+            } else {
+                error.sqrt()
+            })
+        .clamp(0.2, 2.);
         if error > 1. {
             out.stats.rejected += 1;
             retries += 1;
@@ -230,7 +247,15 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
             t = end;
             net.sense(&mut digital, &x, Some(&old));
             digital.settle(t, false, lim.delta, job, out)?;
-            net.drive(t, &digital)?;
+            let switched = net.drive(t, &digital)?;
+            history = if bdf && !switched && t < boundary {
+                Some((h, old))
+            } else {
+                None
+            };
+            if t == boundary || switched {
+                out.corner()?
+            }
             grid.push(job, out, t, net.sample(job, &x, t)?)?;
         }
         h = (h * factor).clamp(lim.min, job.max_step);

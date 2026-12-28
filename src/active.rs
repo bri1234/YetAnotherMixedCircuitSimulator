@@ -10,6 +10,12 @@ use serde_json::Value;
 
 /// Nonlinear current models with explicit terminal order.
 pub enum Active {
+    Mos {
+        pins: [usize; 3],
+        threshold: f64,
+        beta: f64,
+        body: Curve,
+    },
     Npn {
         pins: [usize; 3],
         curve: Curve,
@@ -49,6 +55,12 @@ impl Active {
         let pin = |net: &mut Analog, k: &str| net.node(text(&c["pins"][k]));
         let val = |key: &str| m[key].as_f64().context("missing model parameter");
         Ok(match text(&m["kind"]) {
+            "nmos" => Self::Mos {
+                pins: ["D", "G", "S"].map(|k| pin(net, k)),
+                threshold: crate::input::si(&m["threshold"], "V")?,
+                beta: val("beta")?,
+                body: Curve::parse(&m["body"], "A", true, true)?,
+            },
             "npn" => Self::Npn {
                 pins: ["C", "B", "E"].map(|k| pin(net, k)),
                 curve: Curve::parse(&m["junction"], "A", true, true)?,
@@ -74,6 +86,29 @@ impl Active {
     /// Evaluate collector/base/emitter or output return paths and their Jacobians.
     fn flows(&self, x: &[f64]) -> Vec<Flow> {
         match self {
+            Self::Mos {
+                pins: [d, g, s],
+                threshold,
+                beta,
+                body,
+            } => {
+                let (a, b, sign) = if x[*d] >= x[*s] {
+                    (*d, *s, 1.)
+                } else {
+                    (*s, *d, -1.)
+                };
+                let over = (x[*g] - x[b] - threshold).max(0.);
+                let drop = (x[a] - x[b]).min(over);
+                let (diode, gd) = body.at(x[*s] - x[*d]);
+                let gm = sign * beta * drop;
+                let go = sign * beta * (over - drop);
+                vec![Flow {
+                    from: *d,
+                    to: *s,
+                    current: sign * beta * drop * (over - 0.5 * drop) - diode,
+                    gradient: vec![(*g, gm), (a, go), (b, -gm - go), (*d, gd), (*s, -gd)],
+                }]
+            }
             Self::Npn {
                 pins: [c, b, e],
                 curve,
@@ -137,11 +172,11 @@ impl Active {
             ..
         } = self
         {
-            let h = if step.h > 0. { tau / step.h } else { 0. };
+            let h = tau * step.weights().0;
             m.0[*k][*k] = 1. + h;
             m.0[*k][*p] -= gain;
             m.0[*k][*n] += gain;
-            m.0[*k][x.len()] = h * step.prev[*k];
+            m.0[*k][x.len()] = -tau * step.prior(|v| v[*k]);
         }
         for flow in self.flows(x) {
             flow.stamp(m, x)
@@ -151,6 +186,11 @@ impl Active {
     pub fn probe(&self, x: &[f64], pin: &str) -> f64 {
         let f = self.flows(x);
         match self {
+            Self::Mos { .. } => match pin {
+                "G" => 0.,
+                "D" => f[0].current,
+                _ => -f[0].current,
+            },
             Self::Npn { .. } => match pin {
                 "C" => f[0].current,
                 "E" => f[1].current,

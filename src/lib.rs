@@ -53,6 +53,7 @@ mod tests {
             net.sample(
                 &job,
                 &net.solve(analog::Step {
+                    history: None,
                     time: 0.,
                     h: 0.,
                     prev: &vec![0.; net.names.len()]

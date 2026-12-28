@@ -161,6 +161,77 @@
       "gain": 100,
       "resistance": "100 Ohm",
       "current_limit": "25 mA"
+    },
+    "NMOS_demo": {
+      "kind": "nmos",
+      "pins": [
+        "D",
+        "G",
+        "S"
+      ],
+      "source": "illustrative",
+      "threshold": "1 V",
+      "beta": 0.02,
+      "body": {
+        "interpolation": "pchip",
+        "units": [
+          "V",
+          "uA"
+        ],
+        "points": [
+          [
+            -5,
+            -0.01
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0.4,
+            1
+          ],
+          [
+            0.5,
+            10
+          ],
+          [
+            0.6,
+            500
+          ],
+          [
+            0.7,
+            10000
+          ],
+          [
+            0.8,
+            100000
+          ]
+        ],
+        "extrapolation": {
+          "lower": "tangent",
+          "upper": "tangent"
+        },
+        "constraints": [
+          "nondecreasing",
+          "passive"
+        ]
+      }
+    },
+    "OP_demo": {
+      "kind": "opamp",
+      "source": "illustrative",
+      "pins": [
+        "P",
+        "N",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "gain": 100,
+      "resistance": "100 Ohm",
+      "current_limit": "25 mA",
+      "tau": "1 us"
     }
   }
 }

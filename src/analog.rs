@@ -49,6 +49,30 @@ pub struct Step<'a> {
     pub time: f64,
     pub h: f64,
     pub prev: &'a [f64],
+    pub history: Option<(f64, &'a [f64])>,
+}
+impl Step<'_> {
+    /// Coefficients of the variable-step backward derivative on current and two prior states.
+    pub fn weights(&self) -> (f64, f64, f64) {
+        if self.h == 0. {
+            return (0., 0., 0.);
+        }
+        if let Some((last, _)) = self.history {
+            let r = self.h / last;
+            (
+                (1. + 2. * r) / ((1. + r) * self.h),
+                -(1. + r) / self.h,
+                r * r / ((1. + r) * self.h),
+            )
+        } else {
+            (1. / self.h, -1. / self.h, 0.)
+        }
+    }
+    /// Accumulated derivative contribution from accepted values.
+    pub fn prior(&self, f: impl Fn(&[f64]) -> f64) -> f64 {
+        let (_, b, c) = self.weights();
+        b * f(self.prev) + self.history.map_or(0., |(_, old)| c * f(old))
+    }
 }
 impl Analog {
     /// Assign stable indices to named nodes.
@@ -74,7 +98,10 @@ impl Analog {
             }
             if let Some(name) = c["model"].as_str() {
                 let model = &job.lib["models"][name];
-                if matches!(text(&model["kind"]), "npn" | "comparator" | "opamp") {
+                if matches!(
+                    text(&model["kind"]),
+                    "npn" | "nmos" | "comparator" | "opamp"
+                ) {
                     let device = crate::active::Active::compile(&mut net, c, model)?;
                     net.parts.push(Branch {
                         id: id.into(),
@@ -166,8 +193,8 @@ impl Analog {
                     let (mut i, mut g) = current.at(u);
                     if step.h > 0. {
                         let (q, c) = charge.at(u);
-                        i += (q - charge.at(step.prev[p] - step.prev[n]).0) / step.h;
-                        g += c / step.h;
+                        i += step.weights().0 * q + step.prior(|v| charge.at(v[p] - v[n]).0);
+                        g += c * step.weights().0;
                     }
                     let k = *index;
                     m.0[k][k] = 1.;
@@ -206,11 +233,11 @@ impl Analog {
                     if step.h == 0. && initial.is_some() {
                         stamp_voltage(&mut m, p, n, k, initial.unwrap_or_default());
                     } else {
-                        let g = if step.h == 0. { 0. } else { cap / step.h };
+                        let g = cap * step.weights().0;
                         m.0[k][k] = 1.;
                         m.0[k][p] -= g;
                         m.0[k][n] += g;
-                        m.0[k][size] = -g * (step.prev[p] - step.prev[n]);
+                        m.0[k][size] = cap * step.prior(|v| v[p] - v[n]);
                     }
                     (0., 0., Some(k))
                 }
@@ -225,7 +252,7 @@ impl Analog {
             }
         }
         debug_assert_eq!(size, x.len());
-        m.0[0].fill(0.);
+        m.0[0].clear();
         m.0[0][0] = 1.;
         m
     }
@@ -240,12 +267,7 @@ impl Analog {
             .iter()
             .enumerate()
             .map(|(i, row)| {
-                let rhs = row[x.len()];
-                let mut sum = -rhs;
-
-                for (a, v) in row.iter().zip(x) {
-                    sum += a * v;
-                }
+                let sum = row.residual(x);
                 let abs = if i == 0 || self.names[i].starts_with("I(") && row[i] == 0. {
                     lim.volts
                 } else {
