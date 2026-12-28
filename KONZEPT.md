@@ -6,7 +6,7 @@ YetAnotherCircuitSim soll gemischte Schaltungen aus TTL- und CMOS-ICs, analogen 
 
 Der Rechenkern entsteht in **Rust**. Ein erster Prototyp soll zeigen, ob kontrollierte Kennlinien, eine implizite Integration und ereignisgesteuerte Logik die bisherigen Konvergenzprobleme verringern. Die Überlegenheit gegenüber ngspice ist eine zu prüfende Hypothese. Die folgenden Meilensteine und Grenzwerte sind Vorschläge, keine bereits erzielten Ergebnisse.
 
-**Lesehilfe.** Abschnitt 2 beschreibt die Desktop-Oberfläche. Abschnitt 3.2 erläutert die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
+**Lesehilfe.** Abschnitt 2 beschreibt den Weg vom KiCad-Schaltplan zur Simulation und die Desktop-Oberfläche. Abschnitt 3.2 erläutert die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
 
 ### Spezifikationen und Beispiele
 
@@ -36,11 +36,17 @@ Der erste vollständige Demonstrator ist ein **TTL-Zähler mit RC-Reset und eine
 
 **Dauerhafte Architekturentscheidung.** Digitale ICs werden direkt aus Datenblattfunktionen, Zustandsregeln und wiederverwendbaren Funktionsblöcken beschrieben. Der eigene Modellcompiler verarbeitet diese Beschreibungen. Alle für die digitale Simulation benötigten Funktionen laufen im Rust-Kern.
 
+**Schaltplaneingabe mit KiCad.** Der Anwender erstellt und pflegt die zu simulierende Schaltung in KiCad. YetAnotherCircuitSim übernimmt die Schaltung aus dem gespeicherten Schaltplan oder einer exportierten KiCad-Netzliste. Eine manuelle Zweiteingabe der Verdrahtung entfällt.
+
 Die erste Version des Rechenkerns läuft eigenständig über die CLI. Die Desktop-Oberfläche entsteht in drei eigenen Meilensteinen. Vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene bleiben außerhalb des ersten Umfangs.
 
 ## 2. Aufbau des Simulators
 
 ~~~text
+KiCad-Schaltplan oder KiCad-Netzliste
+                     │
+           Import und Pinzuordnung
+                     │
 Schaltung + Bauteilbibliothek + Analyseauftrag
                      │
           Einlesen und Validieren
@@ -59,6 +65,18 @@ Schaltung + Bauteilbibliothek + Analyseauftrag
 ~~~
 
 Der Schaltungscompiler löst Bauteilnamen, Einheiten, Pinbelegungen und Modellverweise auf. Er erkennt fehlende Massebezüge, offene Eingänge und widersprüchliche ideale Quellen, soweit die Topologie das erlaubt. Er meldet potenziell schwebende Knoten und unterscheidet dabei Gleichstrombetrieb und vorgegebene Anfangszustände.
+
+### Vom KiCad-Schaltplan zur Simulation
+
+Der gespeicherte KiCad-Schaltplan ist die maßgebliche Quelle für Bauteile und Verbindungen. Der Import liest die Quelldateien ausschließlich. Zusätzliche Simulationsangaben bleiben im Simulatorprojekt erhalten.
+
+1. **Schaltung öffnen.** In der GUI oder über die CLI wählt der Anwender den Hauptschaltplan (`.kicad_sch`) aus. Im ersten Ausbauschritt erzeugt der Simulator im Hintergrund mit `kicad-cli sch export netlist --format kicadxml` eine Netzliste. Eine bereits exportierte XML-Netzliste lässt sich auch ohne lokale KiCad-Installation importieren.
+2. **Bauteile zuordnen.** Der Importer übernimmt Referenzbezeichner, Symbolnamen, Werte, Pinnummern und Netze. Er fasst die Teile eines ICs einschließlich seiner Versorgungspins zu einer Instanz zusammen. So werden beispielsweise U1A bis U1D den vier Gattern desselben 74HC00 zugeordnet. Lokale Netze verschiedener Hierarchieblätter bleiben getrennt.
+3. **Simulationsangaben ergänzen.** Der Anwender prüft Massebezug, Modellzuordnung und Signalquellen. Der Importer meldet unklare Werte, fehlende Modelle und nicht zugeordnete Pins mit Blatt, Bauteil und Anschluss. Er lässt betroffene Bauteile nicht stillschweigend weg.
+4. **Prüfen und simulieren.** Der Import erzeugt eine Schaltungsbeschreibung gemäß [INPUT_FORMAT.md](INPUT_FORMAT.md). Der separate Auftrag `simulation.json` legt Analyse und Messsignale fest. Die vorhandenen JSON-Schaltungen bleiben als reproduzierbare Testfälle und für automatisierte Läufe nutzbar.
+5. **Änderungen übernehmen.** Nach einer Änderung in KiCad speichert der Anwender den Schaltplan und aktualisiert den Import. Bei einer extern exportierten Netzliste muss diese zuvor neu erzeugt werden. Der Simulator zeigt hinzugefügte, entfernte und geänderte Bauteile und Netze an. Eindeutige Zuordnungen bleiben erhalten. Ungültige Modell- oder Messverweise müssen vor dem nächsten Lauf geklärt werden.
+
+Ein eigener Leser für `.kicad_sch` ist eine mögliche Alternative zum automatischen Export. Voraussetzung für seinen Einsatz ist, dass er bei hierarchischen Schaltungen und mehrteiligen ICs dieselben elektrischen Verbindungen wie der KiCad-Netzlistenexport ermittelt.
 
 ### Aufteilung der Netze
 
@@ -131,7 +149,7 @@ Der Editor öffnet [JSON- und TOML-Bibliotheken](MODEL_FORMAT.md). Für eine Ken
 
 Änderungen bleiben bis zum Speichern in einer Arbeitskopie und können rückgängig gemacht werden. Fehler verweisen auf die betroffene Tabellenzeile oder den Pin. Erst ein gültiges Modell darf die aktive Bibliotheksdatei ersetzen. Ein laufender Auftrag behält seine bisherige Modellversion.
 
-Für die Schaltungseingabe bleiben die beschriebenen Netzlisten maßgeblich. Als spätere grafische Eingabe hat eine KiCad-Anbindung Vorrang vor einem eigenen Schaltplaneditor.
+Die Desktop-Anwendung bietet „KiCad-Schaltplan öffnen“, „Netzliste importieren“ und „Schaltung aktualisieren“ an. Änderungen an Symbolen und Verdrahtung erfolgen in KiCad. Ein eigener Schaltplaneditor ist nicht vorgesehen.
 
 ### Verbindliche Entwicklungsregeln
 
@@ -140,7 +158,7 @@ Für die Schaltungseingabe bleiben die beschriebenen Netzlisten maßgeblich. Als
 3. **Englische Kommentare.** Sämtliche Kommentare im Quellcode, Dokumentationskommentare und Docstrings werden auf Englisch verfasst. Das gilt auch für Tests und Hilfsskripte. Die Projektdokumentation bleibt deutsch.
 4. **Alle Funktionen und Strukturen dokumentieren.** Jede Funktion, Methode und Datenstruktur einschließlich privater Hilfsfunktionen, Structs und Enums erhält unmittelbar an der Definition einen englischen Dokumentationskommentar. Er erläutert Zweck und bei Bedarf Einheiten, Invarianten, Seiteneffekte und Fehlerfälle. In Rust verwenden wir `///`, in Python Docstrings.
 5. **Für Menschen lesbarer Quellcode.** Aussagekräftige Namen, überschaubare Funktionen, explizite Einheiten und nachvollziehbare Zwischenergebnisse machen den Rechenweg prüfbar. Numerische Sonderfälle werden begründet. Für Rust gehören `cargo fmt --check`, `cargo clippy --all-targets` und `cargo test` zur Abnahme, sobald der Workspace existiert.
-6. **Lokales Git-Repository und Meilenstein-Commits.** Die Projektwurzel ist ein lokales Git-Repository. Nach jedem bestandenen Meilenstein der Reihen M0 bis M7 und G1 bis G3 wird der geprüfte Stand in einem eigenen Commit mit englischer Commit-Nachricht gesichert. Die Nachricht benennt den Meilenstein und das erreichte Ergebnis, beispielsweise `M1: Implement and verify adaptive RC transients`. Vor dem Commit prüfen wir die Änderungen, die zugehörigen Tests, Kommentare und Dokumentation. Ein Zwischenstand gilt nicht als abgeschlossener Meilenstein. Bei paralleler Umsetzung erhält jeder Meilenstein einen getrennten Commit.
+6. **Lokales Git-Repository und Meilenstein-Commits.** Die Projektwurzel ist ein lokales Git-Repository. Nach jedem bestandenen Meilenstein (M0 bis M7, K1 und G1 bis G3) wird der geprüfte Stand in einem eigenen Commit mit englischer Commit-Nachricht gesichert. Die Nachricht benennt den Meilenstein und das erreichte Ergebnis, beispielsweise `M1: Implement and verify adaptive RC transients`. Vor dem Commit prüfen wir die Änderungen, die zugehörigen Tests, Kommentare und Dokumentation. Ein Zwischenstand gilt nicht als abgeschlossener Meilenstein. Bei paralleler Umsetzung erhält jeder Meilenstein einen getrennten Commit.
 
 ## 3. Elektrische und digitale Modelle
 
@@ -730,6 +748,16 @@ Die Reihenfolge priorisiert die größten technischen Risiken. Die Abnahmekriter
 
 **Abhängigkeiten.** Nach M0 kann M3 unabhängig von M1 und M2 entstehen. M4 verbindet beide Zweige. M5 ist die erste nutzbare Version für die angestrebte Schaltungsklasse. M6 und M7 bauen auf M5 auf und können unabhängig voneinander bearbeitet werden.
 
+### K1 – KiCad-Import
+
+K1 beginnt nach M0 mit der Eingabe über die CLI. Die linearen Referenztests setzen M1 voraus, der Gehäusetest die Pinzuordnung aus M5. Die GUI nutzt denselben Importer in G2.
+
+| Abnahmetest | Erwartetes Ergebnis |
+|---|---|
+| Spannungsteiler in KiCad | Der automatisch geöffnete Schaltplan und die separat exportierte XML-Netzliste ergeben dieselbe Pin-Netz-Zuordnung. Am Mittelpunkt liegen wie im [Referenzfall](examples/divider/simulation.json) 2,5 V an. |
+| Hierarchischer Schaltplan mit 74HC00 | Lokale Netze mit gleichem Namen bleiben getrennt. Vier Gatter und die Versorgung gehören zu einem Gehäuse. |
+| Erneuter Import | Eine geänderte Widerstandsangabe wird übernommen. Ein entfernter Messknoten wird vor dem Start gemeldet. Schaltplan und gespeicherter Analyseauftrag bleiben unverändert. |
+
 ### Meilensteine der Desktop-Oberfläche
 
 Die G-Reihe kann unabhängig von der weiteren Solveroptimierung voranschreiten. G1 beginnt mit den vorhandenen Musterdateien. Für G2 und G3 sind jeweils die im Test verwendeten Kernfunktionen erforderlich.
@@ -737,7 +765,7 @@ Die G-Reihe kann unabhängig von der weiteren Solveroptimierung voranschreiten. 
 | Meilenstein | Grundlage | Abnahmetest |
 |---|---|---|
 | **G1 – Signalansicht** | [Spannungsteiler](examples/divider/results/), [NAND](examples/digital/results/) und synthetische Messreihen | Die Cursor zeigen 2,5 V am Teiler und 1 ns Verzögerung zwischen der steigenden Flanke von `a` und der fallenden Flanke von `y`. Eine einzelne Spitze unter einer Million Stützstellen bleibt in der Gesamtansicht sichtbar. |
-| **G2 – Simulationssteuerung** | G1, analoge Läufe ab M1, Diagnose ab M2, gemischter Test ab M4 | Ein pausierter und fortgesetzter Lauf liefert dieselbe Ereignisfolge und dieselben Messwerte innerhalb der Toleranzen wie ein ununterbrochener Lauf. Bei erzwungenem Abbruch bleibt die letzte gültige Kurve sichtbar. Die Diagnose springt zum Fehlversuch. |
+| **G2 – Simulationssteuerung** | G1, KiCad-Import über K1, analoge Läufe ab M1, Diagnose ab M2, gemischter Test ab M4 | Ein pausierter und fortgesetzter Lauf liefert dieselbe Ereignisfolge und dieselben Messwerte innerhalb der Toleranzen wie ein ununterbrochener Lauf. Bei erzwungenem Abbruch bleibt die letzte gültige Kurve sichtbar. Die Diagnose springt zum Fehlversuch. |
 | **G3 – Modelleditor** | Modellprüfung und Spline-Auswertung aus M2, Bibliothekseinleser aus M3 | Die Beispiel-Diode zeigt Strom und Steigung. Eine doppelte Stützspannung wird mit Zeilenangabe abgelehnt. Nach Korrektur, Speichern und erneutem Laden stimmen Kennlinie und Ableitung überein. |
 
 ### Prüfwerte für die ersten Meilensteine
@@ -784,7 +812,7 @@ Für den Vergleich werden dieselben Anregungen, Lasten, Startbedingungen, Messpu
 
 Pro Fall erfassen wir Endzeit, Laufzeit, akzeptierte und verworfene Schritte, Newton-Iterationen, kleinste Schrittweite, Signalfehler und Flankenzeiten. Wir wiederholen kritische Fälle mit engeren Toleranzen und kleinerer maximaler Schrittweite. Die bisherigen Problemschaltungen des Anwenders liegen noch nicht als Testfälle vor. Bis dahin bleibt die Aussage zur Robustheit auf die synthetischen Beispiele beschränkt.
 
-Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber keinen messbaren Vorteil bringt, prüfen wir die Wiederverwendung der Modellbibliothek mit ngspice/XSPICE oder eine Anbindung an SUNDIALS IDA. Multirate-Verfahren, Parallelisierung, IBIS-Import und KiCad-Anbindung folgen erst bei nachgewiesenem Bedarf.
+Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber keinen messbaren Vorteil bringt, prüfen wir die Wiederverwendung der Modellbibliothek mit ngspice/XSPICE oder eine Anbindung an SUNDIALS IDA. Multirate-Verfahren, Parallelisierung und IBIS-Import folgen erst bei nachgewiesenem Bedarf.
 
 ## 6. Erster Arbeitsabschnitt
 
@@ -797,6 +825,9 @@ Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber 
 - [ ] Bei der ersten verfügbaren problematischen Netzliste den Ausgangszustand mit ngspice dokumentieren und einen möglichst kleinen reproduzierbaren Testfall ableiten.
 
 ## 7. Technische Referenzen
+
+- [KiCad-CLI – Netzlistenexport](https://docs.kicad.org/10.0/en/cli/cli.html) für den automatischen Export im Format `kicadxml`
+- [KiCad-Schaltplanformat](https://dev-docs.kicad.org/en/file-formats/sexpr-schematic/) als Grundlage für einen direkten Leser
 
 - [SciPy – Interpolationsverfahren im Vergleich](https://docs.scipy.org/doc/scipy/reference/interpolate.html) für kubische Splines, Hermite-Interpolation, Akima und B-Splines
 - [A. Donev – Stabilität und steife Differentialgleichungen](https://math.nyu.edu/inmemoriam/donev/Teaching/NMII/Lectures/Lecture-Stability.handout.pdf#page=22) für die Dämpfung schneller Vorgänge bei implizitem Euler, Trapezregel und TR-BDF2
