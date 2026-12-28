@@ -1,13 +1,20 @@
-//! Modified nodal analysis. Index zero is always ground.
+//! Modified nodal analysis with an explicit reference equation.
 use crate::{
     input::{Job, list, positive, si, text},
     matrix::Matrix,
+    wave::Wave,
 };
-use anyhow::{Context, Result, bail, ensure};
-/// Electrical branch law, shared between stamping and current probes.
+use anyhow::{Context, Result, bail};
+/// The extra current for a capacitor also enforces its initial voltage when specified.
 pub enum Law {
     Resistance(f64),
-    Voltage(f64, usize),
+    Voltage(Wave, usize),
+    Current(Wave),
+    Capacitor {
+        cap: f64,
+        index: usize,
+        initial: Option<f64>,
+    },
 }
 /// Oriented two-terminal branch.
 pub struct Branch {
@@ -21,6 +28,13 @@ pub struct Analog {
     pub names: Vec<String>,
     pub parts: Vec<Branch>,
 }
+/// Immutable accepted state and time discretization for a trial.
+#[derive(Clone, Copy)]
+pub struct Step<'a> {
+    pub time: f64,
+    pub h: f64,
+    pub prev: &'a [f64],
+}
 impl Analog {
     /// Assign stable indices to named nodes.
     pub fn node(&mut self, s: &str) -> usize {
@@ -31,7 +45,7 @@ impl Analog {
             self.names.len() - 1
         }
     }
-    /// Validate and compile supported electrical components.
+    /// Validate and compile electrical components.
     pub fn compile(job: &Job) -> Result<Self> {
         let mut net = Self {
             names: vec![text(&job.circuit["ground"]).into()],
@@ -45,10 +59,16 @@ impl Analog {
                 "resistor" => Law::Resistance(
                     positive(&c["value"], "Ohm").with_context(|| format!("{id}.value"))?,
                 ),
-                "voltage_source" if c["waveform"]["kind"] == "dc" => Law::Voltage(
-                    si(&c["waveform"]["value"], "V")?,
+                "voltage_source" => Law::Voltage(
+                    Wave::parse(&c["waveform"], "V")?,
                     net.node(&format!("I({id})")),
                 ),
+                "current_source" => Law::Current(Wave::parse(&c["waveform"], "A")?),
+                "capacitor" => Law::Capacitor {
+                    cap: positive(&c["value"], "F")?,
+                    index: net.node(&format!("I({id})")),
+                    initial: c.get("initial_voltage").map(|v| si(v, "V")).transpose()?,
+                },
                 _ => bail!("UNSUPPORTED_FEATURE: component {id}"),
             };
             net.parts.push(Branch {
@@ -60,34 +80,67 @@ impl Analog {
         }
         Ok(net)
     }
-    /// Assemble the operating point system with an explicit reference equation.
-    pub fn solve(&self) -> Result<Vec<f64>> {
+    /// Find the first upcoming source corner.
+    pub fn boundary(&self, t: f64) -> f64 {
+        self.parts
+            .iter()
+            .filter_map(|b| match &b.law {
+                Law::Voltage(w, _) | Law::Current(w) => Some(w.at(t).1),
+                _ => None,
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+    /// Assemble a local linear model including the history contributions.
+    pub fn assemble(&self, step: Step, x: &[f64]) -> Matrix {
         let size = self.names.len();
         let mut m = Matrix::new(size);
         for branch in &self.parts {
             let (p, n) = (branch.p, branch.n);
-            match branch.law {
-                Law::Resistance(r) => {
-                    for (a, b) in [(p, n), (n, p)] {
-                        m.0[a][a] += 1. / r;
-                        m.0[a][b] -= 1. / r;
-                    }
+            let (g, offset, index) = match &branch.law {
+                Law::Resistance(r) => (1. / r, 0., None),
+                Law::Current(w) => (0., w.at(step.time).0, None),
+                Law::Voltage(w, k) => {
+                    stamp_voltage(&mut m, p, n, *k, w.at(step.time).0);
+                    (0., 0., Some(*k))
                 }
-                Law::Voltage(v, k) => {
-                    m.0[k][p] += 1.;
-                    m.0[k][n] -= 1.;
-                    m.0[k][size] = v;
-                    m.0[p][k] += 1.;
-                    m.0[n][k] -= 1.;
+                Law::Capacitor {
+                    cap,
+                    index,
+                    initial,
+                } => {
+                    let k = *index;
+                    if step.h == 0. && initial.is_some() {
+                        stamp_voltage(&mut m, p, n, k, initial.unwrap_or_default());
+                    } else {
+                        let g = if step.h == 0. { 0. } else { cap / step.h };
+                        m.0[k][k] = 1.;
+                        m.0[k][p] -= g;
+                        m.0[k][n] += g;
+                        m.0[k][size] = -g * (step.prev[p] - step.prev[n]);
+                    }
+                    (0., 0., Some(k))
+                }
+            };
+            for (a, b, sign) in [(p, n, 1.), (n, p, -1.)] {
+                m.0[a][a] += g;
+                m.0[a][b] -= g;
+                m.0[a][size] -= sign * offset;
+                if let Some(k) = index {
+                    m.0[a][k] += sign
                 }
             }
         }
+        debug_assert_eq!(size, x.len());
         m.0[0].fill(0.);
         m.0[0][0] = 1.;
-        m.solve(&self.names)
+        m
+    }
+    /// Compute one implicit state without modifying the accepted history.
+    pub fn solve(&self, step: Step) -> Result<Vec<f64>> {
+        self.assemble(step, step.prev).solve(&self.names)
     }
     /// Resolve all requested analog observations at one accepted state.
-    pub fn sample(&self, job: &Job, x: &[f64]) -> Result<Vec<f64>> {
+    pub fn sample(&self, job: &Job, x: &[f64], t: f64) -> Result<Vec<f64>> {
         job.analog
             .iter()
             .map(|name| {
@@ -105,13 +158,20 @@ impl Analog {
                     .iter()
                     .find(|b| b.id == id)
                     .context("unknown branch")?;
-                ensure!(matches!(pin, "p" | "n"), "bad pin");
-                let current = match b.law {
-                    Law::Voltage(_, k) => x[k],
+                let current = match &b.law {
+                    Law::Voltage(_, k) | Law::Capacitor { index: k, .. } => x[*k],
                     Law::Resistance(r) => (x[b.p] - x[b.n]) / r,
+                    Law::Current(w) => w.at(t).0,
                 };
                 Ok(if pin == "p" { current } else { -current })
             })
             .collect()
     }
+}
+/// Add the potential difference constraint for a voltage-defined branch.
+fn stamp_voltage(m: &mut Matrix, p: usize, n: usize, k: usize, v: f64) {
+    let size = m.0.len();
+    m.0[k][p] += 1.;
+    m.0[k][n] -= 1.;
+    m.0[k][size] = v;
 }

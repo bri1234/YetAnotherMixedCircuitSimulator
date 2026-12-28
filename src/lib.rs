@@ -4,36 +4,16 @@ pub mod analog;
 pub mod input;
 pub mod matrix;
 pub mod output;
-use anyhow::{Result, ensure};
+use anyhow::Result;
+pub mod transient;
+pub mod wave;
 use input::Job;
 use std::path::Path;
-/// Simulate a constant resistive network and publish all requested samples.
+/// Simulate a compiled project and publish all requested samples.
 pub fn run(job: &Job, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
     let net = analog::Analog::compile(job)?;
     let mut out = output::Output::create(job, dir)?;
-    let result = (|| {
-        let x = net.solve()?;
-        let values = net.sample(job, &x)?;
-        let h = job.interval.unwrap_or(job.max_step);
-        let mut t = 0.;
-        for k in 0..=1_000_000 {
-            ensure!(
-                !cancel.load(std::sync::atomic::Ordering::Relaxed),
-                "CANCELLED: interrupted"
-            );
-            let next = (k as f64 * h).min(job.stop);
-            if k > 0 {
-                out.stats.accept(next - t)
-            }
-            out.sample(next, &values)?;
-            out.commit(next)?;
-            if next == job.stop {
-                return Ok(());
-            }
-            t = next;
-        }
-        anyhow::bail!("BUDGET_EXCEEDED: samples")
-    })();
+    let result = transient::simulate(job, &net, &mut out, cancel);
     out.finish(&result)?;
     result
 }
@@ -53,7 +33,17 @@ mod tests {
         let job = Job::load(Path::new("examples/divider/simulation.json")).unwrap();
         let net = analog::Analog::compile(&job).unwrap();
         assert_eq!(
-            net.sample(&job, &net.solve().unwrap()).unwrap(),
+            net.sample(
+                &job,
+                &net.solve(analog::Step {
+                    time: 0.,
+                    h: 0.,
+                    prev: &vec![0.; net.names.len()]
+                })
+                .unwrap(),
+                0.
+            )
+            .unwrap(),
             [2.5, 0.0025]
         );
     }

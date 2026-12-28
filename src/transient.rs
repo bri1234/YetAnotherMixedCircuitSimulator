@@ -1,0 +1,182 @@
+//! Implicit integration. Trial states are never visible to result consumers.
+use crate::{
+    analog::{Analog, Step},
+    input::{Job, positive, seconds, text},
+    output::Output,
+};
+use anyhow::{Result, ensure};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Physical tolerances and bounded work per simulation.
+pub struct Limits {
+    pub rtol: f64,
+    pub volts: f64,
+    pub amps: f64,
+    pub min: f64,
+    pub first: f64,
+    pub budget: u64,
+    pub retries: u64,
+    pub newton: u64,
+    pub delta: u64,
+}
+impl Limits {
+    /// Resolve all defaults once, before the first step.
+    pub fn new(job: &Job) -> Result<Self> {
+        let a = &job.spec["analysis"];
+        let s = &a["solver"];
+        let min = seconds(&s["min_step"], 1e-15)?;
+        let first = seconds(
+            &s["initial_step"],
+            (job.stop / 100.).max(min).min(job.max_step),
+        )?;
+        ensure!(
+            min <= first && first <= job.max_step,
+            "min_step <= initial_step <= max_step required"
+        );
+        ensure!(
+            a["method"] == "backward_euler",
+            "UNSUPPORTED_FEATURE: integration method"
+        );
+        let tol = |key: &str, unit: &str, default| {
+            if s[key].is_null() {
+                Ok(default)
+            } else {
+                positive(&s[key], unit)
+            }
+        };
+        Ok(Self {
+            rtol: s["rtol"].as_f64().unwrap_or(1e-4),
+            volts: tol("atol_v", "V", 1e-6)?,
+            amps: tol("atol_i", "A", 1e-9)?,
+            min,
+            first,
+            budget: s["max_steps"].as_u64().unwrap_or(1000000),
+            retries: s["max_retries"].as_u64().unwrap_or(12),
+            newton: s["max_newton"].as_u64().unwrap_or(30),
+            delta: s["max_delta"].as_u64().unwrap_or(256),
+        })
+    }
+    /// Compare state corrections with separate absolute voltage and current tolerances.
+    pub fn error(&self, net: &Analog, a: &[f64], b: &[f64]) -> f64 {
+        net.names
+            .iter()
+            .zip(a)
+            .zip(b)
+            .map(|((name, x), y)| {
+                let abs = if name.starts_with("I(") {
+                    self.amps
+                } else {
+                    self.volts
+                };
+                (x - y).abs() / (abs + self.rtol * x.abs().max(y.abs()))
+            })
+            .fold(0., f64::max)
+    }
+}
+/// Output resampler. Its grid does not participate in step control.
+struct Grid {
+    index: u64,
+    time: f64,
+    prev: Vec<f64>,
+}
+impl Grid {
+    /// Interpolate between two accepted rows and always include the last row.
+    fn push(&mut self, job: &Job, out: &mut Output, t: f64, values: Vec<f64>) -> Result<()> {
+        if let Some(dt) = job.interval {
+            while self.index as f64 * dt <= t
+                && self.index as f64 * dt < job.stop * (1. - 8. * f64::EPSILON)
+            {
+                let at = self.index as f64 * dt;
+                let f = if t == self.time {
+                    1.
+                } else {
+                    (at - self.time) / (t - self.time)
+                };
+                let row: Vec<_> = self
+                    .prev
+                    .iter()
+                    .zip(&values)
+                    .map(|(x, y)| x + (y - x) * f)
+                    .collect();
+                out.sample(at, &row)?;
+                self.index += 1;
+            }
+            if t == job.stop {
+                out.sample(t, &values)?
+            }
+        } else {
+            out.sample(t, &values)?
+        }
+        self.time = t;
+        self.prev = values;
+        out.commit(t)
+    }
+}
+/// Integrate with step doubling, respecting source boundaries and user budgets.
+pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
+    let lim = Limits::new(job)?;
+    ensure!(
+        text(&job.spec["output"]["sampling"]) != "compressed",
+        "UNSUPPORTED_FEATURE: compression"
+    );
+    let mut t = 0.;
+    let mut h = lim.first;
+    let zero = vec![0.; net.names.len()];
+    let mut x = net.solve(Step {
+        time: 0.,
+        h: 0.,
+        prev: &zero,
+    })?;
+    let initial = net.sample(job, &x, 0.)?;
+    out.sample(0., &initial)?;
+    out.commit(0.)?;
+    let mut grid = Grid {
+        time: 0.,
+        index: 1,
+        prev: initial,
+    };
+    let mut retries = 0;
+    while t < job.stop {
+        ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED: interrupted");
+        ensure!(
+            out.stats.accepted + out.stats.rejected < lim.budget,
+            "BUDGET_EXCEEDED: maximum attempts"
+        );
+        let end = (t + h).min(job.stop).min(net.boundary(t));
+        h = end - t;
+        ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
+        let full = net.solve(Step {
+            time: end,
+            h,
+            prev: &x,
+        })?;
+        let mid = net.solve(Step {
+            time: t + h / 2.,
+            h: h / 2.,
+            prev: &x,
+        })?;
+        let fine = net.solve(Step {
+            time: end,
+            h: h / 2.,
+            prev: &mid,
+        })?;
+        let error = lim.error(net, &full, &fine);
+        let factor = (0.9 / error.sqrt()).clamp(0.2, 2.);
+        if error > 1. {
+            out.stats.rejected += 1;
+            retries += 1;
+            ensure!(
+                retries <= lim.retries && h > lim.min,
+                "TIME_ERROR: t={t} h={h} error={error}"
+            );
+        } else {
+            retries = 0;
+            out.stats.accept(h);
+            x = fine;
+            t = end;
+            grid.push(job, out, t, net.sample(job, &x, t)?)?;
+        }
+        h = (h * factor).clamp(lim.min, job.max_step);
+    }
+    Ok(())
+}
