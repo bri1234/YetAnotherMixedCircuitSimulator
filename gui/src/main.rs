@@ -1,7 +1,9 @@
 //! Desktop front end.
 #![forbid(unsafe_code)]
 mod data;
+mod run;
 mod view;
+mod worker;
 use data::Data;
 use eframe::egui::*;
 use std::path::Path;
@@ -10,6 +12,7 @@ use yacs::input::text;
 /// State belonging to the active desktop window.
 #[derive(Default)]
 struct App {
+    run: run::Run,
     data: Data,
     view: View,
     message: String,
@@ -19,6 +22,7 @@ impl App {
     fn open(&mut self, path: &Path) {
         match Data::open(path) {
             Ok(d) => {
+                self.run.attempts.clear();
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);
@@ -29,17 +33,24 @@ impl App {
     }
     /// Display the navigation bar, status and signal workspace.
     fn show(&mut self, ctx: &Context) {
+        if let Err(e) = self.poll(ctx) {
+            self.message = format!("{e:#}");
+        }
         TopBottomPanel::top("tools").show(ctx, |ui| {
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("YACS").color(Color32::from_rgb(91, 224, 182)));
                 ui.separator();
-                if ui.button("Ergebnis öffnen…").clicked()
+                if let Err(e) = self.run.tools(ui) {
+                    self.message = format!("{e:#}");
+                }
+                if self.run.worker.is_none()
+                    && ui.button("Ergebnis öffnen…").clicked()
                     && let Some(path) = rfd::FileDialog::new().pick_folder()
                 {
                     self.open(&path);
                 }
-                if ui.button("Neu laden").clicked() {
+                if self.run.worker.is_none() && ui.button("Neu laden").clicked() {
                     self.open(&self.data.dir.clone());
                 }
             });
@@ -49,6 +60,22 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(text(&self.data.meta["status"]));
                 ui.monospace(si(self.data.last(), "s"));
+                if let Some(stop) = self.data.meta["stop_s"].as_f64() {
+                    ui.add(
+                        ProgressBar::new((self.data.last() / stop) as f32)
+                            .desired_width(104.)
+                            .show_percentage(),
+                    );
+                }
+                if let Some(a) = self
+                    .run
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find(|a| a.rejection.is_none())
+                {
+                    ui.monospace(format!("h  {}", si(a.target - a.start, "s")));
+                }
                 ui.label(self.data.dir.display().to_string());
             });
             if !self.message.is_empty() {
@@ -60,7 +87,12 @@ impl App {
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| self.view.side(ui, &mut self.data));
             });
-        CentralPanel::default().show(ctx, |ui| self.view.show(ui, &self.data));
+        CentralPanel::default().show(ctx, |ui| {
+            if self.run.diagnostics {
+                self.view.attempts(ui, &self.run.attempts);
+            }
+            self.view.show(ui, &self.data)
+        });
     }
 }
 impl eframe::App for App {
@@ -86,7 +118,18 @@ fn main() -> eframe::Result {
             let path = std::env::args_os()
                 .nth(1)
                 .unwrap_or_else(|| "examples/digital/results".into());
-            app.open(Path::new(&path));
+            let path = Path::new(&path);
+            if path.is_file() {
+                if let Err(e) = app.run.load(path) {
+                    app.message = format!("{e:#}");
+                }
+            } else {
+                app.open(path);
+                if let Some(p) = path.parent() {
+                    let _ = app.run.load(&p.join("simulation.json"));
+                    app.run.settings = false;
+                }
+            }
             Ok(Box::new(app))
         }),
     )

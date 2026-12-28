@@ -3,6 +3,7 @@
 pub mod active;
 pub mod analog;
 pub mod bridge;
+pub mod control;
 pub mod digital;
 pub mod input;
 pub mod kicad;
@@ -34,7 +35,7 @@ pub mod wave;
 use input::Job;
 use std::path::Path;
 /// Simulate a compiled project and publish all requested samples.
-pub fn run(job: &Job, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+pub fn run(job: &Job, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
     if digital_only(job) {
         let mut engine = digital::Digital::compile(job)?;
         let mut out = output::Output::create(job, dir)?;

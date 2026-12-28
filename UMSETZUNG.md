@@ -53,3 +53,10 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 
 - `cargo run -p yacs-gui` öffnet die NAND-Musterdaten. Alternativ einen Ergebnisordner als Argument angeben. Auswahl links, Cursor A/B per Klick oder Ziehen, Zoom per Mausrad, Verschieben per rechter Maustaste. Digitalwerte können nach Ereignisrunde und Basis gelesen werden.
 - Die Anzeige verdichtet nur sichtbare Werte. Die vollständigen Daten verbleiben im Arbeitsspeicher. Eine Million Stichproben mit Einzelspitze, die Beispielverzögerung 1 ns, die Teilerspannung und das Zeichnen im virtuellen egui-Kontext sind getestet. Analoge Zwischenwerte sind markiert. Nicht in den CSV-Daten erkennbare Sprünge lassen sich nicht rekonstruieren.
+
+## G2 – Steuerung und Live-Diagnose
+
+- Aufträge lassen sich als Dateiparameter oder über „Auftrag“ laden und für den nächsten Lauf ändern. Die GUI legt pro Start unter `results/run-…` eine Auftragskopie mit absolutem Schaltungspfad und den Ordner `output` an. Schaltung und Bibliotheken sind im laufenden Worker eingefroren. Für eine spätere Reproduktion müssen die referenzierten Quelldateien erhalten bleiben.
+- Pausen werden an einer sicheren Grenze bestätigt. Bei langsamer Anzeige können bis zu 256 akzeptierte Schritte bis zur nächsten Dateifreigabe vergehen. Der Test mit dem gemischten Inverter bestätigt identische CSV-Dateien nach der Pause sowie lesbare Daten nach Abbruch.
+- Das Diagnosefeld zeigt pro analogem Versuch Schrittweite, gesamte Newton-Iterationen und verworfene Versuche mit Grund. Diese Daten bleiben nur in der Sitzung im Speicher. Große Läufe können dafür zusätzlichen Speicher benötigen. Meldungen ohne zugeordnete Knoten oder Bauteile können nur zeitlich markiert werden.
+- Die KiCad-Schaltflächen verwenden denselben Import wie die CLI. Bei Aktualisierung zeigt die GUI eine Änderungsliste vor dem Ersetzen an.

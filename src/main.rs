@@ -49,7 +49,7 @@ fn main() -> ExitCode {
         let flag = cancel.clone();
         ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
         code = 3;
-        yacs::run(&job, Path::new(&args[3]), &cancel)?;
+        yacs::run(&job, Path::new(&args[3]), cancel.as_ref())?;
         println!("Completed: {}", args[3]);
         Ok(())
     })();

@@ -1,11 +1,11 @@
 //! Implicit integration. Trial states are never visible to result consumers.
+use crate::control::{Attempt, Control};
 use crate::{
     analog::{Analog, Step},
     input::{Job, positive, seconds, text},
     output::Output,
 };
 use anyhow::{Result, ensure};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Physical tolerances and bounded work per simulation.
 pub struct Limits {
@@ -110,7 +110,7 @@ impl Grid {
     }
 }
 /// Integrate with step doubling, respecting source boundaries and user budgets.
-pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
+pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Control) -> Result<()> {
     let lim = Limits::new(job)?;
     let bdf = text(&job.spec["analysis"]["method"]) == "bdf2";
     let mut t = 0.;
@@ -162,7 +162,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
     let mut history: Option<(f64, Vec<f64>)> = None;
     let mut retries = 0;
     while t < job.stop {
-        ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED: interrupted");
+        cancel.checkpoint(out)?;
         ensure!(
             out.stats.accepted + out.stats.rejected < lim.budget,
             "BUDGET_EXCEEDED: maximum attempts"
@@ -179,6 +179,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
             .as_ref()
             .filter(|(dt, _)| h <= 2. * dt)
             .map(|(dt, state)| (*dt, state.as_slice()));
+        let before = out.stats.iterations;
         let mut solve = |time, h, prev: &[f64], history: Option<(f64, &[f64])>| {
             net.implicit(
                 Step {
@@ -208,9 +209,19 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
             };
             Ok((lim.error(net, &full, &fine), fine, fraction))
         })();
+        let iterations = out.stats.iterations - before;
+        let record = |rejection| {
+            cancel.attempt(Attempt {
+                start: t,
+                target: end,
+                iterations,
+                rejection,
+            })
+        };
         let (error, fine, fraction) = match trial {
             Ok(a) => a,
             Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
+                record(Some("NEWTON_STAGNATION"));
                 retries += 1;
                 out.stats.rejected += 1;
                 if retries > lim.retries || h <= lim.min {
@@ -219,9 +230,13 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
                 h = (h * 0.5).max(lim.min);
                 continue;
             }
-            Err(err) => return Err(err),
+            Err(err) => {
+                record(Some("SOLVER_ERROR"));
+                return Err(err);
+            }
         };
         if fraction < 1. && h > lim.min * 2. {
+            record(Some("THRESHOLD"));
             h = (h * fraction).max(lim.min);
             out.stats.rejected += 1;
             continue;
@@ -233,6 +248,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
                 error.sqrt()
             })
         .clamp(0.2, 2.);
+        record((error > 1.).then_some("TIME_ERROR"));
         if error > 1. {
             out.stats.rejected += 1;
             retries += 1;

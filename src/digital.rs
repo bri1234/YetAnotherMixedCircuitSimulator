@@ -6,10 +6,7 @@ use crate::{
     transient::Limits,
 };
 use anyhow::{Context, Result, bail, ensure};
-use std::{
-    collections::VecDeque,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::collections::VecDeque;
 
 /// One driver and its pending changes. Gate outputs have at most one future event.
 struct Driver {
@@ -241,11 +238,16 @@ impl Digital {
         bail!("DELTA_LIMIT: logic failed to settle at {t} s")
     }
     /// Advance a pure digital circuit directly from event to event.
-    pub fn run(&mut self, job: &Job, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
+    pub fn run(
+        &mut self,
+        job: &Job,
+        out: &mut Output,
+        cancel: &dyn crate::control::Control,
+    ) -> Result<()> {
         let lim = Limits::new(job)?;
         let mut time = 0.;
         for _ in 0..lim.budget {
-            ensure!(!cancel.load(Ordering::Relaxed), "CANCELLED: interrupted");
+            cancel.checkpoint(out)?;
             self.settle(time, time == 0., lim.delta, job, out)?;
             out.commit(time)?;
             let next = self.next_time();
