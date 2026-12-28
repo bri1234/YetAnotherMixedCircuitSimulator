@@ -77,13 +77,13 @@ mod tests {
     #[test]
     fn fixtures() {
         for name in ["divider", "rc", "digital", "mixed", "diode-rc"] {
-            Job::load(Path::new(&format!("examples/{name}/simulation.json"))).unwrap();
+            Job::load(Path::new(&format!("examples/{name}/simulation.yacs_sim"))).unwrap();
         }
     }
     /// Verify the operating point and source orientation.
     #[test]
     fn divider() {
-        let job = Job::load(Path::new("examples/divider/simulation.json")).unwrap();
+        let job = Job::load(Path::new("examples/divider/simulation.yacs_sim")).unwrap();
         let net = analog::Analog::compile(&job).unwrap();
         assert_eq!(
             net.sample(

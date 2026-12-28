@@ -8,7 +8,7 @@ use yacs::{
 fn simulate(raw: &str) -> (Job, Vec<Vec<f64>>) {
     let temp = tempfile::tempdir().unwrap();
     Project::parse(raw).unwrap().save(temp.path()).unwrap();
-    let job = Job::load(&temp.path().join("simulation.json")).unwrap();
+    let job = Job::load(&temp.path().join("simulation.yacs_sim")).unwrap();
     let out = temp.path().join("out");
     yacs::run(&job, &out, &AtomicBool::new(false)).unwrap();
     let samples = fs::read_to_string(out.join("analog.csv"))
@@ -120,12 +120,15 @@ fn cli_import_and_no_overwrite() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let before = fs::read(dir.path().join("circuit.json")).unwrap();
+    let before = fs::read(dir.path().join("circuit.yacs_ckt")).unwrap();
     assert!(
         Project::parse("V1 a 0 5")
             .unwrap()
             .save(dir.path())
             .is_err()
     );
-    assert_eq!(fs::read(dir.path().join("circuit.json")).unwrap(), before);
+    assert_eq!(
+        fs::read(dir.path().join("circuit.yacs_ckt")).unwrap(),
+        before
+    );
 }

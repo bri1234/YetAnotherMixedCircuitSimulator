@@ -4,7 +4,7 @@ Dieses Protokoll trennt die getesteten Funktionen von den Zielen im [Konzept](KO
 
 ## M0 – Basis
 
-- Rust 2024, Bibliothek und CLI im selben Cargo-Paket. Die CLI versteht `cargo run -- check examples/divider/simulation.json` und `cargo run -- run examples/divider/simulation.json --out results/erster-lauf`. Für jeden Lauf einen leeren oder neuen Ordner verwenden.
+- Rust 2024, Bibliothek und CLI im selben Cargo-Paket. Die CLI versteht `cargo run -- check examples/divider/simulation.yacs_sim` und `cargo run -- run examples/divider/simulation.yacs_sim --out results/erster-lauf`. Für jeden Lauf einen leeren oder neuen Ordner verwenden.
 - Die Prüfung liest JSON und TOML mit eingebetteten Schemas, prüft Modell-, Pin- und Signalverweise. Der erste reale Lauf liefert am Spannungsteiler 2,5 V und 2,5 mA. Die Daten in `examples/*/results` bleiben unveränderte Sollwerte.
 - KiCad 10.0.3 ist lokal vorhanden. KiCad 11 und ngspice sind nicht im Suchpfad. Vergleiche mit diesen Werkzeugen werden nur bei tatsächlicher Ausführung als geprüft gewertet.
 
@@ -22,7 +22,7 @@ Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstab
 
 ## M4 – Kopplung
 
-Die beiden 5-V-Profile unter `examples/models/families.json` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
+Die beiden 5-V-Profile unter `examples/models/families.yacs_lib` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
 
 ## M5 – Demonstrator
 
@@ -30,7 +30,7 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 
 ## K1 – KiCad-Import, Teilabnahme
 
-- CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.json ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.json bleibt erhalten.
+- CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.yacs_ckt ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.yacs_sim bleibt erhalten.
 - KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Der Schaltplan `examples/kicad/hierarchy.kicad_sch` mit zwei Unterblättern wurde ebenfalls in KiCad 10.0.3 gespeichert und exportiert. Die beiden Vierfach-NANDs ergeben acht getrennte Ausgänge auf 5 V. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
 - Die [Zuordnung](INPUT_FORMAT.md#6-kicad-10-und-11) unterstützt R, C, V, I, zwei NAND-Gehäuse, Dioden, LED und explizite Pinfolgen für NPN, NMOS, Komparator und OPV. Änderungen werden gegen die letzte Importbasis geprüft. Bei Mehrdeutigkeiten bricht der Import ab. Für zusätzliche Bibliotheken ist bei Bedarf ein neuer Import in einen leeren Ordner erforderlich.
 
@@ -47,7 +47,7 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 
 - Testmodell HC595_demo mit idealen Digitalpins, bis 64 Bit, absteigenden Ausschnitten und zwei kaskadierten ICs. Der Speicher liest den alten Schiebeinhalt. Tests decken gemeinsamen Takt, Freigabe und Zeitverletzungen ab. Die Werte sind illustrativ. Es liegt kein abgeglichenes Herstellerdatenblatt vor.
 - Zeitprüfungen überwachen ein explizites Daten-/Taktpaar je digitalem Modell. Bei Verstößen gibt es eine Warnung. Keine statistische Metastabilität. Tristate-Blöcke dienen als letzte Stufe. Keine beliebig tiefe Rekursion von Teil-ICs.
-- `cargo run -- vectors examples/models/digital.toml NAND2` erzeugt kombinatorische CSV-Testvektoren für bis zu acht einbitige Eingänge. Sequenzielle Referenzfolgen sind eigenständige Tests. Die optionale Eingabehilfe für PDF-Datenblätter bleibt offen.
+- `cargo run -- vectors examples/models/digital.yacs_lib_toml NAND2` erzeugt kombinatorische CSV-Testvektoren für bis zu acht einbitige Eingänge. Sequenzielle Referenzfolgen sind eigenständige Tests. Die optionale Eingabehilfe für PDF-Datenblätter bleibt offen.
 
 ## G1 – Signalansicht
 

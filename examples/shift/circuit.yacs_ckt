@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "libraries": ["../models/shift.toml"],
+  "libraries": ["../models/shift.yacs_lib_toml"],
   "ground": "0",
   "components": [
     {"id":"D","kind":"logic_source","pins":{"y":"d"},"events":[["0 ns","1"],["18 ns","0"]]},

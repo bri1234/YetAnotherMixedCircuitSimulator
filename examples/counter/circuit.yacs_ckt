@@ -2,8 +2,8 @@
   "schema_version": 1,
   "ground": "0",
   "libraries": [
-    "../models/families.json",
-    "../models/active.json"
+    "../models/families.yacs_lib",
+    "../models/active.yacs_lib"
   ],
   "components": [
     {

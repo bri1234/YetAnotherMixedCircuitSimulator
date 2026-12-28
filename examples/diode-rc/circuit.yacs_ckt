@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "libraries": ["../models/analog.json"],
+  "libraries": ["../models/analog.yacs_lib"],
   "ground": "0",
   "components": [
     {

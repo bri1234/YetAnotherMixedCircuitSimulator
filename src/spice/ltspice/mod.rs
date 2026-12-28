@@ -300,10 +300,10 @@ impl Sheet {
         // Use the board-level models, never a manufacturer library referenced
         // by a value label. A finite C_BE gives regenerative NPN stages a state.
         let mut active: Value =
-            serde_json::from_str(include_str!("../../../examples/models/active.json"))?;
+            serde_json::from_str(include_str!("../../../examples/models/active.yacs_lib"))?;
         active["models"]["NPN_demo"]["base_emitter_capacitance"] = json!("20 pF");
         let analog: Value =
-            serde_json::from_str(include_str!("../../../examples/models/analog.json"))?;
+            serde_json::from_str(include_str!("../../../examples/models/analog.yacs_lib"))?;
         for part in self.parts {
             let context = format!("LTspice line {} ({} {})", part.line, part.id, part.name);
             let name = part.attrs.get("VALUE").unwrap_or(&part.default);

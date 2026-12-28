@@ -29,7 +29,7 @@ def unique_keys(pairs):
 def read_document(path):
     """Load one UTF-8 fixture, retaining unit strings and TOML structure."""
     text = path.read_text(encoding="utf-8")
-    if path.suffix == ".toml":
+    if path.suffix == ".yacs_lib_toml":
         return tomllib.loads(text)
     return json.loads(text, object_pairs_hook=unique_keys)
 
@@ -113,8 +113,8 @@ def check_results(directory, job, validators):
     require((results / "simulation.log").is_file(), "Missing log")
     require(meta["status"] == stats["status"] == "completed", "Unexpected status")
     require(meta["last_time_s"] == meta["stop_s"] == stats["simulated_time_s"], "End time")
-    for key in ("simulation", "circuit"):
-        require((results / meta[key]).resolve() == directory / f"{key}.json", key)
+    for key, name in (("simulation", "simulation.yacs_sim"), ("circuit", "circuit.yacs_ckt")):
+        require((results / meta[key]).resolve() == directory / name, key)
     for key in ("analog", "digital"):
         names = [entry["signal"] for entry in meta[key]]
         require(names == job["output"][key], f"Wrong {key} channels")
@@ -140,8 +140,8 @@ def check_results(directory, job, validators):
 def check_rejections(validators):
     """Verify that common input mistakes fail rather than falling back to defaults."""
     folder = EXAMPLES / "divider"
-    job = read_document(folder / "simulation.json")
-    circuit = read_document(folder / "circuit.json")
+    job = read_document(folder / "simulation.yacs_sim")
+    circuit = read_document(folder / "circuit.yacs_ckt")
     output = job["output"]
     invalid_cases = [
         ("simulation", {**job, "schema_version": 2}),
@@ -158,7 +158,7 @@ def check_rejections(validators):
 def main():
     """Run schema, reference, output and rejection checks for all supplied jobs."""
     validators = load_validators()
-    jobs = sorted(EXAMPLES.glob("*/simulation.json"))
+    jobs = sorted(EXAMPLES.glob("*/simulation.yacs_sim"))
     require(len(jobs) >= 5, "Missing example jobs")
     for path in jobs:
         job = validate_file(path, validators["simulation"])

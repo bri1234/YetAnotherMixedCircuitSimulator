@@ -3,6 +3,10 @@
 .gitignore text eol=lf
 *.md text eol=lf
 *.json text eol=lf
+*.yacs_sim text eol=lf
+*.yacs_ckt text eol=lf
+*.yacs_lib text eol=lf
+*.yacs_lib_toml text eol=lf
 *.toml text eol=lf
 *.rs text eol=lf
 *.py text eol=lf

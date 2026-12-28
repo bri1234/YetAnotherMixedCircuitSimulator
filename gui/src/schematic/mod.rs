@@ -351,7 +351,7 @@ impl Viewer {
                 ..Default::default()
             }
         }
-        if ui.button(l.t("fit")).clicked() {
+        if ui.button(l.t("fit_sheet")).clicked() {
             self.camera = Camera::default()
         }
     }
@@ -359,7 +359,11 @@ impl Viewer {
     fn playback(&mut self, ui: &mut Ui, data: &Data, view: &mut View, l: Language) {
         let t = &mut view.cursor[view.active];
         if ui
-            .button(l.t(if self.playing { "pause" } else { "replay" }))
+            .button(l.t(if self.playing {
+                "pause_replay"
+            } else {
+                "replay"
+            }))
             .clicked()
         {
             self.playing = !self.playing;
@@ -422,7 +426,8 @@ impl Viewer {
                 ui.selectable_value(&mut self.mode, Mode::Difference, "ΔV")
                     .on_hover_text(l.t("probe_diff"));
                 if channels.has_logic() {
-                    ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"));
+                    ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"))
+                        .on_hover_text(l.t("probe_logic"));
                 }
                 if self.mode != mode {
                     self.first = None
@@ -443,12 +448,11 @@ impl Viewer {
             if let Some(a) = &self.first {
                 ui.strong(format!("{a} − …"));
             }
-            let key = if self.mode == Mode::Difference {
-                "probe_diff"
-            } else if ready {
-                "probe_again"
-            } else {
-                "probe_hint"
+            let key = match self.mode {
+                Mode::Difference => "probe_diff",
+                Mode::Logic => "probe_logic",
+                Mode::Auto if ready => "probe_again",
+                Mode::Auto => "probe_hint",
             };
             let hint = if self.hover.is_empty() {
                 l.t(key)
@@ -470,7 +474,10 @@ impl Viewer {
                     }
                     .label(&curve)
                     .0;
-                    let keep = !ui.small_button(format!("{label}  ×")).clicked();
+                    let keep = !ui
+                        .small_button(format!("{label}  ×"))
+                        .on_hover_text(l.t("remove_difference"))
+                        .clicked();
                     if !keep && let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
                         c.visible = false
                     }
@@ -507,7 +514,13 @@ impl Viewer {
             Some(Hit::Signal(n)) => format!(
                 "{}  ·  {}",
                 signals.label(n).0,
-                l.t(if signals.selected(n) {
+                l.t(if self.mode == Mode::Difference {
+                    if self.first.is_some() {
+                        "probe_second"
+                    } else {
+                        "probe_first"
+                    }
+                } else if signals.selected(n) {
                     "probe_remove"
                 } else {
                     "probe_add"

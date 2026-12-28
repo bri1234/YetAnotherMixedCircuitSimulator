@@ -34,7 +34,7 @@ def read(path):
 
 def execute(folder, name, job):
     """Invoke an isolated CLI run, fail on timeouts and verify the end time."""
-    path = folder / "simulation.json"
+    path = folder / "simulation.yacs_sim"
     path.write_text(json.dumps(job), encoding="utf-8")
     out = folder / name
     with subprocess.Popen([BIN, "run", path, "--out", out], stdout=subprocess.DEVNULL,
@@ -71,16 +71,16 @@ def scaled(folder, count, digital):
         parts = [dict(id="D", kind="logic_source", pins={"y":"n0"}, events=[["0 ns","0"],["5 ns","1"]])]
         for k in range(count):
             parts.append(dict(id=f"U{k}",model="NAND_ideal",pins={"A":f"n{k}","B":f"n{k}","Y":f"n{k+1}"}))
-        libraries = [str(ROOT / "examples/models/digital.toml")]
+        libraries = [str(ROOT / "examples/models/digital.yacs_lib_toml")]
     else:
         parts = [dict(id="V",kind="voltage_source",pins={"p":"n0","n":"0"},waveform={"kind":"dc","value":"5 V"})]
         for k in range(count):
             parts.append(dict(id=f"R{k}",kind="resistor",pins={"p":f"n{k}","n":f"n{k+1}" if k+1<count else "0"},value="1 kOhm"))
         libraries = []
     circuit = dict(schema_version=1,ground="0",components=parts,libraries=libraries)
-    (folder / "test.json").write_text(json.dumps(circuit),encoding="utf-8")
-    job = read(ROOT / "examples/digital/simulation.json")
-    job["circuit"]="test.json"
+    (folder / "test.yacs_ckt").write_text(json.dumps(circuit),encoding="utf-8")
+    job = read(ROOT / "examples/digital/simulation.yacs_sim")
+    job["circuit"]="test.yacs_ckt"
     job["analysis"].update(stop="300 ns",max_step="30 ns")
     job["output"].update(analog=[] if digital else [f"V(n{count//2})"],digital=[f"n{count}"] if digital else [])
     name = ("NAND" if digital else "R") + str(count)
@@ -99,7 +99,7 @@ def report(folder):
     print("|---|---|---|---|---|---|---|---|---|")
     details = []
     ok = True
-    for path in sorted((ROOT / "examples").glob("*/simulation.json")):
+    for path in sorted((ROOT / "examples").glob("*/simulation.yacs_sim")):
         name = path.parent.name
         job = read(path)
         job["circuit"]=str(path.parent/job["circuit"])

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "libraries": ["../models/digital.toml"],
+  "libraries": ["../models/digital.yacs_lib_toml"],
   "ground": "0",
   "components": [
     {

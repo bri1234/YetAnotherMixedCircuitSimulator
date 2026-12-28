@@ -139,7 +139,11 @@ fn convert(data: &str) -> Result<(Value, Value)> {
         let model = field("YACS_Model").unwrap_or(value);
         let count = links.keys().filter(|(k, _)| *k == id).count();
         let part = if matches!(model, "74LS00" | "74HC00") {
-            libraries.extend(["families.json", "digital.toml", "packages.toml"]);
+            libraries.extend([
+                "families.yacs_lib",
+                "digital.yacs_lib_toml",
+                "packages.yacs_lib_toml",
+            ]);
             ensure!(count == 14, "{sheet} {id} expected 14 pins");
             let mut pins = json!({});
             for number in 1..=14 {
@@ -155,14 +159,14 @@ fn convert(data: &str) -> Result<(Value, Value)> {
             || matches!(symbol, "D" | "LED")
         {
             let (name, library, default) = match model {
-                "D_demo" => ("D_demo", "analog.json", "K A"),
-                "LED_demo" => ("LED_demo", "active.json", "K A"),
-                "NPN_demo" | "NMOS_demo" | "OP_demo" | "CMP_demo" => (model, "active.json", ""),
+                "D_demo" => ("D_demo", "analog.yacs_lib", "K A"),
+                "LED_demo" => ("LED_demo", "active.yacs_lib", "K A"),
+                "NPN_demo" | "NMOS_demo" | "OP_demo" | "CMP_demo" => (model, "active.yacs_lib", ""),
                 _ if field("YACS_Model").is_none() && symbol == "LED" => {
-                    ("LED_demo", "active.json", "K A")
+                    ("LED_demo", "active.yacs_lib", "K A")
                 }
                 _ if field("YACS_Model").is_none() && symbol == "D" => {
-                    ("D_demo", "analog.json", "K A")
+                    ("D_demo", "analog.yacs_lib", "K A")
                 }
                 _ => bail!("{sheet} {id}: unknown YACS_Model {model}"),
             };
@@ -281,9 +285,15 @@ pub fn import_project(source: &Path, dir: &Path) -> Result<()> {
 /// Attach a schematic to an existing XML import only after checking its identity.
 pub fn attach(source: &Path, dir: &Path) -> Result<()> {
     let (circuit, drawing) = read_source(source)?;
-    let base = crate::input::read(&dir.join("kicad-base.json"), "circuit")?;
+    let base = read_base(dir)?;
     ensure!(!drawing.is_null() && base == circuit, "drawing_mismatch");
     save_link(dir, &drawing)
+}
+/// The unmodified import is private project metadata, not an editable circuit file.
+pub fn read_base(dir: &Path) -> Result<Value> {
+    let path = dir.join("kicad-base.json");
+    let raw = fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    crate::input::parse_document(&raw, "circuit", false).with_context(|| path.display().to_string())
 }
 /// Identify changed component references and nets before a refresh.
 pub fn changes(old: &Value, new: &Value) -> Vec<String> {
@@ -307,11 +317,11 @@ pub fn changes(old: &Value, new: &Value) -> Vec<String> {
 /// Allow only the packaged libraries when importing schematic fields.
 fn builtin(name: &str) -> Result<&'static str> {
     Ok(match name {
-        "families.json" => include_str!("../examples/models/families.json"),
-        "packages.toml" => include_str!("../examples/models/packages.toml"),
-        "digital.toml" => include_str!("../examples/models/digital.toml"),
-        "analog.json" => include_str!("../examples/models/analog.json"),
-        "active.json" => include_str!("../examples/models/active.json"),
+        "families.yacs_lib" => include_str!("../examples/models/families.yacs_lib"),
+        "packages.yacs_lib_toml" => include_str!("../examples/models/packages.yacs_lib_toml"),
+        "digital.yacs_lib_toml" => include_str!("../examples/models/digital.yacs_lib_toml"),
+        "analog.yacs_lib" => include_str!("../examples/models/analog.yacs_lib"),
+        "active.yacs_lib" => include_str!("../examples/models/active.yacs_lib"),
         _ => bail!("unknown bundled library {name}"),
     })
 }
@@ -331,7 +341,7 @@ pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
         }
     }
     ensure!(!nets.is_empty(), "no observable nets");
-    let job = json!({"schema_version":1,"circuit":"circuit.json","analysis":{"initial":"operating_point","kind":"transient","method":"backward_euler","stop":"1 ms","max_step":"10 us"},"output":{"format":"csv","sampling":"adaptive","analog":nets,"digital":[]}});
+    let job = json!({"schema_version":1,"circuit":"circuit.yacs_ckt","analysis":{"initial":"operating_point","kind":"transient","method":"backward_euler","stop":"1 ms","max_step":"10 us"},"output":{"format":"csv","sampling":"adaptive","analog":nets,"digital":[]}});
     for name in crate::input::list(&circuit["libraries"]).map(text) {
         fs::write(dir.join(name), builtin(name)?)?;
     }
@@ -340,11 +350,11 @@ pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
         serde_json::to_vec_pretty(circuit)?,
     )?;
     fs::write(
-        dir.join("circuit.json"),
+        dir.join("circuit.yacs_ckt"),
         serde_json::to_vec_pretty(circuit)?,
     )?;
     fs::write(
-        dir.join("simulation.json"),
+        dir.join("simulation.yacs_sim"),
         serde_json::to_vec_pretty(&job)?,
     )?;
     Ok(())
@@ -364,7 +374,7 @@ pub struct Refresh {
 
 /// Export once so the approved revision is the one used for the refresh.
 pub fn prepare_refresh(source: &Path, project: &Path) -> Result<Refresh> {
-    let original = crate::input::read(&project.join("circuit.json"), "circuit")?;
+    let original = crate::input::read(&project.join("circuit.yacs_ckt"), "circuit")?;
     let (raw, drawing) = read_source(source)?;
     Ok(Refresh {
         project: project.into(),
@@ -388,7 +398,7 @@ impl Refresh {
             drawing,
         } = self;
         let project = project.as_path();
-        let path = project.join("circuit.json");
+        let path = project.join("circuit.yacs_ckt");
         ensure!(
             original == crate::input::read(&path, "circuit")?,
             "circuit modified during refresh"
@@ -396,7 +406,7 @@ impl Refresh {
         let mut new = raw.clone();
         let base_path = project.join("kicad-base.json");
         let base = if base_path.exists() {
-            crate::input::read(&base_path, "circuit")?
+            read_base(project)?
         } else {
             original.clone()
         };
@@ -416,8 +426,11 @@ impl Refresh {
             }
         }
         new["libraries"] = json!(libs);
-        let sim = crate::input::read(&project.join("simulation.json"), "simulation")?;
-        ensure!(sim["circuit"] == "circuit.json", "unexpected circuit path");
+        let sim = crate::input::read(&project.join("simulation.yacs_sim"), "simulation")?;
+        ensure!(
+            sim["circuit"] == "circuit.yacs_ckt",
+            "unexpected circuit path"
+        );
         let nets: BTreeSet<_> = crate::input::list(&new["components"])
             .flat_map(|p| p["pins"].as_object().unwrap().values().map(text))
             .collect();
@@ -429,16 +442,19 @@ impl Refresh {
                 );
             }
         }
-        let mut tmp = tempfile::NamedTempFile::new_in(project)?;
+        let mut tmp = tempfile::Builder::new()
+            .suffix(".yacs_ckt")
+            .tempfile_in(project)?;
         serde_json::to_writer_pretty(tmp.as_file_mut(), &new)?;
         let mut preview = sim;
         preview["circuit"] = json!(tmp.path().canonicalize()?);
-        let job = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
+        let job = crate::input::Job::from_spec(project.join("simulation.yacs_sim"), preview)?;
         crate::check(&job)?;
         if let Some(spec) = pending {
             let mut preview = spec.clone();
             preview["circuit"] = json!(tmp.path().canonicalize()?);
-            let current = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
+            let current =
+                crate::input::Job::from_spec(project.join("simulation.yacs_sim"), preview)?;
             crate::check(&current)?;
         }
         tmp.persist(path)?;

@@ -14,7 +14,7 @@ fn import(temp: &Path, raw: &str) -> Job {
     let output = temp.join("project");
     project.save(&output).unwrap();
     assert_eq!(fs::read_to_string(source).unwrap(), raw);
-    Job::load(&output.join("simulation.json")).unwrap()
+    Job::load(&output.join("simulation.yacs_sim")).unwrap()
 }
 
 fn run(job: &Job, dir: &Path) -> Vec<Vec<f64>> {
@@ -42,7 +42,7 @@ fn cli_divider() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(dir.path().join(VIEW).is_file());
-    let job = Job::load(&dir.path().join("simulation.json")).unwrap();
+    let job = Job::load(&dir.path().join("simulation.yacs_sim")).unwrap();
     assert_eq!(job.analog, ["V(in)", "V(out)"]);
     let rows = run(&job, dir.path());
     assert!(rows.len() > 50 && rows.iter().all(|r| (r[2] - 2.5).abs() < 1e-10));
@@ -118,7 +118,7 @@ fn ltspice_legacy_encoding_and_startup() {
         let parsed = Project::read(&path).unwrap();
         let out = tempfile::tempdir().unwrap();
         parsed.save(out.path()).unwrap();
-        let job = Job::load(&out.path().join("simulation.json")).unwrap();
+        let job = Job::load(&out.path().join("simulation.yacs_sim")).unwrap();
         assert_eq!(job.circuit["components"][2]["value"], "1 uF");
         let samples = run(&job, out.path());
         assert_eq!(samples[0][1], 0.);

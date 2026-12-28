@@ -47,6 +47,10 @@ impl Desktop {
             },
             saved: Value::Null,
         };
+        d.recent.retain(|file| {
+            file.extension()
+                .is_some_and(|ext| ext == yacs::input::SIMULATION_EXT)
+        });
         d.saved = d.snapshot();
         d
     }
@@ -96,7 +100,7 @@ impl Desktop {
 }
 fn project_root() -> Option<PathBuf> {
     let project = |p: &Path| {
-        p.join("examples/counter/simulation.json").is_file() && p.join("Cargo.toml").is_file()
+        p.join("examples/counter/simulation.yacs_sim").is_file() && p.join("Cargo.toml").is_file()
     };
     if let Ok(dir) = std::env::current_dir()
         && project(&dir)
@@ -121,11 +125,13 @@ pub fn fallback_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
         .join("YetAnotherCircuitSim/results")
 }
-pub fn example_path(id: &str) -> PathBuf {
-    let path = Path::new("examples").join(id).join("simulation.json");
+pub fn examples_dir() -> PathBuf {
     project_root()
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
-        .join(path)
+        .join("examples")
+}
+pub fn example_path(id: &str) -> PathBuf {
+    examples_dir().join(id).join("simulation.yacs_sim")
 }
 /// Hide the Windows extended-length prefix in labels only.
 pub fn display_path(file: &Path) -> String {
@@ -142,9 +148,13 @@ pub fn title(file: &Path, lang: Language) -> String {
         .and_then(Path::file_name)
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    if file.ends_with("simulation.json") {
+    if file.ends_with("simulation.yacs_sim") {
         if EXAMPLES.iter().any(|(id, _)| *id == parent)
-            && file.ends_with(Path::new("examples").join(parent).join("simulation.json"))
+            && file.ends_with(
+                Path::new("examples")
+                    .join(parent)
+                    .join("simulation.yacs_sim"),
+            )
         {
             return lang.t(&format!("example_{parent}")).into();
         }
@@ -309,7 +319,7 @@ impl App {
                     });
                     if !self.desktop.recent.is_empty() {
                         ui.separator();
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.strong(lang.t("recent"));
                             if ui.small_button(lang.t("clear")).clicked() {
                                 self.desktop.recent.clear();

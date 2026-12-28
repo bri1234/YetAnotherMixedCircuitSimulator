@@ -2,9 +2,9 @@
   "schema_version": 1,
   "ground": "0",
   "libraries": [
-    "../models/families.json",
-    "../models/digital.toml",
-    "../models/packages.toml"
+    "../models/families.yacs_lib",
+    "../models/digital.yacs_lib_toml",
+    "../models/packages.yacs_lib_toml"
   ],
   "components": [
     {

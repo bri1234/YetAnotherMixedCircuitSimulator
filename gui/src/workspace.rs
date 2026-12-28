@@ -36,7 +36,7 @@ impl App {
                                     self.action(Action::Results);
                                 }
                                 if ui
-                                    .button("SPICE / LTspice…")
+                                    .button(l.t("import_spice"))
                                     .on_hover_text(l.t("spice_hint"))
                                     .clicked()
                                 {
@@ -68,7 +68,7 @@ impl App {
                                 });
                             });
                         });
-                        ui.toggle_value(&mut self.editor.open, l.t("models"));
+                        ui.toggle_value(&mut self.editor.open, l.t("model_editor"));
                         ui.separator();
                         if idle {
                             if ui
@@ -107,7 +107,7 @@ impl App {
                             self.page = Page::Work;
                             self.step = None;
                         }
-                        ui.toggle_value(&mut self.editor.open, l.t("models"));
+                        ui.toggle_value(&mut self.editor.open, l.t("model_editor"));
                         ui.menu_button(l.t("settings"), |ui| {
                             self.preferences.picker(ui);
                             self.desktop.picker(ui, l);
@@ -281,8 +281,10 @@ impl App {
             ui.separator();
             if !self.data.meta.is_null() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.select_channels, false, l.t("traces"));
-                    ui.selectable_value(&mut self.select_channels, true, l.t("next_run"));
+                    ui.selectable_value(&mut self.select_channels, false, l.t("traces"))
+                        .on_hover_text(l.t("traces_hint"));
+                    ui.selectable_value(&mut self.select_channels, true, l.t("next_run"))
+                        .on_hover_text(l.t("next_run_hint"));
                 });
             }
         }

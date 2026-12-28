@@ -305,7 +305,7 @@ impl Project {
         let library = if models == json!({}) {
             None
         } else {
-            circuit["libraries"] = json!(["models.json"]);
+            circuit["libraries"] = json!(["models.yacs_lib"]);
             Some(json!({"schema_version":1,"models":models}))
         };
         Ok(Self {
@@ -328,11 +328,11 @@ impl Project {
     pub fn save(&self, dir: &Path) -> Result<()> {
         let staging = tempfile::tempdir()?;
         let mut files = vec![
-            ("circuit.json", &self.circuit),
-            ("simulation.json", &self.simulation),
+            ("circuit.yacs_ckt", &self.circuit),
+            ("simulation.yacs_sim", &self.simulation),
         ];
         if let Some(lib) = &self.library {
-            files.push(("models.json", lib))
+            files.push(("models.yacs_lib", lib))
         }
         let layout;
         if let Some(view) = &self.layout {
@@ -342,7 +342,7 @@ impl Project {
         for (name, doc) in &files {
             fs::write(staging.path().join(name), serde_json::to_vec_pretty(doc)?)?;
         }
-        crate::check(&Job::load(&staging.path().join("simulation.json"))?)?;
+        crate::check(&Job::load(&staging.path().join("simulation.yacs_sim"))?)?;
         fs::create_dir_all(dir)?;
         ensure!(
             fs::read_dir(dir)?.next().is_none(),

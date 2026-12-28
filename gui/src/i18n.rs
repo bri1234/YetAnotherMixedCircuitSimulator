@@ -181,6 +181,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn workspace_and_editor_labels_fit_small_windows() {
+        use eframe::egui::{Context, Pos2, RawInput, Rect, Shape, vec2};
+        for locale in ["de", "en"] {
+            let mut app = crate::App {
+                preferences: Preferences::load(None, locale),
+                ..Default::default()
+            };
+            app.load_job(Path::new("../examples/counter/simulation.yacs_sim"))
+                .unwrap();
+            let lang = app.preferences.language();
+            for size in [vec2(760., 500.), vec2(1180., 650.)] {
+                let ctx = Context::default();
+                crate::design::setup(&ctx);
+                let screen = Rect::from_min_size(Pos2::ZERO, size);
+                for editor in [false, true] {
+                    app.editor.open = editor;
+                    let mut frame = || {
+                        ctx.run(
+                            RawInput {
+                                screen_rect: Some(screen),
+                                ..Default::default()
+                            },
+                            |ctx| app.show(ctx),
+                        )
+                    };
+                    frame();
+                    let output = frame();
+                    let keys: &[&str] = if editor {
+                        &["open_library", "undo", "save"]
+                    } else {
+                        &[
+                            "open_job",
+                            "save_as",
+                            "open_results",
+                            "import_spice",
+                            "model_editor",
+                            "validate_job",
+                            "start",
+                            "fit_sheet",
+                        ]
+                    };
+                    for key in keys {
+                        let label = lang.t(key);
+                        assert!(output.shapes.iter().any(|s| {
+                            matches!(&s.shape, Shape::Text(t) if t.galley.text() == label &&
+                                s.clip_rect.intersect(screen).expand(1.).contains_rect(t.visual_bounding_rect()))
+                        }), "{label} missing or clipped at {size:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Drive the real settings controls through egui without touching user settings.
     #[test]
     fn switch_in_open_job() {
@@ -192,7 +246,7 @@ mod tests {
             ..Default::default()
         };
         app.run
-            .load(Path::new("../examples/counter/simulation.json"))
+            .load(Path::new("../examples/counter/simulation.yacs_sim"))
             .unwrap();
         app.open(Path::new("../examples/digital/results"));
         let saved = app.view.cursor;
@@ -234,15 +288,11 @@ mod tests {
             frame(vec![])
         };
         let labels = click(initial["Einstellungen"]);
-        assert!(
-            labels.contains_key("Simulationsauftrag"),
-            "{:?}",
-            labels.keys()
-        );
+        assert!(labels.contains_key("Simulation"), "{:?}", labels.keys());
         let labels = click(labels["English"]);
         for key in [
             "Settings",
-            "Simulation job",
+            "Simulation",
             "Channels",
             "Completed",
             "Open results…",

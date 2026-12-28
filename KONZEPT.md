@@ -73,7 +73,7 @@ Der gespeicherte KiCad-Schaltplan ist die maßgebliche Quelle für Bauteile und 
 1. **Schaltung öffnen.** In der GUI oder über die CLI wählt der Anwender den Hauptschaltplan (`.kicad_sch`) aus. Im ersten Ausbauschritt erzeugt der Simulator im Hintergrund mit `kicad-cli sch export netlist --format kicadxml` eine Netzliste. Eine bereits exportierte XML-Netzliste lässt sich auch ohne lokale KiCad-Installation importieren.
 2. **Bauteile zuordnen.** Der Importer übernimmt Referenzbezeichner, Symbolnamen, Werte, Pinnummern und Netze. Er fasst die Teile eines ICs einschließlich seiner Versorgungspins zu einer Instanz zusammen. So werden beispielsweise U1A bis U1D den vier Gattern desselben 74HC00 zugeordnet. Lokale Netze verschiedener Hierarchieblätter bleiben getrennt.
 3. **Simulationsangaben ergänzen.** Der Anwender prüft Massebezug, Modellzuordnung und Signalquellen. Der Importer meldet unklare Werte, fehlende Modelle und nicht zugeordnete Pins mit Blatt, Bauteil und Anschluss. Er lässt betroffene Bauteile nicht stillschweigend weg.
-4. **Prüfen und simulieren.** Der Import erzeugt eine Schaltungsbeschreibung gemäß [INPUT_FORMAT.md](INPUT_FORMAT.md). Der separate Auftrag `simulation.json` legt Analyse und Messsignale fest. Die vorhandenen JSON-Schaltungen bleiben als reproduzierbare Testfälle und für automatisierte Läufe nutzbar.
+4. **Prüfen und simulieren.** Der Import erzeugt eine Schaltungsbeschreibung gemäß [INPUT_FORMAT.md](INPUT_FORMAT.md). Der separate Auftrag `simulation.yacs_sim` legt Analyse und Messsignale fest. Die vorhandenen JSON-Schaltungen bleiben als reproduzierbare Testfälle und für automatisierte Läufe nutzbar.
 5. **Änderungen übernehmen.** Nach einer Änderung in KiCad speichert der Anwender den Schaltplan und aktualisiert den Import. Bei einer extern exportierten Netzliste muss diese zuvor neu erzeugt werden. Der Simulator zeigt hinzugefügte, entfernte und geänderte Bauteile und Netze an. Eindeutige Zuordnungen bleiben erhalten. Ungültige Modell- oder Messverweise müssen vor dem nächsten Lauf geklärt werden.
 
 Für die interaktive Ansicht liest der Simulator die Geometrie und die eingebetteten Symbole direkt aus den `.kicad_sch`-Dateien. Die KiCad-Netzliste bleibt maßgeblich für die elektrischen Verbindungen. Blattinstanz, Symbolreferenz und Pinnummer verbinden die Zeichnung mit den Messgrößen. Bei einem reinen XML-Import wird die Ansicht automatisch aus der Netzliste erzeugt. Eine nachträglich verknüpfte KiCad-Zeichnung hat Vorrang.
@@ -130,7 +130,7 @@ Die GUI unterstützt Deutsch und Englisch. Sie erkennt die Systemsprache beim St
 
 #### G1 – Signalansicht (Waveform Viewer)
 
-Der Anwender öffnet einen [Ergebnisordner](OUTPUT_FORMAT.md), wählt links Signale aus und ordnet sie als Kurven oder digitale Spuren an. Ein gemeinsamer Zeitbereich hält alle Spuren beim Zoomen und Verschieben synchron. Beim [belasteten CMOS-Inverter](examples/mixed/simulation.json) lässt sich so die interne Umschaltung von `U1A.Y` mit dem Spannungsverlauf an `V(out_n)` vergleichen.
+Der Anwender öffnet einen [Ergebnisordner](OUTPUT_FORMAT.md), wählt links Signale aus und ordnet sie als Kurven oder digitale Spuren an. Ein gemeinsamer Zeitbereich hält alle Spuren beim Zoomen und Verschieben synchron. Beim [belasteten CMOS-Inverter](examples/mixed/simulation.yacs_sim) lässt sich so die interne Umschaltung von `U1A.Y` mit dem Spannungsverlauf an `V(out_n)` vergleichen.
 
 - **Messen.** Zwei verschiebbare Cursor zeigen die Werte an A und B, die Zeitdifferenz und je nach Kanal ΔU oder ΔI. Für einen von null verschiedenen Abstand zeigt die Oberfläche zusätzlich den Kehrwert des absoluten Abstands. Er entspricht der Frequenz, wenn die Cursor genau eine Periode markieren. Abgeleitete Kurven wie `V(in) - V(out)` werden aus vorhandenen Kanälen gleicher Einheit berechnet.
 - **Digitalwerte.** Digitale Spuren halten ihren Wert bis zum nächsten Ereignis. Busse lassen sich binär, hexadezimal oder dezimal anzeigen. Bei unbekannten oder hochohmigen Bits bleibt das Bitmuster mit `X` und `Z` sichtbar. Gleichzeitige Ereignisse lassen sich nach Ereignisrunde auflösen.
@@ -308,7 +308,7 @@ Die Zahl in `schema_version` kennzeichnet das Format. Einzelgrößen werden als 
 
 #### Beispiel A – Bibliothek mit einer Diode
 
-Die Datei `analog.json` definiert die Stromrichtung von `A` nach `K`. Die Spannung ist $V_A-V_K$. Der Kennlinientyp legt fest, was die Spalten bedeuten. Die lineare Ladungskennlinie beschreibt hier eine konstante Kapazität von 4 pF.
+Die Datei `analog.yacs_lib` definiert die Stromrichtung von `A` nach `K`. Die Spannung ist $V_A-V_K$. Der Kennlinientyp legt fest, was die Spalten bedeuten. Die lineare Ladungskennlinie beschreibt hier eine konstante Kapazität von 4 pF.
 
 ~~~json
 {
@@ -338,12 +338,12 @@ Die Datei `analog.json` definiert die Stromrichtung von `A` nach `K`. Die Spannu
 
 #### Beispiel B – Schaltung und Analyseauftrag
 
-Die [Schaltung](examples/diode-rc/circuit.json) lädt die Bibliothek relativ zum Verzeichnis der Schaltung. Die Quelle steigt in 1 µs von 0 auf 1 V. Am Knoten `out` liegen ein Kondensator und die Diode parallel. Der Startarbeitspunkt wird bei 0 V berechnet. Der Knick am Ende der Rampe ist eine bekannte Zeitgrenze.
+Die [Schaltung](examples/diode-rc/circuit.yacs_ckt) lädt die Bibliothek relativ zum Verzeichnis der Schaltung. Die Quelle steigt in 1 µs von 0 auf 1 V. Am Knoten `out` liegen ein Kondensator und die Diode parallel. Der Startarbeitspunkt wird bei 0 V berechnet. Der Knick am Ende der Rampe ist eine bekannte Zeitgrenze.
 
 ~~~json
 {
   "schema_version": 1,
-  "libraries": ["../models/analog.json"],
+  "libraries": ["../models/analog.yacs_lib"],
   "ground": "0",
   "components": [
     {
@@ -359,12 +359,12 @@ Die [Schaltung](examples/diode-rc/circuit.json) lädt die Bibliothek relativ zum
 }
 ~~~
 
-Der getrennte [Simulationsauftrag](examples/diode-rc/simulation.json) bestimmt Verfahren, Endzeit und Kanäle.
+Der getrennte [Simulationsauftrag](examples/diode-rc/simulation.yacs_sim) bestimmt Verfahren, Endzeit und Kanäle.
 
 ~~~json
 {
   "schema_version": 1,
-  "circuit": "circuit.json",
+  "circuit": "circuit.yacs_ckt",
   "analysis": {
     "kind": "transient",
     "initial": "operating_point",
@@ -380,7 +380,7 @@ Der getrennte [Simulationsauftrag](examples/diode-rc/simulation.json) bestimmt V
 
 #### Beispiel C – Wiederverwendbares Gatter mit elektrischen Pins
 
-Die Bibliothek `logic.json` beschreibt ein einzelnes NAND-Gatter mit einem vereinfachten CMOS-Profil für 5 V. Die hochohmigen Eingänge werden hier durch ihre Kapazität und eine angenommene Schaltschwelle beschrieben. Die Ausgangstabellen verwenden die jeweilige Spannung **über dem Treiber** gemäß Abschnitt 3.4.
+Die Bibliothek `logic.yacs_lib` beschreibt ein einzelnes NAND-Gatter mit einem vereinfachten CMOS-Profil für 5 V. Die hochohmigen Eingänge werden hier durch ihre Kapazität und eine angenommene Schaltschwelle beschrieben. Die Ausgangstabellen verwenden die jeweilige Spannung **über dem Treiber** gemäß Abschnitt 3.4.
 
 ~~~json
 {
@@ -413,7 +413,7 @@ Die Bibliothek `logic.json` beschreibt ein einzelnes NAND-Gatter mit einem verei
 }
 ~~~
 
-Nach Aufnahme von `logic.json` in `libraries` kann eine Schaltung folgende Instanz in `components` verwenden. Die übergeordnete Schaltung stellt die Versorgung `v5` und den Eingang `clk` bereit. Durch die Verbindung von B mit HIGH wirkt das NAND als Inverter.
+Nach Aufnahme von `logic.yacs_lib` in `libraries` kann eine Schaltung folgende Instanz in `components` verwenden. Die übergeordnete Schaltung stellt die Versorgung `v5` und den Eingang `clk` bereit. Durch die Verbindung von B mit HIGH wirkt das NAND als Inverter.
 
 ~~~json
 {
@@ -427,7 +427,7 @@ Für ein komplettes 74xx-Gehäuse ordnet eine zusätzliche Zuordnung die Gatter 
 
 #### Prüfung vor dem Simulationsstart
 
-Der Importer prüft Formatversion, Pflichtfelder, eindeutige Namen, Einheiten, Referenzen, vollständige Pinbelegungen und die in Abschnitt 3.3 beschriebenen Kennlinienbedingungen. Unbekannte Felder und doppelte Schlüssel werden gemeldet. Eine Fehlermeldung nennt Datei, Objektpfad, beanstandeten Wert und erwartete Größe. Beispielsweise verweist eine doppelte Stützspannung direkt auf `analog.json → models.D_demo.current.points[3][0]`. Eine nicht unterstützte Versorgungsspannung darf nicht stillschweigend mit einem Profil für 5 V simuliert werden.
+Der Importer prüft Formatversion, Pflichtfelder, eindeutige Namen, Einheiten, Referenzen, vollständige Pinbelegungen und die in Abschnitt 3.3 beschriebenen Kennlinienbedingungen. Unbekannte Felder und doppelte Schlüssel werden gemeldet. Eine Fehlermeldung nennt Datei, Objektpfad, beanstandeten Wert und erwartete Größe. Beispielsweise verweist eine doppelte Stützspannung direkt auf `analog.yacs_lib → models.D_demo.current.points[3][0]`. Eine nicht unterstützte Versorgungsspannung darf nicht stillschweigend mit einem Profil für 5 V simuliert werden.
 
 ### 3.6 Digitale ICs aus Datenblättern beschreiben
 
@@ -598,12 +598,12 @@ timing = "74HC00"
 
 ~~~text
 models/
-  functions/        gates.toml, flipflops.toml, counters.toml, shift595.toml
-  characteristics/  ls_input.json, ls_pullup.json, ls_pulldown.json
-  families/         74ls.toml, 74hc.toml
-  packages/         quad_nand_dip14.toml
-  timing/           74ls00.toml, 74hc00.toml
-  devices/          74ls00.toml, 74hc00.toml
+  functions/        gates.yacs_lib_toml, flipflops.yacs_lib_toml, counters.yacs_lib_toml, shift595.yacs_lib_toml
+  characteristics/  ls_input.yacs_lib, ls_pullup.yacs_lib, ls_pulldown.yacs_lib
+  families/         74ls.yacs_lib_toml, 74hc.yacs_lib_toml
+  packages/         quad_nand_dip14.yacs_lib_toml
+  timing/           74ls00.yacs_lib_toml, 74hc00.yacs_lib_toml
+  devices/          74ls00.yacs_lib_toml, 74hc00.yacs_lib_toml
   tests/            nand_vectors.json, shift595_sequences.json
 ~~~
 
@@ -772,7 +772,7 @@ Die folgenden Abnahmetests werden für KiCad 10 und KiCad 11 getrennt durchgefü
 
 | Abnahmetest | Erwartetes Ergebnis |
 |---|---|
-| Spannungsteiler in KiCad | Der automatisch geöffnete Schaltplan und die separat exportierte XML-Netzliste ergeben dieselbe Pin-Netz-Zuordnung. Am Mittelpunkt liegen wie im [Referenzfall](examples/divider/simulation.json) 2,5 V an. |
+| Spannungsteiler in KiCad | Der automatisch geöffnete Schaltplan und die separat exportierte XML-Netzliste ergeben dieselbe Pin-Netz-Zuordnung. Am Mittelpunkt liegen wie im [Referenzfall](examples/divider/simulation.yacs_sim) 2,5 V an. |
 | Hierarchischer Schaltplan mit 74HC00 | Lokale Netze mit gleichem Namen bleiben getrennt. Vier Gatter und die Versorgung gehören zu einem Gehäuse. |
 | Erneuter Import | Eine geänderte Widerstandsangabe wird übernommen. Ein entfernter Messknoten wird vor dem Start gemeldet. Schaltplan und gespeicherter Analyseauftrag bleiben unverändert. |
 
@@ -837,7 +837,7 @@ Die G-Reihe kann unabhängig von der weiteren Solveroptimierung voranschreiten. 
 - **M0** verwendet die sechs Schemas und die Beispieldateien als gemeinsame Grundlage. Der erste Commit mit den Spezifikationen dokumentiert die Vorbereitung. Der Abschlusscommit folgt erst nach Abnahme des ausführbaren M0.
 - **M2** prüft bei erzwungenem Solverabbruch den letzten bestätigten Zeitpunkt und die Diagnose. Verworfene Versuche erzeugen keine Messzeilen.
 - **M3** vergleicht die Ereignisse des [NAND-Beispiels](examples/digital/results/digital.csv) einschließlich Anfangszustand mit der Referenz.
-- **M4** erfasst beim [CMOS-Inverter](examples/mixed/simulation.json) den logischen Ausgang und die analoge Pinspannung getrennt.
+- **M4** erfasst beim [CMOS-Inverter](examples/mixed/simulation.yacs_sim) den logischen Ausgang und die analoge Pinspannung getrennt.
 - **M5 bis M7** ergänzen die Formate vor der Freigabe neuer Modellarten und prüfen bestehende Beispiele auf Kompatibilität.
 
 ### Entscheidung nach dem Praxistest

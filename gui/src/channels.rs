@@ -109,7 +109,7 @@ impl Channels {
             {
                 restore(out, default);
             }
-            if ui.button(lang.t("clear")).clicked() {
+            if ui.button(lang.t("clear_channels")).clicked() {
                 out["analog"] = json!([]);
                 out["digital"] = json!([]);
             }
@@ -175,7 +175,7 @@ mod tests {
             "divider", "digital", "mixed", "quad", "counter", "shift", "rc", "diode-rc",
         ] {
             let job = Job::load(std::path::Path::new(&format!(
-                "../examples/{example}/simulation.json"
+                "../examples/{example}/simulation.yacs_sim"
             )))
             .unwrap();
             let channels = Channels::discover(job.clone()).unwrap();

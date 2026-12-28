@@ -56,7 +56,7 @@ def crossings(name, samples):
 
 def compare(executable, path, modules):
     """Load the local ngspice installation and request both comparison models."""
-    subprocess.run([executable, "run", ROOT/"examples/mixed/simulation.json","--out","results"], check=True)
+    subprocess.run([executable, "run", ROOT/"examples/mixed/simulation.yacs_sim","--out","results"], check=True)
     with Path("results/analog.csv").open() as stream:
         crossings("YACS", [(float(r["time_s"]),float(r["V(out_n)"])) for r in csv.DictReader(stream)])
     with os.add_dll_directory(str(path.parent)):

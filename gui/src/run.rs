@@ -74,6 +74,11 @@ impl Run {
     }
 
     pub fn save_as(&self, path: &Path) -> Result<()> {
+        ensure!(
+            path.extension()
+                .is_some_and(|ext| ext == input::SIMULATION_EXT),
+            "simulation_extension"
+        );
         let job = self.job()?;
         let dir = path.parent().context("missing_folder")?;
         let mut spec = job.spec;
@@ -106,7 +111,7 @@ impl Run {
             fs::create_dir_all(&root)?;
         }
         let root = root.canonicalize()?;
-        job.file = root.join("simulation.json");
+        job.file = root.join("simulation.yacs_sim");
         job.spec["circuit"] = json!(job.circuit_file);
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
@@ -125,7 +130,7 @@ impl Run {
                 .context("no_project")?
                 .join(text(&self.spec["circuit"]))
                 .canonicalize()?;
-            ensure!(circuit.ends_with("circuit.json"), "no_project");
+            ensure!(circuit.ends_with("circuit.yacs_ckt"), "no_project");
             let target = circuit.parent().context("no_project")?;
             let preview = kicad::prepare_refresh(src, target)?;
             let changes = preview.changes();
@@ -134,7 +139,7 @@ impl Run {
                 .replace("{changes}", &changes.join(", "))
                 .replace("{folder}", &target.display().to_string());
             if rfd::MessageDialog::new()
-                .set_title("KiCad")
+                .set_title(lang.t("refresh_circuit").trim_end_matches('…'))
                 .set_description(prompt)
                 .set_buttons(rfd::MessageButtons::OkCancel)
                 .show()
@@ -154,7 +159,7 @@ impl Run {
             kicad::import_project(src, &target)?;
             target
         };
-        Ok(Some(dir.join("simulation.json")))
+        Ok(Some(dir.join("simulation.yacs_sim")))
     }
     fn time(ui: &mut Ui, a: &mut Value, key: &str, label: &str, hint: &str) {
         let current = text(&a[key]).to_owned();
@@ -233,7 +238,7 @@ impl Run {
                 .response
                 .on_hover_text(lang.t("solver_hint"));
                 ui.add_enabled_ui(!self.automatic, |ui| {
-                    Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("step_hint"))
+                    Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("max_hint"))
                 });
                 let mut solver = a.get("solver").cloned().unwrap_or(json!({}));
                 Self::time(
@@ -249,7 +254,7 @@ impl Run {
                         &mut solver,
                         "initial_step",
                         lang.t("initial_step"),
-                        lang.t("step_hint"),
+                        lang.t("initial_hint"),
                     );
                 }
                 for (key, label, default) in [
@@ -293,7 +298,7 @@ impl Run {
             if let Some(dir) = &self.output {
                 ui.label(dir.display().to_string());
                 ui.small(lang.t("output_once"));
-                if ui.button(lang.t("automatic")).clicked() {
+                if ui.button(lang.t("default_output")).clicked() {
                     self.output = None;
                 }
             } else {
@@ -373,7 +378,7 @@ mod tests {
         let custom = temp.path().join("custom");
         fs::create_dir(&custom).unwrap();
         let mut run = Run::default();
-        run.load(Path::new("../examples/digital/simulation.json"))
+        run.load(Path::new("../examples/digital/simulation.yacs_sim"))
             .unwrap();
         run.output = Some(custom.clone());
         run.launch(&results).unwrap();
@@ -409,11 +414,14 @@ mod tests {
     #[test]
     fn save_copy_and_preserve_time_limits() {
         let dir = tempfile::tempdir().unwrap();
-        let copy = dir.path().join("copy.json");
+        let copy = dir.path().join("copy.yacs_sim");
         let mut run = Run::default();
-        run.load(Path::new("../examples/rc/simulation.json"))
+        run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
         let old = run.job().unwrap();
+        let legacy = dir.path().join("copy.json");
+        assert!(run.save_as(&legacy).is_err());
+        assert!(!legacy.exists());
         run.spec["analysis"]["stop"] = json!("1 ms");
         run.auto_limit();
         assert_eq!(run.job().unwrap().max_step, 1e-5);

@@ -4,7 +4,7 @@
 
 [Schaltung und Einheiten](INPUT_FORMAT.md) · [Modellschema](schemas/model.schema.json) · [Numerik und Beispiele](KONZEPT.md) · [Ausgabe](OUTPUT_FORMAT.md)
 
-Eine Bibliothek enthält `schema_version = 1` und mindestens eine der folgenden benannten Sammlungen. JSON und TOML werden vor der Prüfung in dieselbe Datenstruktur übersetzt. Ein TOML-Datum oder ein nicht endlicher Zahlenwert ist kein gültiger Modellparameter.
+Modellbibliotheken verwenden `.yacs_lib` für JSON und `.yacs_lib_toml` für TOML. Eine Bibliothek enthält `schema_version = 1` und mindestens eine der folgenden benannten Sammlungen. JSON und TOML werden vor der Prüfung in dieselbe Datenstruktur übersetzt. Ein TOML-Datum oder ein nicht endlicher Zahlenwert ist kein gültiger Modellparameter.
 
 | Sammlung | Inhalt und Referenzen |
 |---|---|
@@ -18,7 +18,7 @@ Alle in `libraries` aufgeführten Dateien bilden einen gemeinsamen Namensraum je
 
 ## 1. Analoge Bauteile
 
-Lineare Widerstände und Kondensatoren sind direkt in der [Schaltung](INPUT_FORMAT.md) definiert. Als erstes nichtlineares Bibliotheksmodell dient die [Diode D_demo](examples/models/analog.json).
+Lineare Widerstände und Kondensatoren sind direkt in der [Schaltung](INPUT_FORMAT.md) definiert. Als erstes nichtlineares Bibliotheksmodell dient die [Diode D_demo](examples/models/analog.yacs_lib).
 
 Für `kind = diode` sind `pins = ["A","K"]`, `source` und `current` Pflicht. Die unabhängige Spannung ist `V(A) − V(K)`. Die Kennlinie liefert den von A nach K fließenden Leitungsstrom. Das optionale Feld `charge` ergänzt die Ladung an A, an K wird ihr Gegenwert verbucht. Ohne `charge` ist der dynamische Anteil null.
 
@@ -38,7 +38,7 @@ Für PCHIP werden die Knotenableitungen aus benachbarten Sekanten nach dem in Ab
 
 ## 2. Digitale Funktion und Instanz
 
-Das [vollständige TOML-Beispiel](examples/models/digital.toml) enthält eine NAND-Funktion, ihre alternative Wahrheitstabelle, einen Tristate-Treiber und das rein digitale Bauteil `NAND_ideal`. Für die Simulation zählt nur die im Modell referenzierte Funktion.
+Das [vollständige TOML-Beispiel](examples/models/digital.yacs_lib_toml) enthält eine NAND-Funktion, ihre alternative Wahrheitstabelle, einen Tristate-Treiber und das rein digitale Bauteil `NAND_ideal`. Für die Simulation zählt nur die im Modell referenzierte Funktion.
 
 ~~~toml
 schema_version = 1
@@ -79,7 +79,7 @@ Die Ausdruckssprache umfasst Bezeichner, qualifizierte Blockausgänge wie `shift
 
 ## 3. Elektrische Profile und Gehäuse
 
-Das [CMOS-Beispiel](examples/models/logic.json) benutzt eine Schaltschwelle von 2,5 V bei 5 V Versorgung. Die Zahlen sind Modellannahmen. Ein realer Datensatz nennt in `source` Hersteller, Revision und Fundstelle oder kennzeichnet eine Schätzung.
+Das [CMOS-Beispiel](examples/models/logic.yacs_lib) benutzt eine Schaltschwelle von 2,5 V bei 5 V Versorgung. Die Zahlen sind Modellannahmen. Ein realer Datensatz nennt in `source` Hersteller, Revision und Fundstelle oder kennzeichnet eine Schätzung.
 
 | Teil des Profils | Festlegung |
 |---|---|
@@ -96,12 +96,12 @@ Der benannte Zeitdatensatz enthält `source`, `conditions` und `delay`. Optional
 
 ## 4. Umfang der Version 1
 
-Die Dateien definieren die ersten direkt nutzbaren Modellarten und die digitalen Blöcke. Der Compiler meldet fehlende Fähigkeiten als `UNSUPPORTED_FEATURE`. Die [aktiven Beispiele](examples/models/active.json) ergänzen `npn` mit gemeinsamer Übergangskennlinie `junction` und den beiden Transportfaktoren `alpha_f` und `alpha_r` zwischen 0 und 1. Das optionale Feld `base_emitter_capacitance` enthält eine positive Kapazität in Farad mit optionalem SI-Präfix. Ihr Ladestrom geht mit entgegengesetzten Vorzeichen in Basis- und Emitterstrom ein. Ohne dieses Feld bleibt das Modell statisch. `comparator` und `opamp` verwenden `gain`, `resistance`, `current_limit` und optional die Zeitkonstante `tau`. Der Differenzeingang P minus N steuert eine glatte, strombegrenzte Ausgangsstufe. Der [Zähler](examples/counter/circuit.json) belegt seine Ausgangsbits einzeln mit Q0 bis Q3. Bei eigenständigen analogen Teilschaltungen und mehrdimensionalen Kennfeldern stehen bisher die Modellansätze im Konzept. Vor ihrer Implementierung sind eigene Schemaeinträge und Referenzfälle erforderlich. Freie, ungeprüfte Parameterobjekte sind nicht vorgesehen.
+Die Dateien definieren die ersten direkt nutzbaren Modellarten und die digitalen Blöcke. Der Compiler meldet fehlende Fähigkeiten als `UNSUPPORTED_FEATURE`. Die [aktiven Beispiele](examples/models/active.yacs_lib) ergänzen `npn` mit gemeinsamer Übergangskennlinie `junction` und den beiden Transportfaktoren `alpha_f` und `alpha_r` zwischen 0 und 1. Das optionale Feld `base_emitter_capacitance` enthält eine positive Kapazität in Farad mit optionalem SI-Präfix. Ihr Ladestrom geht mit entgegengesetzten Vorzeichen in Basis- und Emitterstrom ein. Ohne dieses Feld bleibt das Modell statisch. `comparator` und `opamp` verwenden `gain`, `resistance`, `current_limit` und optional die Zeitkonstante `tau`. Der Differenzeingang P minus N steuert eine glatte, strombegrenzte Ausgangsstufe. Der [Zähler](examples/counter/circuit.yacs_ckt) belegt seine Ausgangsbits einzeln mit Q0 bis Q3. Bei eigenständigen analogen Teilschaltungen und mehrdimensionalen Kennfeldern stehen bisher die Modellansätze im Konzept. Vor ihrer Implementierung sind eigene Schemaeinträge und Referenzfälle erforderlich. Freie, ungeprüfte Parameterobjekte sind nicht vorgesehen.
 
 ### Analoge Makromodelle
 
-In `examples/models/active.json` verwendet `nmos` die Anschlüsse D, G, S, die Schwellspannung `threshold`, den positiven Zahlenwert `beta` in A/V² und die passive Diodenkennlinie `body` von S nach D. Das Kanalmodell verwendet das quadratische Langkanalgesetz ohne Gate-Kapazitäten. `opamp` verwendet wie `comparator` die Anschlüsse P, N, Y, VCC, GND sowie Verstärkung, Ausgangswiderstand und Stromgrenze. Das optionale `tau` in Sekunden ergänzt einen dominanten Pol. Die Beispielparameter sind frei gewählt.
+In `examples/models/active.yacs_lib` verwendet `nmos` die Anschlüsse D, G, S, die Schwellspannung `threshold`, den positiven Zahlenwert `beta` in A/V² und die passive Diodenkennlinie `body` von S nach D. Das Kanalmodell verwendet das quadratische Langkanalgesetz ohne Gate-Kapazitäten. `opamp` verwendet wie `comparator` die Anschlüsse P, N, Y, VCC, GND sowie Verstärkung, Ausgangswiderstand und Stromgrenze. Das optionale `tau` in Sekunden ergänzt einen dominanten Pol. Die Beispielparameter sind frei gewählt.
 
 ### Register und Zeitfenster
 
-`examples/models/shift.toml` zeigt die Funktionsblöcke des 74HC595 mit gemeinsamem Register-Snapshot je Ereignisrunde. Interne Quellen sind Ports oder Registerausgänge mit absteigenden Bereichen bzw. Einzelbits. `check` verknüpft bei einem digitalen Modell die Felder `data`, `clock`, `edge` mit einem benannten `timing`-Profil. Verstöße gegen Setup, Hold und minimale Taktpulsdauer erzeugen Warnungen. Die Logik arbeitet deterministisch weiter. `enable` und `disable` überschreiben die Standardverzögerung bei Wechseln aus und nach Z.
+`examples/models/shift.yacs_lib_toml` zeigt die Funktionsblöcke des 74HC595 mit gemeinsamem Register-Snapshot je Ereignisrunde. Interne Quellen sind Ports oder Registerausgänge mit absteigenden Bereichen bzw. Einzelbits. `check` verknüpft bei einem digitalen Modell die Felder `data`, `clock`, `edge` mit einem benannten `timing`-Profil. Verstöße gegen Setup, Hold und minimale Taktpulsdauer erzeugen Warnungen. Die Logik arbeitet deterministisch weiter. `enable` und `disable` überschreiben die Standardverzögerung bei Wechseln aus und nach Z.

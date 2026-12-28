@@ -14,7 +14,7 @@ fn fixture(name: &str) -> (tempfile::TempDir, Job, Channels, Viewer) {
     }
     let xml = source.join(format!("{name}.xml"));
     kicad::import_project(&xml, &dir).unwrap();
-    let job = Job::load(&dir.join("simulation.json")).unwrap();
+    let job = Job::load(&dir.join("simulation.yacs_sim")).unwrap();
     let channels = Channels::discover(job.clone()).unwrap();
     assert!(
         Viewer::load(&job, &channels)
@@ -253,7 +253,7 @@ fn live_import_and_attach() {
     let source = Path::new("../examples/kicad/divider.kicad_sch");
     kicad::import_project(source, dir).unwrap();
     let mut run = crate::run::Run::default();
-    let path = dir.join("simulation.json");
+    let path = dir.join("simulation.yacs_sim");
     run.load(&path).unwrap();
     assert!(run.drawing.is_some(), "{}", run.drawing_issue);
     let mut spec = run.spec.clone();
@@ -291,7 +291,12 @@ fn automatic_example_sheets() {
     for name in [
         "counter", "digital", "divider", "mixed", "quad", "shift", "rc", "diode-rc",
     ] {
-        let job = Job::load(&Path::new("../examples").join(name).join("simulation.json")).unwrap();
+        let job = Job::load(
+            &Path::new("../examples")
+                .join(name)
+                .join("simulation.yacs_sim"),
+        )
+        .unwrap();
         let channels = Channels::discover(job.clone()).unwrap();
         let mut viewer = Viewer::load(&job, &channels).unwrap();
         assert!(viewer.drawing.generated_layout());
@@ -390,7 +395,7 @@ fn automatic_example_sheets() {
 /// are inferred from the model connectivity, independently of saved coordinates.
 #[test]
 fn generated_counter_probes() {
-    let job = Job::load(Path::new("../examples/counter/simulation.json")).unwrap();
+    let job = Job::load(Path::new("../examples/counter/simulation.yacs_sim")).unwrap();
     let channels = Channels::discover(job.clone()).unwrap();
     let viewer = Viewer::load(&job, &channels).unwrap();
     let sheet = &viewer.drawing.sheets[0];
@@ -473,7 +478,7 @@ fn ltspice_placement_and_probes() {
     let mut app = crate::App::default();
     let project = yacs::spice::Project::read(Path::new("../examples/ltspice/divider.asc")).unwrap();
     app.open_spice(&project, dir.path()).unwrap();
-    let file = dir.path().join("simulation.json");
+    let file = dir.path().join("simulation.yacs_sim");
     app.load_job(&file).unwrap();
     let viewer = app.run.drawing.as_ref().unwrap();
     assert!(viewer.drawing.ltspice.is_some());
@@ -512,7 +517,7 @@ fn ltspice_placement_and_probes() {
         );
         assert_eq!(pick(pos2(53., 12.8)), Some(Hit::Signal("V(out)".into())));
     });
-    let path = dir.path().join("circuit.json");
+    let path = dir.path().join("circuit.yacs_ckt");
     let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     raw["components"][1]["pins"]["n"] = json!("0");
     fs::write(path, raw.to_string()).unwrap();
@@ -581,7 +586,7 @@ FLAG 160 96 0";
     fs::write(&source, raw.replace("FLAG -48 48 0", "FLAG -48 48 G")).unwrap();
     let err = yacs::spice::Project::read(&source).err().unwrap();
     assert!(format!("{err:#}").contains("bulk"));
-    let job = Job::load(&output.join("simulation.json")).unwrap();
+    let job = Job::load(&output.join("simulation.yacs_sim")).unwrap();
     let channels = Channels::discover(job.clone()).unwrap();
     let viewer = Viewer::load(&job, &channels).unwrap();
     let m = &viewer.drawing.sheets[0].parts[0];

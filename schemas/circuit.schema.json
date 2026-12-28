@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "schema_version": {"const":1},
-    "libraries": {"type":"array","items":{"type":"string","minLength":1},"minItems":0,"uniqueItems":true},
+    "libraries": {"type":"array","items":{"type":"string","pattern":"\\.yacs_lib(_toml)?$"},"minItems":0,"uniqueItems":true},
     "ground": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
     "components": {"type":"array","items":{"$ref":"#/$defs/component"},"minItems":1}
   },

@@ -110,6 +110,7 @@ impl View {
         }
         if d.analog.len() > 1 {
             ui.collapsing(lang.t("difference"), |ui| {
+                ui.small(lang.t("difference_hint"));
                 for (i, p) in self.pair.iter_mut().enumerate() {
                     egui::ComboBox::from_id_salt(i)
                         .selected_text(&d.analog[*p].name)
@@ -171,7 +172,7 @@ impl View {
                 for (field, title) in [
                     ("accepted_steps", lang.t("accepted")),
                     ("rejected_steps", lang.t("rejected")),
-                    ("newton_iterations", "Newton"),
+                    ("newton_iterations", lang.t("iterations")),
                     ("digital_events", lang.t("events")),
                 ] {
                     ui.label(format!("{title}   {}", d.stats[field]));
@@ -187,13 +188,17 @@ impl View {
     /// Draw the common time controls and stacked traces.
     pub fn show(&mut self, ui: &mut Ui, d: &Data, lang: Language) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button(lang.t("fit")).clicked() {
+            if ui
+                .button(lang.t("fit"))
+                .on_hover_text(lang.t("fit_hint"))
+                .clicked()
+            {
                 self.fit(d)
             }
-            if ui.button("−").clicked() {
+            if ui.button("−").on_hover_text(lang.t("zoom_out")).clicked() {
                 self.zoom(2., 0.5)
             }
-            if ui.button("+").clicked() {
+            if ui.button("+").on_hover_text(lang.t("zoom_in")).clicked() {
                 self.zoom(0.5, 0.5)
             }
             ui.separator();
@@ -209,7 +214,8 @@ impl View {
                     }),
                 );
             }
-            ui.checkbox(&mut self.snap, lang.t("snap"));
+            ui.checkbox(&mut self.snap, lang.t("snap"))
+                .on_hover_text(lang.t("snap_hint"));
             let dt = self.cursor[1] - self.cursor[0];
             ui.monospace(format!("Δt  {}", si(dt, "s")));
             if dt != 0. {
@@ -480,12 +486,12 @@ impl View {
                 .replace("{step}", &si(max_h, "s"))
                 .replace("{count}", &max_n.to_string())
         };
-        p.text(
-            r.left_top() + vec2(8., 5.),
-            Align2::LEFT_TOP,
+        let text = p.layout(
             label,
             FontId::monospace(12.),
             Color::WHITE,
+            (r.width() - 16.).max(1.),
         );
+        p.galley(r.left_top() + vec2(8., 5.), text, Color::WHITE);
     }
 }

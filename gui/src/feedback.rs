@@ -233,7 +233,7 @@ impl App {
                     }
                 }
                 ui.toggle_value(&mut self.run.diagnostics, l.t("diagnostics"))
-                    .on_hover_text(l.t("no_attempts"));
+                    .on_hover_text(l.t("diagnostics_hint"));
                 if ui.add_enabled(!busy, Button::new(l.t("reload"))).clicked() {
                     self.action(Action::Reload);
                 }

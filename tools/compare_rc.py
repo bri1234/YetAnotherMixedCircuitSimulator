@@ -46,7 +46,7 @@ def compare(executable, library):
     """Report maximum error on each solver's own output grid, without ranking speed."""
     with tempfile.TemporaryDirectory() as name:
         folder = Path(name)
-        subprocess.run([executable, "run", ROOT / "examples/rc/simulation.json",
+        subprocess.run([executable, "run", ROOT / "examples/rc/simulation.yacs_sim",
                         "--out", folder / "rc"], check=True)
         with (folder / "rc/analog.csv").open() as stream:
             yacs = [(float(row["time_s"]), float(row["V(out)"])) for row in csv.DictReader(stream)]

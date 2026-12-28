@@ -4,13 +4,13 @@
 
 [Konzept](KONZEPT.md) · [Modellbibliotheken](MODEL_FORMAT.md) · [Ergebnisse](OUTPUT_FORMAT.md)
 
-Ein Auftrag in `simulation.json` wählt eine Schaltung in `circuit.json` aus. Dieselbe Schaltung kann mit mehreren Aufträgen untersucht werden. Dateinamen sind frei wählbar. Alle relativen Verweise beziehen sich auf die Datei, in der sie stehen. Jede Schaltung bestimmt ihre eigenen Bibliotheken.
+Ein Auftrag in `simulation.yacs_sim` wählt eine Schaltung in `circuit.yacs_ckt` aus. Dieselbe Schaltung kann mit mehreren Aufträgen untersucht werden. Die Grundnamen sind frei wählbar. Simulationen erfordern die Endung `.yacs_sim`, Schaltungen `.yacs_ckt` und Modellbibliotheken `.yacs_lib` (JSON) oder `.yacs_lib_toml` (TOML). Alle relativen Verweise beziehen sich auf die Datei, in der sie stehen. Jede Schaltung bestimmt ihre eigenen Bibliotheken.
 
 | Datei | Strukturprüfung | Vollständiges Beispiel |
 |---|---|---|
-| Schaltung | [circuit.schema.json](schemas/circuit.schema.json) | [RC-Glied](examples/rc/circuit.json) |
-| Auftrag | [simulation.schema.json](schemas/simulation.schema.json) | [RC-Ladung](examples/rc/simulation.json) |
-| Bibliothek | [model.schema.json](schemas/model.schema.json) | [Diode](examples/models/analog.json) |
+| Schaltung | [circuit.schema.json](schemas/circuit.schema.json) | [RC-Glied](examples/rc/circuit.yacs_ckt) |
+| Auftrag | [simulation.schema.json](schemas/simulation.schema.json) | [RC-Ladung](examples/rc/simulation.yacs_sim) |
+| Bibliothek | [model.schema.json](schemas/model.schema.json) | [Diode](examples/models/analog.yacs_lib) |
 
 Alle Schemas verwenden JSON Schema Draft 2020-12. Sie legen Feldnamen, Typen und zulässige Kombinationen fest. Die folgenden fachlichen Prüfungen ergänzen die Schemas. Die Dateien spezifizieren die Schnittstelle des Rust-Programms. Der Prüfer am Ende dieses Dokuments kann bereits separat ausgeführt werden.
 
@@ -52,12 +52,12 @@ Bei Pulsen müssen Flankenzeiten und Plateau positiv sein. Ihre Summe darf die P
 
 ## 3. Simulationsauftrag
 
-Der folgende Auftrag gehört zum [Spannungsteiler](examples/divider/circuit.json). Der Ausgangsordner wird beim Aufruf gewählt.
+Der folgende Auftrag gehört zum [Spannungsteiler](examples/divider/circuit.yacs_ckt). Der Ausgangsordner wird beim Aufruf gewählt.
 
 ~~~json
 {
   "schema_version": 1,
-  "circuit": "circuit.json",
+  "circuit": "circuit.yacs_ckt",
   "analysis": {
     "kind": "transient",
     "initial": "operating_point",
@@ -111,8 +111,8 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 Die CLI akzeptiert folgende Aufrufe.
 
 ~~~text
-yacs check examples/rc/simulation.json
-yacs run examples/rc/simulation.json --out results/rc
+yacs check examples/rc/simulation.yacs_sim
+yacs run examples/rc/simulation.yacs_sim --out results/rc
 ~~~
 
 `check` prüft Bibliotheken, Pinzuordnung, Signaltypen, Messkanäle und Solverparameter. Ob das Gleichungssystem singulär ist, zeigt sich beim Lösen. `run` führt dieselben Prüfungen aus und schreibt in einen neuen oder leeren Ordner. Bestehende Ergebnisse werden nicht überschrieben. Rückgabewerte sind 0 für Erfolg, 2 für ungültige oder nicht unterstützte Eingaben, 3 für numerischen Abbruch, 4 für Ein-/Ausgabefehler und 130 für einen Benutzerabbruch.
@@ -121,11 +121,11 @@ yacs run examples/rc/simulation.json --out results/rc
 
 | Beispiel | Testziel |
 |---|---|
-| [Spannungsteiler](examples/divider/simulation.json) | Zwei gleiche Widerstände an 5 V ergeben 2,5 V und 2,5 mA. |
-| [RC-Ladung](examples/rc/simulation.json) | Bei anfangs 0 V nach 1 ms rund 3,1606 V. |
-| [Diode mit RC-Glied](examples/diode-rc/simulation.json) | Rampenquelle, PCHIP, adaptive Ausgabe. Stationärer Grenzwert rund 589,90 mV. |
-| [Digitales NAND](examples/digital/simulation.json) | TOML, zwei Ereignisfolgen und 1 ns Laufzeit. |
-| [CMOS-Inverter mit Last](examples/mixed/simulation.json) | Pulsquelle, NAND mit B an HIGH, 20 pF Last und getrennte logische und elektrische Messung. |
+| [Spannungsteiler](examples/divider/simulation.yacs_sim) | Zwei gleiche Widerstände an 5 V ergeben 2,5 V und 2,5 mA. |
+| [RC-Ladung](examples/rc/simulation.yacs_sim) | Bei anfangs 0 V nach 1 ms rund 3,1606 V. |
+| [Diode mit RC-Glied](examples/diode-rc/simulation.yacs_sim) | Rampenquelle, PCHIP, adaptive Ausgabe. Stationärer Grenzwert rund 589,90 mV. |
+| [Digitales NAND](examples/digital/simulation.yacs_sim) | TOML, zwei Ereignisfolgen und 1 ns Laufzeit. |
+| [CMOS-Inverter mit Last](examples/mixed/simulation.yacs_sim) | Pulsquelle, NAND mit B an HIGH, 20 pF Last und getrennte logische und elektrische Messung. |
 
 Der [Beispielprüfer](tools/check_formats.py) benötigt Python ab 3.11 und das Paket `jsonschema` ab 4.22. Aufruf aus dem Projektordner mit `python tools/check_formats.py`. Er prüft die gelieferten Dateien und gezielte Fehlerfälle. Die vollständige fachliche Prüfung der Schaltung ist Aufgabe des künftigen Rust-Compilers.
 
@@ -146,7 +146,7 @@ Beim Schaltplanimport speichert `kicad-view.json` im Projektordner den absoluten
 
 ## 7. SPICE-Import
 
-`yacs import examples/spice/rc.cir --out results/spice-rc` erzeugt `circuit.json`, `simulation.json` und bei Bedarf `models.json`. Der Import prüft den Auftrag mit dem YACS-Solver. Das Ziel muss neu oder leer sein. Die Dateien sind unabhängig von der Quelle. Bei einer Änderung der Netzliste importierst du sie in einen neuen Ordner.
+`yacs import examples/spice/rc.cir --out results/spice-rc` erzeugt `circuit.yacs_ckt`, `simulation.yacs_sim` und bei Bedarf `models.yacs_lib`. Der Import prüft den Auftrag mit dem YACS-Solver. Das Ziel muss neu oder leer sein. Die Dateien sind unabhängig von der Quelle. Bei einer Änderung der Netzliste importierst du sie in einen neuen Ordner.
 
 ### Unterstützter Umfang
 

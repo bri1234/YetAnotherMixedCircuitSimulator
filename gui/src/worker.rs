@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn pause_and_cancel() {
         let folder = tempfile::tempdir().unwrap();
-        let job = || Job::load(Path::new("../examples/mixed/simulation.json")).unwrap();
+        let job = || Job::load(Path::new("../examples/mixed/simulation.yacs_sim")).unwrap();
         let base = folder.path().join("base");
         yacs::run(&job(), &base, &AtomicBool::new(false)).unwrap();
         for cancel in [false, true] {

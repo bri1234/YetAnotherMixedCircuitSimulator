@@ -1,5 +1,6 @@
 //! Transactional library editing with curve and derivative preview.
-use crate::{i18n::Language, view::si};
+mod picker;
+use crate::{home, i18n::Language, view::si};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -59,6 +60,7 @@ impl TruthTable {
         ui.horizontal_wrapped(|ui| {
             if ui.button(lang.t("export_csv")).clicked()
                 && let Some(file) = rfd::FileDialog::new()
+                    .set_title(lang.t("export_csv").trim_end_matches('…'))
                     .add_filter("CSV", &["csv"])
                     .set_file_name(format!("{name}.csv"))
                     .save_file()
@@ -70,13 +72,18 @@ impl TruthTable {
             }
             if self.pages.len() > 1 {
                 ui.label(lang.t("page"));
-                if ui.add_enabled(self.page > 1, Button::new("◀")).clicked() {
+                if ui
+                    .add_enabled(self.page > 1, Button::new("◀"))
+                    .on_hover_text(lang.t("prev_page"))
+                    .clicked()
+                {
                     self.page -= 1;
                 }
                 ui.add(DragValue::new(&mut self.page).range(1..=self.pages.len()));
                 ui.label(format!("/ {}", self.pages.len()));
                 if ui
                     .add_enabled(self.page < self.pages.len(), Button::new("▶"))
+                    .on_hover_text(lang.t("next_page"))
                     .clicked()
                 {
                     self.page += 1;
@@ -107,6 +114,8 @@ impl TruthTable {
 #[derive(Default)]
 pub struct Editor {
     pub open: bool,
+    picker: Option<picker::Picker>,
+    open_error: String,
     file: PathBuf,
     original: String,
     raw: String,
@@ -137,8 +146,7 @@ impl Editor {
 
     /// Read a library, preserving the original text until a table edit.
     fn load(&mut self, file: &Path) -> Result<()> {
-        let raw = fs::read_to_string(file)?;
-        let doc = input::read(file, "model")?;
+        let (raw, doc) = input::read_source(file, "model")?;
         *self = Self {
             open: true,
             file: file.to_owned(),
@@ -158,7 +166,9 @@ impl Editor {
     }
     /// Decide how the library is serialized.
     fn toml(&self) -> bool {
-        self.file.extension().is_some_and(|x| x == "toml")
+        self.file
+            .extension()
+            .is_some_and(|x| x == input::TOML_MODEL_EXT)
     }
     /// Revalidate the exact serialized text, keeping invalid table values editable.
     fn validate(&mut self) {
@@ -434,9 +444,9 @@ impl Editor {
     }
 
     /// Offer file operations and both text and table editing in one window.
-    pub fn show(&mut self, ctx: &Context, lang: Language) {
+    pub fn show(&mut self, ctx: &Context, lang: Language, libraries: &[PathBuf]) {
         let mut open = self.open;
-        Window::new(lang.t("library"))
+        Window::new(lang.t("model_editor"))
             .id(Id::new("model_editor"))
             .open(&mut open)
             .default_width(650.)
@@ -444,13 +454,22 @@ impl Editor {
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button(lang.t("open_library")).clicked()
-                        && let Some(file) = rfd::FileDialog::new()
-                            .add_filter(lang.t("models"), &["json", "toml"])
-                            .pick_file()
-                        && let Err(e) = self.open_file(&file, lang)
-                    {
-                        self.error = format!("{e:#}");
+                    if self.picker.is_some() {
+                        if ui.button(lang.t("back")).clicked() {
+                            self.picker = None;
+                            self.open_error.clear();
+                        }
+                        ui.strong(lang.t("open_library").trim_end_matches('…'));
+                        return;
+                    }
+                    if ui.button(lang.t("open_library")).clicked() {
+                        let dir = self
+                            .file
+                            .parent()
+                            .map(Path::to_owned)
+                            .unwrap_or_else(|| home::examples_dir().join("models"));
+                        self.picker = Some(picker::Picker::new(dir, ctx));
+                        self.open_error.clear();
                     }
                     if ui
                         .add_enabled(!self.undo.is_empty(), Button::new(lang.t("undo")))
@@ -469,12 +488,25 @@ impl Editor {
                         self.error = format!("{e:#}");
                     }
                 });
-                ui.label(self.file.display().to_string());
+                if self.picker.is_some() || self.file.as_os_str().is_empty() {
+                    if let Some(file) = picker::choose(ui, lang, libraries, self.picker.as_mut()) {
+                        self.open_error.clear();
+                        if let Err(e) = self.open_file(&file, lang) {
+                            self.open_error = format!("{e:#}");
+                        }
+                    }
+                    if !self.open_error.is_empty() {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            lang.t("library_open_failed"),
+                        );
+                        ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
+                    }
+                    return;
+                }
+                ui.label(home::display_path(&self.file));
                 if !self.error.is_empty() {
                     ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
-                }
-                if self.file.as_os_str().is_empty() {
-                    return;
                 }
                 if self.changed_table {
                     ui.label(lang.t("reformat"));
@@ -514,15 +546,37 @@ impl Editor {
 mod tests {
     use super::*;
     #[test]
+    fn invalid_library_preserves_draft() {
+        let mut editor = Editor::default();
+        editor
+            .load(Path::new("../examples/models/analog.yacs_lib"))
+            .unwrap();
+        editor.change(format!("{}\n", editor.raw));
+        let draft = editor.raw.clone();
+        assert!(
+            editor
+                .load(Path::new("../examples/counter/simulation.yacs_sim"))
+                .is_err()
+        );
+        assert_eq!(editor.raw, draft);
+        assert!(editor.file.ends_with("analog.yacs_lib"));
+        assert!(editor.error.is_empty());
+        editor.undo();
+        assert_eq!(editor.raw, editor.original);
+    }
+
+    #[test]
     fn digital_library_previews_the_current_draft() {
         let mut editor = Editor::default();
         editor
-            .load(Path::new("../examples/models/digital.toml"))
+            .load(Path::new("../examples/models/digital.yacs_lib_toml"))
             .unwrap();
         assert!(editor.tab == Tab::TruthTable);
         let ctx = Context::default();
         let render = |e: &mut Editor| {
-            let _ = ctx.run(RawInput::default(), |ctx| e.show(ctx, Language::German));
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                e.show(ctx, Language::German, &[])
+            });
         };
         render(&mut editor);
         assert_eq!(editor.function, "NAND2");
@@ -573,8 +627,8 @@ mod tests {
     #[test]
     fn transactional() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("model.json");
-        fs::copy("../examples/models/analog.json", &file).unwrap();
+        let file = dir.path().join("model.yacs_lib");
+        fs::copy("../examples/models/analog.yacs_lib", &file).unwrap();
         let mut e = Editor::default();
         e.load(&file).unwrap();
         let p = "/models/D_demo/current";
@@ -589,7 +643,9 @@ mod tests {
         e.load(&file).unwrap();
         assert_eq!(sample, library::curve(&e.doc, p).unwrap().at(0.52));
         let ctx = Context::default();
-        let output = ctx.run(RawInput::default(), |ctx| e.show(ctx, Language::English));
+        let output = ctx.run(RawInput::default(), |ctx| {
+            e.show(ctx, Language::English, &[])
+        });
         assert!(!output.shapes.is_empty());
     }
     /// Load each bundled model document through the editor.

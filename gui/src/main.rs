@@ -17,7 +17,7 @@ use data::Data;
 use eframe::egui::*;
 use std::path::{Path, PathBuf};
 use view::View;
-use yacs::input::{list, text};
+use yacs::input::{self, list, text};
 
 #[derive(Default, PartialEq)]
 enum Page {
@@ -111,7 +111,7 @@ impl App {
     }
     fn open_spice(&mut self, project: &yacs::spice::Project, target: &Path) -> Result<()> {
         project.save(target)?;
-        self.load_job(&target.join("simulation.json"))?;
+        self.load_job(&target.join("simulation.yacs_sim"))?;
         if project.uses_approximation() {
             self.message = if project.ltspice_layout().is_some() {
                 "lt_hint"
@@ -130,7 +130,7 @@ impl App {
     fn perform(&mut self, a: Action) -> Result<()> {
         use Action::*;
         let l = self.preferences.language();
-        let dialog = rfd::FileDialog::new;
+        let dialog = |key| rfd::FileDialog::new().set_title(l.t(key).trim_end_matches('…'));
         ensure!(self.run.worker.is_none() || matches!(a, Library(_)), "busy");
         match a {
             Home => {
@@ -151,7 +151,10 @@ impl App {
                 }
             }
             Open => {
-                if let Some(p) = dialog().add_filter(l.t("job"), &["json"]).pick_file() {
+                if let Some(p) = dialog("open_job")
+                    .add_filter(l.t("job"), &[input::SIMULATION_EXT])
+                    .pick_file()
+                {
                     self.perform(Job(p))?;
                 }
             }
@@ -161,11 +164,15 @@ impl App {
                 }
             }
             Save => {
-                if let Some(p) = dialog()
-                    .set_file_name("simulation.json")
-                    .add_filter("JSON", &["json"])
+                if let Some(mut p) = dialog("save_as")
+                    .set_file_name("simulation.yacs_sim")
+                    .add_filter(l.t("job"), &[input::SIMULATION_EXT])
                     .save_file()
                 {
+                    if p.extension().is_none() {
+                        p.set_extension(input::SIMULATION_EXT);
+                        ensure!(!p.exists(), "simulation_exists");
+                    }
                     self.run.save_as(&p)?;
                     self.run.file = p.canonicalize()?;
                     self.run.spec = yacs::input::read(&self.run.file, "simulation")?;
@@ -179,14 +186,17 @@ impl App {
                 self.perform(ImportFile(src, false))?;
             }
             Attach => {
-                if let Some(src) = dialog().add_filter("KiCad", &["kicad_sch"]).pick_file() {
+                if let Some(src) = dialog("attach_sheet")
+                    .add_filter("KiCad", &["kicad_sch"])
+                    .pick_file()
+                {
                     let job = self.run.job()?;
                     let dir = job
                         .circuit_file
                         .parent()
                         .ok_or_else(|| anyhow::anyhow!("no_project"))?;
                     ensure!(
-                        job.circuit_file.ends_with("circuit.json")
+                        job.circuit_file.ends_with("circuit.yacs_ckt")
                             && dir.join("kicad-base.json").is_file(),
                         "no_project"
                     );
@@ -200,7 +210,7 @@ impl App {
             Spice => {
                 let mut formats = yacs::spice::EXTENSIONS.to_vec();
                 formats.push("asc");
-                if let Some(path) = dialog()
+                if let Some(path) = dialog("import_spice")
                     .add_filter("SPICE / LTspice", &formats)
                     .add_filter("LTspice", &["asc"])
                     .add_filter("SPICE", yacs::spice::EXTENSIONS)
@@ -210,7 +220,13 @@ impl App {
                 }
             }
             Import(refresh) => {
-                let mut picker = dialog();
+                let mut picker = dialog(if refresh {
+                    "refresh_circuit"
+                } else if self.page == Page::Home {
+                    "import_any"
+                } else {
+                    "import"
+                });
                 if !refresh && self.page == Page::Home {
                     let mut extensions = vec!["kicad_sch", "xml", "asc"];
                     extensions.extend_from_slice(yacs::spice::EXTENSIONS);
@@ -229,7 +245,7 @@ impl App {
             ImportFile(path, false) if yacs::spice::supports(&path) => {
                 let project = yacs::spice::Project::read(&path)?;
                 if self.can_replace()
-                    && let Some(target) = dialog().set_title(l.t("project_folder")).pick_folder()
+                    && let Some(target) = dialog("project_folder").pick_folder()
                 {
                     self.open_spice(&project, &target)?;
                 }
@@ -252,7 +268,7 @@ impl App {
                 }
             }
             Results => {
-                if let Some(dir) = dialog().set_title(l.t("results_hint")).pick_folder() {
+                if let Some(dir) = dialog("results_hint").pick_folder() {
                     self.perform(ResultDir(dir))?;
                 }
             }
@@ -300,7 +316,7 @@ impl App {
                     return self.perform(if file.join("metadata.json").is_file() {
                         ResultDir(file)
                     } else {
-                        Job(file.join("simulation.json"))
+                        Job(file.join("simulation.yacs_sim"))
                     });
                 }
                 let ext = file
@@ -311,18 +327,11 @@ impl App {
                 let action = match ext.as_str() {
                     _ if yacs::spice::supports(&file) => ImportFile(file, false),
                     "xml" | "kicad_sch" => ImportFile(file, false),
-                    "toml" => Library(file),
+                    input::SIMULATION_EXT => Job(file),
+                    input::MODEL_EXT | input::TOML_MODEL_EXT => Library(file),
+                    input::CIRCUIT_EXT => anyhow::bail!("open_circuit_hint"),
                     "json" if file.ends_with("metadata.json") => {
                         ResultDir(file.parent().unwrap().into())
-                    }
-                    "json" => {
-                        let doc: serde_json::Value =
-                            serde_json::from_slice(&std::fs::read(&file)?)?;
-                        if doc.get("analysis").is_some() {
-                            Job(file)
-                        } else {
-                            Library(file)
-                        }
                     }
                     _ => anyhow::bail!("drop_hint"),
                 };
@@ -355,7 +364,7 @@ impl App {
             self.action(Action::Drop(path));
         }
         if self.editor.open {
-            self.editor.show(ctx, l);
+            self.editor.show(ctx, l, &self.run.channels.libraries);
         }
         self.toolbar(ctx, l);
         if self.help {

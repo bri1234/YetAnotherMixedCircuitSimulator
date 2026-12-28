@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "circuit": "circuit.json",
+  "circuit": "circuit.yacs_ckt",
   "analysis": {
     "kind": "transient",
     "initial": "specified",

@@ -55,7 +55,7 @@ impl Transient {
     }
 
     pub fn job(&self, probes: Vec<String>) -> Value {
-        let mut job = json!({"schema_version":1,"circuit":"circuit.json",
+        let mut job = json!({"schema_version":1,"circuit":"circuit.yacs_ckt",
             "analysis":{"kind":"transient","method":"backward_euler",
                 "initial":if self.uic {"specified"}else{"operating_point"},
                 "stop":quantity(self.stop,"s"),"max_step":quantity(self.max,"s")},

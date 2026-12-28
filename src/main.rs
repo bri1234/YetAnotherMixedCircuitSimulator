@@ -46,7 +46,7 @@ fn main() -> ExitCode {
                 }
                 println!(
                     "Imported: {}",
-                    Path::new(output).join("simulation.json").display()
+                    Path::new(output).join("simulation.yacs_sim").display()
                 );
                 return Ok(());
             }

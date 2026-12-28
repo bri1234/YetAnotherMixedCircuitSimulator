@@ -8,8 +8,25 @@ use std::{
 use yacs::input::Job;
 /// Load one published project from the workspace.
 fn project(name: &str) -> Job {
-    Job::load(Path::new(&format!("examples/{name}/simulation.json"))).unwrap()
+    Job::load(Path::new(&format!("examples/{name}/simulation.yacs_sim"))).unwrap()
 }
+#[test]
+fn input_types_require_their_own_extensions() {
+    let dir = tempfile::tempdir().unwrap();
+    for (source, old, kind) in [
+        ("rc/simulation.yacs_sim", "simulation.json", "simulation"),
+        ("rc/circuit.yacs_ckt", "circuit.json", "circuit"),
+        ("models/analog.yacs_lib", "analog.json", "model"),
+        ("models/digital.yacs_lib_toml", "digital.toml", "model"),
+    ] {
+        let source = Path::new("examples").join(source);
+        let renamed = dir.path().join(old);
+        fs::copy(&source, &renamed).unwrap();
+        yacs::input::read(&source, kind).unwrap();
+        assert!(yacs::input::read(&renamed, kind).is_err());
+    }
+}
+
 /// Isolate each test output under the ignored build directory.
 fn execute(job: &Job, success: bool) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -189,12 +206,13 @@ fn pin_profiles() {
     let mut job = project("mixed");
     job.stop = 1e-9;
     let library: Value =
-        serde_json::from_str(include_str!("../examples/models/families.json")).unwrap();
+        serde_json::from_str(include_str!("../examples/models/families.yacs_lib")).unwrap();
     yacs::input::validate_schema("model", &library).unwrap();
     job.lib = library;
-    job.lib["functions"] = toml::from_str::<Value>(include_str!("../examples/models/digital.toml"))
-        .unwrap()["functions"]
-        .clone();
+    job.lib["functions"] =
+        toml::from_str::<Value>(include_str!("../examples/models/digital.yacs_lib_toml")).unwrap()
+            ["functions"]
+            .clone();
     job.circuit["components"]
         .as_array_mut()
         .unwrap()

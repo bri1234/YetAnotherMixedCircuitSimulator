@@ -8,7 +8,7 @@ Jeder Lauf erhält einen eigenen Ergebnisordner. Zeitreihen sind fortlaufend les
 
 ## 1. Signale und Abtastung
 
-Der Abschnitt `output` steht im [Simulationsauftrag](examples/mixed/simulation.json). Seine Struktur prüft das [Auftragsschema](schemas/simulation.schema.json).
+Der Abschnitt `output` steht im [Simulationsauftrag](examples/mixed/simulation.yacs_sim). Seine Struktur prüft das [Auftragsschema](schemas/simulation.schema.json).
 
 | Feld | Festlegung |
 |---|---|
@@ -18,7 +18,7 @@ Der Abschnitt `output` steht im [Simulationsauftrag](examples/mixed/simulation.j
 | `sampling` | `adaptive`, `uniform` oder `compressed`. Gilt nur für analoge Messwerte. |
 | `statistics`, `diagnostics` | Optionale Schalter, beide standardmäßig `true`. `false` unterdrückt die jeweilige JSON-Datei. |
 
-Beide Signallisten müssen vorhanden sein. Eine darf leer sein. Doppelte Einträge, unbekannte Namen und nicht messbare Größen sind Fehler. Ein rein digitales Netz hat keine definierte Spannung. Eine Spannungsmessung an einem elektrisch modellierbaren Netz erzwingt dessen analoge Behandlung. Das Beispiel [CMOS mit Last](examples/mixed/simulation.json) zeichnet gleichzeitig `U1A.Y` und `V(out_n)` auf. So lässt sich die Verzögerung bis zum Erreichen des elektrischen Pegels ermitteln.
+Beide Signallisten müssen vorhanden sein. Eine darf leer sein. Doppelte Einträge, unbekannte Namen und nicht messbare Größen sind Fehler. Ein rein digitales Netz hat keine definierte Spannung. Eine Spannungsmessung an einem elektrisch modellierbaren Netz erzwingt dessen analoge Behandlung. Das Beispiel [CMOS mit Last](examples/mixed/simulation.yacs_sim) zeichnet gleichzeitig `U1A.Y` und `V(out_n)` auf. So lässt sich die Verzögerung bis zum Erreichen des elektrischen Pegels ermitteln.
 
 ### Drei Arten der analogen Ausgabe
 

@@ -12,7 +12,8 @@ fn inputs(names: &[&str], bits: &str) -> Words {
 /// Exercise all sixteen four-valued combinations.
 #[test]
 fn nand() {
-    let lib: Value = toml::from_str(include_str!("../examples/models/digital.toml")).unwrap();
+    let lib: Value =
+        toml::from_str(include_str!("../examples/models/digital.yacs_lib_toml")).unwrap();
     let builtin = json!({"op":"nand","inputs":["A","B"],"output":"Y"});
     for f in [
         &lib["functions"]["NAND2"],
@@ -51,7 +52,8 @@ fn incomplete() {
 /// Check asynchronous set, capture and simultaneous release.
 #[test]
 fn flipflop() {
-    let lib: Value = toml::from_str(include_str!("../examples/models/storage.toml")).unwrap();
+    let lib: Value =
+        toml::from_str(include_str!("../examples/models/storage.yacs_lib_toml")).unwrap();
     let pins = ["PRE_N", "CLR_N", "CLK", "D", "Q", "QN"];
     let mut ff = Function::compile(&lib["functions"]["DFF74"], &pins.map(String::from)).unwrap();
     for (bits, state) in [
@@ -67,7 +69,8 @@ fn flipflop() {
 /// Distinguish asynchronous and synchronous counter reset.
 #[test]
 fn count() {
-    let mut lib: Value = toml::from_str(include_str!("../examples/models/storage.toml")).unwrap();
+    let mut lib: Value =
+        toml::from_str(include_str!("../examples/models/storage.yacs_lib_toml")).unwrap();
     let pins = [
         "CLK", "CLR_N", "LOAD_N", "ENP", "ENT", "D[3:0]", "Q[3:0]", "RCO",
     ];
@@ -108,7 +111,8 @@ fn slices_and_unknown_clock() {
     assert_eq!(model.evaluate(data, false), ["101"]);
     def["assign"]["Q[2:0]"] = json!("D[8:6]");
     assert!(Function::compile(&def, &pins).is_err());
-    let lib: Value = toml::from_str(include_str!("../examples/models/storage.toml")).unwrap();
+    let lib: Value =
+        toml::from_str(include_str!("../examples/models/storage.yacs_lib_toml")).unwrap();
     let pins = ["PRE_N", "CLR_N", "CLK", "D", "Q", "QN"];
     let mut ff = Function::compile(&lib["functions"]["DFF74"], &pins.map(String::from)).unwrap();
     assert_eq!(ff.evaluate(inputs(&pins, "1001"), true), ["0", "1"]);

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "libraries": ["../models/logic.json"],
+  "libraries": ["../models/logic.yacs_lib"],
   "ground": "0",
   "components": [
     {

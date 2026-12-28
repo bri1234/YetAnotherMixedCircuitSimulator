@@ -8,7 +8,7 @@ fn divider() {
     let net = import(xml).unwrap();
     let dir = tempfile::tempdir().unwrap();
     write_project(dir.path(), &net).unwrap();
-    let sim = dir.path().join("simulation.json");
+    let sim = dir.path().join("simulation.yacs_sim");
     let job = fs::read(&sim).unwrap();
     let changed = dir.path().join("new.xml");
     fs::write(
@@ -50,7 +50,7 @@ fn hierarchy() {
     );
     let tmp = tempfile::tempdir().unwrap();
     write_project(tmp.path(), &net).unwrap();
-    let job = yacs::input::Job::load(&tmp.path().join("simulation.json")).unwrap();
+    let job = yacs::input::Job::load(&tmp.path().join("simulation.yacs_sim")).unwrap();
     assert_eq!(job.circuit["components"].as_array().unwrap().len(), 4);
 }
 /// Compare an installed KiCad CLI with the saved XML reference.
@@ -72,7 +72,7 @@ fn live_hierarchy() {
     assert_eq!(live, saved);
     let dir = tempfile::tempdir().unwrap();
     write_project(dir.path(), &live).unwrap();
-    let job = yacs::input::Job::load(&dir.path().join("simulation.json")).unwrap();
+    let job = yacs::input::Job::load(&dir.path().join("simulation.yacs_sim")).unwrap();
     assert_eq!(job.circuit["components"].as_array().unwrap().len(), 11);
     assert!(job.analog.contains(&"V(Left_2f_node1)".to_string()));
     assert!(job.analog.contains(&"V(Right_2f_node1)".to_string()));
@@ -103,7 +103,7 @@ fn local_settings() {
     let mut c = import(src).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     write_project(tmp.path(), &c).unwrap();
-    let file = tmp.path().join("circuit.json");
+    let file = tmp.path().join("circuit.yacs_ckt");
     c["components"][0]["value"] = serde_json::json!("3 kOhm");
     fs::write(&file, serde_json::to_vec_pretty(&c).unwrap()).unwrap();
     refresh(src, tmp.path()).unwrap();

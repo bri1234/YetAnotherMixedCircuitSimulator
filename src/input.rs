@@ -90,17 +90,39 @@ pub fn validate_schema(kind: &str, v: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub const SIMULATION_EXT: &str = "yacs_sim";
+pub const CIRCUIT_EXT: &str = "yacs_ckt";
+pub const MODEL_EXT: &str = "yacs_lib";
+pub const TOML_MODEL_EXT: &str = "yacs_lib_toml";
+pub const MODEL_EXTENSIONS: &[&str] = &[MODEL_EXT, TOML_MODEL_EXT];
+
+/// Check the file type before parsing. Internal snapshots use parse_document directly.
+pub fn read_source(path: &Path, kind: &str) -> Result<(String, Value)> {
+    let ext = path
+        .extension()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    let expected: &[&str] = match kind {
+        "simulation" => &[SIMULATION_EXT],
+        "circuit" => &[CIRCUIT_EXT],
+        "model" => MODEL_EXTENSIONS,
+        _ => bail!("unknown document type: {kind}"),
+    };
+    ensure!(
+        expected.contains(&ext),
+        "{}: expected .{}",
+        path.display(),
+        expected.join(" or .")
+    );
+    let raw = fs::read_to_string(path).with_context(|| path.display().to_string())?;
+    let doc = parse_document(&raw, kind, ext == TOML_MODEL_EXT)
+        .with_context(|| path.display().to_string())?;
+    Ok((raw, doc))
+}
+
 /// Parse a document and attach its path to schema errors.
 pub fn read(path: &Path, kind: &str) -> Result<Value> {
-    let result = || -> Result<Value> {
-        let raw = fs::read_to_string(path)?;
-        parse_document(
-            &raw,
-            kind,
-            path.extension().is_some_and(|x| x == "toml") && kind == "model",
-        )
-    };
-    result().with_context(|| path.display().to_string())
+    Ok(read_source(path, kind)?.1)
 }
 /// Validate editor text with the same duplicate-key and schema rules as files.
 pub fn parse_document(raw: &str, kind: &str, is_toml: bool) -> Result<Value> {

@@ -105,7 +105,7 @@ impl Drawing {
     pub fn load(job: &Job, channels: &Channels) -> Result<Option<Self>> {
         let dir = job.circuit_file.parent().context("missing_folder")?;
         let snapshot = dir.join(yacs::spice::ltspice::VIEW);
-        if job.circuit_file.ends_with("circuit.json") && snapshot.is_file() {
+        if job.circuit_file.ends_with("circuit.yacs_ckt") && snapshot.is_file() {
             let mut layout: yacs::spice::ltspice::Layout =
                 serde_json::from_slice(&fs::read(&snapshot)?)?;
             let mappings = std::mem::take(&mut layout.mappings);
@@ -117,7 +117,7 @@ impl Drawing {
             }));
         }
         let file = dir.join("kicad-view.json");
-        if !job.circuit_file.ends_with("circuit.json") || !file.is_file() {
+        if !job.circuit_file.ends_with("circuit.yacs_ckt") || !file.is_file() {
             return Ok(None);
         }
         let link: Value = serde_json::from_slice(&fs::read(&file)?)?;
@@ -125,7 +125,7 @@ impl Drawing {
             return Ok(None);
         };
         let raw = input::read(&job.circuit_file, "circuit")?;
-        let base = input::read(&dir.join("kicad-base.json"), "circuit")?;
+        let base = yacs::kicad::read_base(dir)?;
         let parts: BTreeMap<_, _> = list(&raw["components"])
             .map(|p| (text(&p["id"]), p))
             .collect();
