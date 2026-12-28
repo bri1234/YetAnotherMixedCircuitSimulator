@@ -11,3 +11,7 @@ Dieses Protokoll trennt die getesteten Funktionen von den Zielen im [Konzept](KO
 ## M1 – Lineare Transienten
 
 Implizites Euler mit Schrittverdopplung, DC-, Puls- und PWL-Quellen. Der Referenzsolver skaliert Zeilen und pivotiert. Kondensatorströme sind eigene Unbekannte. Getestet werden die gesamte RC-Kurve, unveränderte Schrittzahl bei Rasterwechsel, schwebende Schaltung und Budgetabbruch.
+
+## M2 – Kennlinien und nichtlineare Schritte
+
+PCHIP, lineare Kennlinien, Ladungstabellen und Endtangenten sind implementiert. Die Iteration prüft skalierte Residuen und Korrekturen und halbiert bei Bedarf die Dämpfung. Tests umfassen die Vierpunktkennlinie, den stationären Grenzwert 589,90 mV und einen gepulsten Einweggleichrichter. Noch offen sind die statistische Zusammenfassung der Extrapolation und eine ausführliche Historie der verworfenen Schritte.

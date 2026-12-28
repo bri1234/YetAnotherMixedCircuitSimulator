@@ -4,6 +4,7 @@ pub mod analog;
 pub mod input;
 pub mod matrix;
 pub mod output;
+pub mod spline;
 use anyhow::Result;
 pub mod transient;
 pub mod wave;

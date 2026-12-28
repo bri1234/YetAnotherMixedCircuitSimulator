@@ -122,11 +122,15 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
     let mut t = 0.;
     let mut h = lim.first;
     let zero = vec![0.; net.names.len()];
-    let mut x = net.solve(Step {
-        time: 0.,
-        h: 0.,
-        prev: &zero,
-    })?;
+    let mut x = net.implicit(
+        Step {
+            time: 0.,
+            h: 0.,
+            prev: &zero,
+        },
+        &lim,
+        &mut out.stats,
+    )?;
     let initial = net.sample(job, &x, 0.)?;
     out.sample(0., &initial)?;
     out.commit(0.)?;
@@ -145,22 +149,27 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
         let end = (t + h).min(job.stop).min(net.boundary(t));
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
-        let full = net.solve(Step {
-            time: end,
-            h,
-            prev: &x,
-        })?;
-        let mid = net.solve(Step {
-            time: t + h / 2.,
-            h: h / 2.,
-            prev: &x,
-        })?;
-        let fine = net.solve(Step {
-            time: end,
-            h: h / 2.,
-            prev: &mid,
-        })?;
-        let error = lim.error(net, &full, &fine);
+        let mut solve =
+            |time, h, prev: &[f64]| net.implicit(Step { time, h, prev }, &lim, &mut out.stats);
+        let trial = (|| -> Result<_> {
+            let full = solve(end, h, &x)?;
+            let mid = solve(t + h / 2., h / 2., &x)?;
+            let fine = solve(end, h / 2., &mid)?;
+            Ok((lim.error(net, &full, &fine), fine))
+        })();
+        let (error, fine) = match trial {
+            Ok(a) => a,
+            Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
+                retries += 1;
+                out.stats.rejected += 1;
+                if retries > lim.retries || h <= lim.min {
+                    return Err(err);
+                }
+                h = (h * 0.5).max(lim.min);
+                continue;
+            }
+            Err(err) => return Err(err),
+        };
         let factor = (0.9 / error.sqrt()).clamp(0.2, 2.);
         if error > 1. {
             out.stats.rejected += 1;

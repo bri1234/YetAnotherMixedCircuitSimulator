@@ -2,11 +2,19 @@
 use crate::{
     input::{Job, list, positive, si, text},
     matrix::Matrix,
+    output::Stats,
+    spline::Curve,
+    transient::Limits,
     wave::Wave,
 };
 use anyhow::{Context, Result, bail};
 /// The extra current for a capacitor also enforces its initial voltage when specified.
 pub enum Law {
+    Diode {
+        current: Curve,
+        charge: Curve,
+        index: usize,
+    },
     Resistance(f64),
     Voltage(Wave, usize),
     Current(Wave),
@@ -53,6 +61,25 @@ impl Analog {
         };
         for c in list(&job.circuit["components"]) {
             let id = text(&c["id"]);
+            if let Some(name) = c["model"].as_str() {
+                let model = &job.lib["models"][name];
+                if model["kind"] == "diode" {
+                    let p = net.node(text(&c["pins"]["A"]));
+                    let n = net.node(text(&c["pins"]["K"]));
+                    let index = net.node(&format!("I({id})"));
+                    net.parts.push(Branch {
+                        id: id.into(),
+                        p,
+                        n,
+                        law: Law::Diode {
+                            index,
+                            current: Curve::parse(&model["current"], "A", true, true)?,
+                            charge: Curve::charge(&model["charge"])?,
+                        },
+                    });
+                    continue;
+                }
+            }
             let p = net.node(text(&c["pins"]["p"]));
             let n = net.node(text(&c["pins"]["n"]));
             let law = match text(&c["kind"]) {
@@ -97,6 +124,25 @@ impl Analog {
         for branch in &self.parts {
             let (p, n) = (branch.p, branch.n);
             let (g, offset, index) = match &branch.law {
+                Law::Diode {
+                    current,
+                    charge,
+                    index,
+                } => {
+                    let u = x[p] - x[n];
+                    let (mut i, mut g) = current.at(u);
+                    if step.h > 0. {
+                        let (q, c) = charge.at(u);
+                        i += (q - charge.at(step.prev[p] - step.prev[n]).0) / step.h;
+                        g += c / step.h;
+                    }
+                    let k = *index;
+                    m.0[k][k] = 1.;
+                    m.0[k][p] -= g;
+                    m.0[k][n] += g;
+                    m.0[k][size] = i - g * u;
+                    (0., 0., Some(k))
+                }
                 Law::Resistance(r) => (1. / r, 0., None),
                 Law::Current(w) => (0., w.at(step.time).0, None),
                 Law::Voltage(w, k) => {
@@ -139,6 +185,76 @@ impl Analog {
     pub fn solve(&self, step: Step) -> Result<Vec<f64>> {
         self.assemble(step, step.prev).solve(&self.names)
     }
+    /// Evaluate the full nonlinear residual with physical row scaling.
+    fn residual(&self, step: Step, x: &[f64], lim: &Limits) -> (f64, usize) {
+        let mat = self.assemble(step, x);
+        mat.0
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let rhs = row[x.len()];
+                let mut sum = -rhs;
+                let mut scale = rhs.abs();
+                for (a, v) in row.iter().zip(x) {
+                    sum += a * v;
+                    scale += (a * v).abs();
+                }
+                let abs = if i == 0 || self.names[i].starts_with("I(") && row[i] == 0. {
+                    lim.volts
+                } else {
+                    lim.amps
+                };
+                (sum.abs() / (abs + lim.rtol * scale), i)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap()
+    }
+    /// Solve with backtracking and independent residual and correction tests.
+    pub fn implicit(&self, step: Step, lim: &Limits, stats: &mut Stats) -> Result<Vec<f64>> {
+        if !self
+            .parts
+            .iter()
+            .any(|b| matches!(b.law, Law::Diode { .. }))
+        {
+            return self.solve(step);
+        }
+        let mut x = step.prev.to_vec();
+        let (mut norm, mut worst) = self.residual(step, &x, lim);
+        for _ in 0..lim.newton {
+            stats.iterations += 1;
+            let target = self.assemble(step, &x).solve(&self.names)?;
+            let mut alpha = 1.;
+            let mut advanced = false;
+            for _ in 0..18 {
+                let next: Vec<_> = x
+                    .iter()
+                    .zip(&target)
+                    .map(|(v, w)| v + alpha * (w - v))
+                    .collect();
+                let (new_norm, k) = self.residual(step, &next, lim);
+                if new_norm <= 0.1 && lim.error(self, &target, &x) <= 0.1 {
+                    return Ok(next);
+                }
+                if new_norm < norm || new_norm <= 0.1 {
+                    x = next;
+                    norm = new_norm;
+                    worst = k;
+                    advanced = true;
+                    break;
+                }
+                alpha *= 0.5;
+            }
+            if !advanced {
+                break;
+            }
+        }
+        stats.failures += 1;
+        bail!(
+            "NEWTON_STAGNATION: {} at {} s, scaled residual {norm}",
+            self.names[worst],
+            step.time
+        )
+    }
     /// Resolve all requested analog observations at one accepted state.
     pub fn sample(&self, job: &Job, x: &[f64], t: f64) -> Result<Vec<f64>> {
         job.analog
@@ -159,11 +275,17 @@ impl Analog {
                     .find(|b| b.id == id)
                     .context("unknown branch")?;
                 let current = match &b.law {
-                    Law::Voltage(_, k) | Law::Capacitor { index: k, .. } => x[*k],
+                    Law::Diode { index: k, .. }
+                    | Law::Voltage(_, k)
+                    | Law::Capacitor { index: k, .. } => x[*k],
                     Law::Resistance(r) => (x[b.p] - x[b.n]) / r,
                     Law::Current(w) => w.at(t).0,
                 };
-                Ok(if pin == "p" { current } else { -current })
+                Ok(if matches!(pin, "p" | "A") {
+                    current
+                } else {
+                    -current
+                })
             })
             .collect()
     }

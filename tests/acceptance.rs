@@ -84,3 +84,25 @@ fn budget() {
     assert_eq!(report(&dir, "metadata")["last_time_s"], 0.);
     assert_eq!(samples(&dir).len(), 1);
 }
+/// Exercise both the tabulated forward drop and a periodically recharged reservoir.
+#[test]
+fn diode_and_rectifier() {
+    let mut job = project("diode-rc");
+    let dir = execute(&job, true);
+    let rows = samples(&dir);
+    assert!((rows.last().unwrap()[2] - 0.58990).abs() < 1e-5);
+    assert!(
+        report(&dir, "statistics")["rejected_steps"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    job.circuit["components"][0]["waveform"] = json!({"kind":"pulse","low":"0 V","high":"1 V","delay":"1 us","rise":"10 us","width":"0.4 ms","fall":"10 us","period":"1 ms"});
+    job.circuit["components"][1]["pins"]["p"] = json!("out");
+    job.circuit["components"][1]["pins"]["n"] = json!("0");
+    job.circuit["components"][3]["pins"] = json!({"A":"in","K":"out"});
+    let rows = samples(&execute(&job, true));
+    assert_eq!(rows.last().unwrap()[0], 0.005);
+    assert!(rows.iter().any(|r| r[2] > 0.39));
+    assert!(rows.last().unwrap()[2] > 0.1);
+}
