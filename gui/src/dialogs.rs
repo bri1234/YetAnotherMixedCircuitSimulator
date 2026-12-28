@@ -1,0 +1,190 @@
+//! Edits stay local to each dialog until the user applies them.
+use crate::{
+    App,
+    design::primary,
+    feedback,
+    i18n::Language,
+    run::{Run, SimulationSettings},
+};
+use eframe::egui::*;
+
+pub enum Dialog {
+    Program {
+        language: Option<Language>,
+        theme: ThemePreference,
+        reopen: bool,
+        reverse: bool,
+    },
+    Simulation {
+        draft: SimulationSettings,
+        error: String,
+    },
+}
+
+impl Dialog {
+    pub fn simulation(run: &Run) -> Self {
+        Self::Simulation {
+            draft: SimulationSettings::new(run),
+            error: String::new(),
+        }
+    }
+
+    fn apply(&mut self, app: &mut App, ctx: &Context) -> bool {
+        match self {
+            Self::Program {
+                language,
+                theme,
+                reopen,
+                reverse,
+            } => {
+                if app.preferences.selected != *language {
+                    app.preferences.select(*language);
+                    if app.preferences.save_failed {
+                        app.message = "save_language_failed".into();
+                    }
+                }
+                app.desktop.theme = *theme;
+                app.desktop.reopen = *reopen;
+                app.desktop.reverse = *reverse;
+                ctx.set_theme(*theme);
+            }
+            Self::Simulation { draft, error } => {
+                if let Err(e) = draft.apply(&mut app.run) {
+                    *error = format!("{e:#}");
+                    return false;
+                }
+                error.clear();
+                if app.message == "valid_job" {
+                    app.message.clear();
+                }
+            }
+        }
+        ctx.request_repaint();
+        true
+    }
+}
+
+pub fn error_dialog(ctx: &Context, l: Language, msg: &str, failed: bool) -> bool {
+    let response = Modal::new(Id::new("critical_error")).show(ctx, |ui| {
+        ui.set_width(460.);
+        ui.heading(RichText::new(l.t("error_title")).color(ui.visuals().error_fg_color));
+        ui.separator();
+        ScrollArea::vertical()
+            .max_height(ctx.screen_rect().height() * 0.55)
+            .show(ui, |ui| {
+                let hint = feedback::explanation(l, msg, failed);
+                ui.label(&hint);
+                if hint != l.t(msg) {
+                    ui.collapsing(l.t("details"), |ui| ui.monospace(msg));
+                }
+            });
+        ui.separator();
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add(primary("OK")).clicked()
+        })
+        .inner
+    });
+    response.inner || response.should_close()
+}
+
+impl App {
+    pub fn program_settings(&mut self) {
+        self.dialog = Some(Dialog::Program {
+            language: self.preferences.selected,
+            theme: self.desktop.theme,
+            reopen: self.desktop.reopen,
+            reverse: self.desktop.reverse,
+        });
+    }
+
+    pub fn simulation_settings(&mut self) {
+        if self.run.worker.is_none() && !self.run.spec.is_null() {
+            self.dialog = Some(Dialog::simulation(&self.run));
+        }
+    }
+
+    pub fn dialogs(&mut self, ctx: &Context, l: Language) {
+        if let Some(msg) = &self.failure {
+            if error_dialog(ctx, l, msg, self.data.meta["status"] == "failed") {
+                self.failure = None;
+            }
+            return;
+        }
+
+        let Some(mut dialog) = self.dialog.take() else {
+            return;
+        };
+        let key = match dialog {
+            Dialog::Program { .. } => "program_settings",
+            Dialog::Simulation { .. } => "simulation_settings",
+        };
+        let mut ok = false;
+        let mut apply = false;
+        let mut cancel = false;
+        let response = Modal::new(Id::new(key))
+            .frame(Frame::popup(&ctx.style()).inner_margin(16))
+            .show(ctx, |ui| {
+                ui.set_width(470.);
+                ui.heading(l.t(key).trim_end_matches('…'));
+                ui.separator();
+                ScrollArea::vertical()
+                    .id_salt(key)
+                    .max_height((ctx.screen_rect().height() - 185.).clamp(150., 570.))
+                    .show(ui, |ui| match &mut dialog {
+                        Dialog::Program {
+                            language,
+                            theme,
+                            reopen,
+                            reverse,
+                        } => {
+                            self.preferences.picker(ui, language);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(l.t("theme"));
+                                for (choice, key) in [
+                                    (ThemePreference::System, "system"),
+                                    (ThemePreference::Light, "light"),
+                                    (ThemePreference::Dark, "dark"),
+                                ] {
+                                    ui.radio_value(theme, choice, l.t(key));
+                                }
+                            });
+                            ui.separator();
+                            ui.checkbox(reopen, l.t("reopen"));
+                            ui.checkbox(reverse, l.t("swap"));
+                        }
+                        Dialog::Simulation { draft, .. } => draft.show(ui, l),
+                    });
+                if let Dialog::Simulation { error, .. } = &dialog
+                    && !error.is_empty()
+                {
+                    let hint = feedback::explanation(l, error, false);
+                    let description = if hint == l.t("tip_details") {
+                        error
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(100)
+                            .collect()
+                    } else {
+                        hint
+                    };
+                    ui.colored_label(ui.visuals().error_fg_color, description)
+                        .on_hover_text(error);
+                }
+                ui.separator();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    apply = ui.button(l.t("apply")).clicked();
+                    cancel = ui.button(l.t("dismiss")).clicked();
+                    ok = ui.add(primary("OK")).clicked();
+                });
+            });
+        if cancel || response.should_close() {
+            return;
+        }
+        if (ok || apply) && dialog.apply(self, ctx) && ok {
+            return;
+        }
+        self.dialog = Some(dialog);
+    }
+}

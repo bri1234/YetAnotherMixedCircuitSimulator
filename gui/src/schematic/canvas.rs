@@ -56,7 +56,7 @@ impl Map {
         self.offset + (p - self.center) * self.scale
     }
     /// Map an axis-aligned part extent without changing its orientation.
-    fn rect(&self, r: Rect) -> Rect {
+    pub(super) fn rect(&self, r: Rect) -> Rect {
         Rect::from_min_max(self.at(r.min), self.at(r.max))
     }
     /// Lay out text once for display and mouse targeting.

@@ -3,10 +3,13 @@
 mod channels;
 mod data;
 mod design;
+mod desktop;
+mod dialogs;
 mod editor;
 mod feedback;
 mod home;
 mod i18n;
+mod panes;
 mod run;
 mod schematic;
 mod view;
@@ -56,12 +59,16 @@ struct App {
     editor: editor::Editor,
     run: run::Run,
     data: Data,
+    previous: Option<PathBuf>,
+    comparison: Option<Data>,
     view: View,
     page: Page,
     step: Option<u8>,
     hide_left: bool,
     select_channels: bool,
     help: bool,
+    dialog: Option<dialogs::Dialog>,
+    failure: Option<String>,
     console: Option<&'static str>,
     log: String,
     message: String,
@@ -96,6 +103,8 @@ impl App {
     }
     fn load_job(&mut self, p: &Path) -> Result<()> {
         self.run.load(p)?;
+        self.previous = None;
+        self.comparison = None;
         self.desktop.remember(&self.run.file);
         self.page = Page::Work;
         self.data = Data::default();
@@ -123,8 +132,16 @@ impl App {
         Ok(())
     }
     fn action(&mut self, a: Action) {
+        let critical = matches!(
+            a,
+            Action::Save | Action::Start | Action::ImportFile(_, true) | Action::Import(true)
+        );
         if let Err(e) = self.perform(a) {
-            self.message = format!("{e:#}");
+            if critical {
+                self.failure = Some(format!("{e:#}"));
+            } else {
+                self.message = format!("{e:#}");
+            }
         }
     }
     fn perform(&mut self, a: Action) -> Result<()> {
@@ -203,7 +220,6 @@ impl App {
                     yacs::kicad::attach(&src, dir)?;
                     self.run.drawing = Some(schematic::Viewer::load(&job, &self.run.channels)?);
                     self.run.drawing_issue.clear();
-                    self.run.settings = false;
                     self.message.clear();
                 }
             }
@@ -222,12 +238,10 @@ impl App {
             Import(refresh) => {
                 let mut picker = dialog(if refresh {
                     "refresh_circuit"
-                } else if self.page == Page::Home {
-                    "import_any"
                 } else {
-                    "import"
+                    "import_any"
                 });
-                if !refresh && self.page == Page::Home {
+                if !refresh {
                     let mut extensions = vec!["kicad_sch", "xml", "asc"];
                     extensions.extend_from_slice(yacs::spice::EXTENSIONS);
                     picker = picker
@@ -278,11 +292,12 @@ impl App {
                 }
                 self.open(&dir);
                 if self.message.is_empty() {
+                    self.previous = None;
+                    self.comparison = None;
                     self.run = run::Run::default();
                     if let Some(path) = self.data.meta["simulation"].as_str() {
                         let _ = self.run.load(&dir.join(path));
                     }
-                    self.run.settings = false;
                     self.hide_left = false;
                     self.step = self.step.map(|_| 6);
                 }
@@ -297,13 +312,14 @@ impl App {
                 self.message = "valid_job".into();
             }
             Start => {
-                self.run.launch(&self.results).inspect_err(|_| {
-                    self.run.settings = true;
-                })?;
+                self.run.launch(&self.results)?;
+                if self.data.meta["status"] == "completed" {
+                    self.previous = Some(self.data.dir.clone());
+                }
+                self.comparison = None;
                 self.data = Data::default();
                 self.view = View::default();
                 self.select_channels = false;
-                self.hide_left = false;
                 self.message.clear();
                 self.console = None;
                 self.step = self.step.map(|_| 5);
@@ -344,11 +360,13 @@ impl App {
         let l = self.preferences.language();
         let active = self.run.worker.is_some();
         if let Err(e) = self.poll(ctx) {
-            self.message = if self.data.meta["status"] == "cancelled" {
-                String::new()
+            if self.data.meta["status"] == "cancelled" {
+                self.message.clear();
+            } else if self.run.worker.is_none() {
+                self.failure = Some(format!("{e:#}"));
             } else {
-                format!("{e:#}")
-            };
+                self.message = format!("{e:#}");
+            }
         }
         if active && self.run.worker.is_none() {
             if self.data.meta["status"] == "completed" {
@@ -357,19 +375,18 @@ impl App {
                 }
             } else if self.data.meta["status"] == "failed" {
                 self.console = Some("messages");
+                self.failure
+                    .get_or_insert_with(|| "SIMULATION_ERROR".into());
             }
         }
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        if self.dialog.is_none()
+            && self.failure.is_none()
+            && let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
         {
             self.action(Action::Drop(path));
         }
-        if self.editor.open {
-            self.editor.show(ctx, l, &self.run.channels.libraries);
-        }
         self.toolbar(ctx, l);
-        if self.help {
-            self.help_window(ctx, l);
-        }
         if self.step.is_some() {
             self.guide(ctx, l);
         }
@@ -383,7 +400,12 @@ impl App {
                 ScrollArea::vertical().show(ui, |ui| self.home(ui, l));
             });
         }
-        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        self.windows(ctx, l);
+        self.dialogs(ctx, l);
+        if self.dialog.is_none()
+            && self.failure.is_none()
+            && ctx.input(|i| !i.raw.hovered_files.is_empty())
+        {
             let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("drop")));
             p.rect_filled(ctx.screen_rect(), 0, Color32::from_black_alpha(185));
             p.text(
@@ -394,7 +416,7 @@ impl App {
                 Color32::WHITE,
             );
         }
-        if self.desktop.persist().is_err() {
+        if !ctx.input(|i| i.pointer.any_down()) && self.desktop.persist().is_err() {
             self.message = "prefs_failed".into();
         }
     }
@@ -402,9 +424,15 @@ impl App {
 impl eframe::App for App {
     /// Redraw the workspace in response to input.
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && (!self.editor.can_discard(self.preferences.language()) || !self.can_replace())
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
         self.show(ctx);
         if self.smoke_test {
             assert!(self.message.is_empty(), "{}", self.message);
+            assert!(self.failure.is_none(), "{:?}", self.failure);
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -431,6 +459,7 @@ fn main() -> eframe::Result {
             let config = dirs::config_dir().map(|p| p.join("YetAnotherCircuitSim/desktop.json"));
             let mut app = App {
                 smoke_test,
+                help: smoke_test,
                 results: home::results_dir(),
                 desktop: home::Desktop::load(config.filter(|_| !smoke_test)),
                 ..Default::default()
@@ -502,6 +531,7 @@ mod workflow {
             frame(&mut app, &ctx, vec2(1180., 650.));
             assert_eq!(app.run.spec, original);
         }
+        app.dialog = None;
         app.set_step(5);
         app.perform(Action::Start).unwrap();
         let start = Instant::now();
@@ -526,6 +556,7 @@ mod workflow {
         let mut desktop = home::Desktop::load(config.clone());
         desktop.reopen = true;
         desktop.reverse = true;
+        desktop.panes.layout = panes::Layout::Above;
         desktop.theme = ThemePreference::Dark;
         for id in ["rc", "digital", "rc"] {
             desktop.remember(&home::example_path(id));
@@ -533,6 +564,7 @@ mod workflow {
         desktop.persist().unwrap();
         let loaded = home::Desktop::load(config);
         assert!(loaded.reopen && loaded.reverse);
+        assert_eq!(loaded.panes.layout, panes::Layout::Above);
         assert_eq!(loaded.theme, ThemePreference::Dark);
         assert_eq!(loaded.recent.len(), 2);
         assert_eq!(loaded.recent[0], home::example_path("rc"));

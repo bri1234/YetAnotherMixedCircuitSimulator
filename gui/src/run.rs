@@ -1,11 +1,5 @@
 //! Simulation request editing and worker lifecycle.
-use crate::{
-    App,
-    data::Data,
-    i18n::{Language, Preferences},
-    view::View,
-    worker::Worker,
-};
+use crate::{App, data::Data, i18n::Language, view::View, worker::Worker};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -34,7 +28,6 @@ pub struct Run {
     pub channels: crate::channels::Channels,
     pub started: Option<std::time::Instant>,
     pub automatic: bool,
-    pub settings: bool,
     pub diagnostics: bool,
     paused_start: bool,
     output: Option<PathBuf>,
@@ -59,7 +52,6 @@ impl Run {
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;
-        self.settings = false;
         self.automatic = false;
         self.paused_start = false;
         self.started = None;
@@ -118,7 +110,6 @@ impl Run {
         self.started = Some(std::time::Instant::now());
         self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
-        self.settings = false;
         Ok(())
     }
     /// Import a project or refresh the currently selected KiCad conversion.
@@ -161,6 +152,45 @@ impl Run {
         };
         Ok(Some(dir.join("simulation.yacs_sim")))
     }
+}
+
+/// Only fields editable in the simulation dialog belong to the draft.
+pub struct SimulationSettings {
+    analysis: Value,
+    cap: Value,
+    automatic: bool,
+    paused_start: bool,
+    output: Option<PathBuf>,
+}
+
+impl SimulationSettings {
+    pub fn new(run: &Run) -> Self {
+        Self {
+            analysis: run.spec["analysis"].clone(),
+            cap: run.original["analysis"]["max_step"].clone(),
+            automatic: run.automatic,
+            paused_start: run.paused_start,
+            output: run.output.clone(),
+        }
+    }
+
+    pub fn apply(&mut self, run: &mut Run) -> Result<()> {
+        if self.automatic {
+            self.auto_limit();
+        }
+        let mut candidate = run.spec.clone();
+        candidate["analysis"] = self.analysis.clone();
+        Job::from_spec(run.file.clone(), candidate)?;
+        if let Some(dir) = &self.output {
+            ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
+        }
+        run.spec["analysis"] = self.analysis.clone();
+        run.automatic = self.automatic;
+        run.paused_start = self.paused_start;
+        run.output.clone_from(&self.output);
+        Ok(())
+    }
+
     fn time(ui: &mut Ui, a: &mut Value, key: &str, label: &str, hint: &str) {
         let current = text(&a[key]).to_owned();
         let (v, u) = current.split_once(' ').unwrap_or(("1", "fs"));
@@ -191,124 +221,118 @@ impl Run {
 
     /// The solver adapts its time step within the specified limits.
     fn auto_limit(&mut self) {
-        let a = &mut self.spec["analysis"];
+        let a = &mut self.analysis;
         if let Ok(stop) = input::positive(&a["stop"], "s") {
             let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
             let initial = input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
-            let cap = input::positive(&self.original["analysis"]["max_step"], "s").unwrap_or(stop);
+            let cap = input::positive(&self.cap, "s").unwrap_or(stop);
             let step = (stop / 100.).min(cap).max(initial).max(min);
             a["max_step"] = json!(format!("{step:e} s"));
         }
     }
 
-    pub fn settings(&mut self, ui: &mut Ui, preferences: &mut Preferences) {
-        let lang = preferences.language();
-        ui.heading(lang.t("settings"));
-        if !self.spec.is_null() {
-            ui.separator();
-            ui.strong(lang.t("job"));
+    pub fn show(&mut self, ui: &mut Ui, lang: Language) {
+        Self::time(
+            ui,
+            &mut self.analysis,
+            "stop",
+            lang.t("stop_time"),
+            lang.t("stop_hint"),
+        );
+        ui.checkbox(&mut self.automatic, lang.t("auto_step"))
+            .on_hover_text(lang.t("step_hint"));
+        if self.automatic {
+            self.auto_limit();
+        }
+        ui.small(format!(
+            "{}   {}",
+            lang.t("max_step"),
+            text(&self.analysis["max_step"])
+        ));
+        ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
+        ui.collapsing(lang.t("advanced"), |ui| {
+            let a = &mut self.analysis;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(
+                    &mut a["method"],
+                    json!("backward_euler"),
+                    lang.t("backward_euler"),
+                );
+                ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2");
+            })
+            .response
+            .on_hover_text(lang.t("solver_hint"));
+            ui.add_enabled_ui(!self.automatic, |ui| {
+                Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("max_hint"))
+            });
+            let mut solver = a.get("solver").cloned().unwrap_or(json!({}));
             Self::time(
                 ui,
-                &mut self.spec["analysis"],
-                "stop",
-                lang.t("stop_time"),
-                lang.t("stop_hint"),
+                &mut solver,
+                "min_step",
+                lang.t("min_step"),
+                lang.t("min_hint"),
             );
-            ui.checkbox(&mut self.automatic, lang.t("auto_step"))
-                .on_hover_text(lang.t("step_hint"));
-            if self.automatic {
-                self.auto_limit();
-            }
-            ui.small(format!(
-                "{}   {}",
-                lang.t("max_step"),
-                text(&self.spec["analysis"]["max_step"])
-            ));
-            ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
-            ui.collapsing(lang.t("advanced"), |ui| {
-                let a = &mut self.spec["analysis"];
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(
-                        &mut a["method"],
-                        json!("backward_euler"),
-                        lang.t("backward_euler"),
-                    );
-                    ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2");
-                })
-                .response
-                .on_hover_text(lang.t("solver_hint"));
-                ui.add_enabled_ui(!self.automatic, |ui| {
-                    Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("max_hint"))
-                });
-                let mut solver = a.get("solver").cloned().unwrap_or(json!({}));
+            if solver.get("initial_step").is_some() {
                 Self::time(
                     ui,
                     &mut solver,
-                    "min_step",
-                    lang.t("min_step"),
-                    lang.t("min_hint"),
+                    "initial_step",
+                    lang.t("initial_step"),
+                    lang.t("initial_hint"),
                 );
-                if solver.get("initial_step").is_some() {
-                    Self::time(
-                        ui,
-                        &mut solver,
-                        "initial_step",
-                        lang.t("initial_step"),
-                        lang.t("initial_hint"),
-                    );
-                }
-                for (key, label, default) in [
-                    ("atol_v", "voltage_tol", "1 uV"),
-                    ("atol_i", "current_tol", "1 nA"),
-                ] {
-                    ui.label(lang.t(label)).on_hover_text(lang.t("tol_hint"));
-                    let mut value = solver[key].as_str().unwrap_or(default).to_owned();
-                    if ui
-                        .add(TextEdit::singleline(&mut value).desired_width(145.))
-                        .changed()
-                    {
-                        solver[key] = json!(value);
-                    }
-                }
-                let mut rtol = solver["rtol"].as_f64().unwrap_or(4e-5);
-                ui.label(lang.t("relative_tol"))
-                    .on_hover_text(lang.t("tol_hint"));
+            }
+            for (key, label, default) in [
+                ("atol_v", "voltage_tol", "1 uV"),
+                ("atol_i", "current_tol", "1 nA"),
+            ] {
+                ui.label(lang.t(label)).on_hover_text(lang.t("tol_hint"));
+                let mut value = solver[key].as_str().unwrap_or(default).to_owned();
                 if ui
-                    .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
+                    .add(TextEdit::singleline(&mut value).desired_width(145.))
                     .changed()
                 {
-                    solver["rtol"] = json!(rtol);
+                    solver[key] = json!(value);
                 }
-                if solver != json!({}) {
-                    a["solver"] = solver;
-                }
-            });
-            ui.separator();
-            ui.strong(lang.t("output"));
+            }
+            let mut rtol = solver["rtol"].as_f64().unwrap_or(4e-5);
+            ui.label(lang.t("relative_tol"))
+                .on_hover_text(lang.t("tol_hint"));
             if ui
-                .button(lang.t("choose_output"))
-                .on_hover_text(lang.t("output_once"))
-                .clicked()
-                && let Some(dir) = rfd::FileDialog::new()
-                    .set_title(lang.t("empty_output"))
-                    .pick_folder()
+                .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
+                .changed()
             {
-                self.output = Some(dir);
+                solver["rtol"] = json!(rtol);
             }
-            if let Some(dir) = &self.output {
-                ui.label(dir.display().to_string());
-                ui.small(lang.t("output_once"));
-                if ui.button(lang.t("default_output")).clicked() {
-                    self.output = None;
-                }
-            } else {
-                ui.small("results/run-…/output");
+            if solver != json!({}) {
+                a["solver"] = solver;
             }
-        }
+        });
         ui.separator();
-        preferences.picker(ui);
+        ui.strong(lang.t("output"));
+        if ui
+            .button(lang.t("choose_output"))
+            .on_hover_text(lang.t("output_once"))
+            .clicked()
+            && let Some(dir) = rfd::FileDialog::new()
+                .set_title(lang.t("empty_output"))
+                .pick_folder()
+        {
+            self.output = Some(dir);
+        }
+        if let Some(dir) = &self.output {
+            ui.label(dir.display().to_string());
+            ui.small(lang.t("output_once"));
+            if ui.button(lang.t("default_output")).clicked() {
+                self.output = None;
+            }
+        } else {
+            ui.small("results/run-…/output");
+        }
     }
+}
 
+impl Run {
     pub fn playback(&self, ui: &mut Ui, lang: Language) {
         if let Some(worker) = &self.worker {
             let s = &worker.session;
@@ -412,6 +436,27 @@ mod tests {
     }
 
     #[test]
+    fn simulation_settings_are_transactional() {
+        let mut run = Run::default();
+        run.load(Path::new("../examples/rc/simulation.yacs_sim"))
+            .unwrap();
+        let original = run.spec.clone();
+        let mut draft = SimulationSettings::new(&run);
+        draft.analysis["stop"] = json!("0 s");
+        draft.paused_start = true;
+        assert!(draft.apply(&mut run).is_err());
+        assert_eq!(run.spec, original);
+        assert!(!run.paused_start);
+        draft.analysis["stop"] = json!("3 ms");
+        draft.apply(&mut run).unwrap();
+        draft.analysis["stop"] = json!("1 ms");
+        drop(draft);
+        assert!(run.paused_start);
+        assert_eq!(run.spec["analysis"]["stop"], "3 ms");
+        assert_eq!(run.spec["output"], original["output"]);
+    }
+
+    #[test]
     fn save_copy_and_preserve_time_limits() {
         let dir = tempfile::tempdir().unwrap();
         let copy = dir.path().join("copy.yacs_sim");
@@ -422,11 +467,13 @@ mod tests {
         let legacy = dir.path().join("copy.json");
         assert!(run.save_as(&legacy).is_err());
         assert!(!legacy.exists());
-        run.spec["analysis"]["stop"] = json!("1 ms");
-        run.auto_limit();
+        let mut draft = SimulationSettings::new(&run);
+        draft.automatic = true;
+        draft.analysis["stop"] = json!("1 ms");
+        draft.apply(&mut run).unwrap();
         assert_eq!(run.job().unwrap().max_step, 1e-5);
-        run.spec["analysis"]["solver"]["initial_step"] = json!("20 us");
-        run.auto_limit();
+        draft.analysis["solver"]["initial_step"] = json!("20 us");
+        draft.apply(&mut run).unwrap();
         run.save_as(&copy).unwrap();
         let saved = Job::load(&copy).unwrap();
         assert!((saved.max_step - 2e-5).abs() < 1e-18);

@@ -12,10 +12,14 @@ YetAnotherCircuitSim simulates analog and digital circuits over time. The first 
 If the application is missing, Cargo builds it on first launch. This requires a Rust toolchain with Cargo and a native linker. Subsequent launches use the existing executable.
 
 1. Choose **Start guided tour → Open TTL counter**. You can exit the six-step tour at any time and restart it under **Help**.
-2. Click **Validate simulation**. Keep the recommended signals and stop time for now. Click **Next** twice in the tour, then **▶ Run simulation**.
-3. Select cursor **A** or **B** and click the plot. The channel list shows both readings. Scroll to zoom or drag with the right mouse button to pan. Click **Reset time axis** to show the full duration and return the cursors to 25% and 75%.
+2. Click **Validate simulation**. Keep the recommended signals and stop time for now. Click **Next**, confirm the simulation settings with **OK**, then select **Next → ▶ Run simulation**.
+3. Select cursor **A** or **B** and click the plot. The channel list shows both readings. Scroll to zoom or drag with the right mouse button to pan. Click **Reset time axis** (**Fit** in a narrow pane) to show the full duration and return the cursors to 25% and 75%.
 
-Click **YACS** in the top left to return home. In **Settings**, choose a language and a light or dark theme, swap the side panels or reopen the last simulation at startup. By default, the language and theme follow the system settings.
+Click **YACS** in the top left to return home. Under **Edit → Application settings…**, choose a language and theme, move the channel panel to the right or reopen the last simulation at startup. By default, the language and theme follow the system settings.
+
+**Apply** activates your changes and keeps the dialog open. **OK** applies changes and closes the dialog. **Cancel** or **Esc** discards any changes you haven’t applied yet. Use **View → Channels** to show or hide the sidebar in the workspace.
+
+Press **Ctrl+O** to open a simulation, **Ctrl+Shift+S** to save it under a new name and **F5** to run it. **F1** opens help in a separate window.
 
 ## YACS file types
 
@@ -32,8 +36,22 @@ YACS requires these extensions for its inputs. When renaming older files, update
 
 1. Choose **Open simulation…** and select a `.yacs_sim` file, or drag it into the window. **Explore examples** opens a gallery of eight ready-to-run circuits.
 2. In **Channels**, search by signal or component name and select the channels to record. **Reset selection** restores the selection saved in the simulation. After a run, the sidebar separates **Readings** and **Next run**.
-3. Under **Settings**, choose a stop time and unit. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
+3. Under **Simulation → Simulation settings…**, choose a stop time and unit. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
 4. Choose **Save simulation as…** to create a separate `.yacs_sim` file. Click **▶ Run simulation** to run it. Use **Pause**, **Resume**, or **Cancel simulation** to control the simulation.
+
+### Workspace and waveforms
+
+Before a run, the schematic fills the workspace. Once readings are available, use the four buttons on the right of the toolbar or the **View** menu.
+
+- **Schematic left** places the schematic beside the plots.
+- **Schematic above** gives the plots the full width.
+- **Plots only** and **Schematic only** each use the entire central area.
+
+Drag the divider to resize the panes. Double-click it to restore the default split, which gives the plots about two thirds of the space. YACS remembers the view and both split positions. On narrow screens, hover over the icons for their labels.
+
+Right-click a component or select it in the component list to open its read-only **Properties**. Use **Show on schematic** to locate it. Toggle the channels and properties panels in **View**. On narrow screens the panels share space and appear one at a time.
+
+After another run, choose **View → Compare with previous run** to show matching signals from the preceding completed run below the current traces. The traces share a time axis and have individual value scales. Cursor readings in the sidebar refer to the current run.
 
 ### Automatic schematic
 
@@ -56,7 +74,7 @@ The layout is fixed. Scroll to zoom and drag to pan. Matching net labels indicat
 
 ## Save and reopen results
 
-The application automatically creates a separate folder under `results/run-…/output` for each run. If that location is read-only, YACS uses your local application data folder. The status bar shows the actual path. To save the result files elsewhere, select **Settings → Choose output folder…** before starting and pick an empty folder. This choice applies to the next run of the current simulation. Select **Use default folder** to clear it.
+The application automatically creates a separate folder under `results/run-…/output` for each run. If that location is read-only, YACS uses your local application data folder. The status bar shows the actual path. To save the result files elsewhere, select **Simulation settings… → Choose output folder…** before starting and pick an empty folder. This choice applies to the next run of the current simulation. Select **Use default folder** to clear it.
 
 To reopen a run, click **Open results…** and select the folder containing `metadata.json`. This file records the run status and the last accepted simulation time. Analog samples are in `analog.csv` and logic transitions are in `digital.csv`. The application keeps a copy of the simulation file at `results/run-…/simulation.yacs_sim` even when you choose a custom output folder.
 
@@ -64,7 +82,7 @@ Open **Messages** or **Warnings** for advice and technical details. Click a time
 
 ## Models and truth tables
 
-The **Model editor** offers shortcuts to libraries used by the current simulation and two examples. Choose **Open model library… → Choose folder…** to check `.yacs_lib` and `.yacs_lib_toml` files in a folder. The list shows only valid model libraries and the names they contain. Simulation files, circuits and results are hidden. Use **Open file directly…** to select a specific file and inspect any validation errors.
+**Tools → Model editor** opens a separate window. Press **Ctrl+O** there to open a model library and **Ctrl+S** to save it. The editor offers shortcuts to libraries used by the current simulation and two examples. Choose **Open model library… → Choose folder…** to check `.yacs_lib` and `.yacs_lib_toml` files in a folder. The list shows only valid model libraries and the names they contain. Simulation files, circuits and results are hidden. Use **Open file directly…** to select a specific file and inspect any validation errors.
 
 - Open [analog.yacs_lib](examples/models/analog.yacs_lib) and select **Characteristic curve** to view the curve and its derivative or edit the data points.
 - Open [digital.yacs_lib_toml](examples/models/digital.yacs_lib_toml) and select **NAND2** under **Truth table**. The table shows output Y for each combination of inputs A and B. In addition to `0` and `1`, the simulator uses `X` (unknown) and `Z` (high impedance). **Export table as CSV…** saves all pages of the table.
@@ -83,7 +101,7 @@ Open **Model mapping** to review simplified YACS semiconductor models. LTspice p
 
 ## Simulate a SPICE netlist
 
-1. Choose **Import circuit…** on the home screen or drag a `.cir`, `.sp`, `.spice` or `.net` file into the window. You can also use **Import SPICE/LTspice…** in the workspace.
+1. Choose **Import circuit…** on the home screen or drag a `.cir`, `.sp`, `.spice` or `.net` file into the window. You can also use **File → Import SPICE/LTspice…**.
 2. Select an empty project folder. YACS creates a standalone simulation and draws the schematic automatically. The source file stays unchanged.
 3. Adjust the probes on the schematic if needed and click **▶ Run simulation**. Try the [RC example](examples/spice/rc.cir). The output should reach about 3.16 V after 1 ms.
 
@@ -94,16 +112,16 @@ The importer supports transient simulations with resistors, capacitors and indep
 1. Choose **Import circuit…** and select a schematic (`.kicad_sch`) or an exported XML netlist.
 2. Select an empty project folder. The application creates a simulation there and opens it.
 3. Click a **wire** for voltage relative to ground or a **resistor** for current. For devices with multiple terminals, click the desired pin. The arrow shows the positive current direction. Click again to remove a probe. Imported net voltages are selected initially. Choose **Deselect all** to start with an empty selection.
-4. Validate the simulation and click **▶ Run simulation**. **Split** shows the schematic and traces together. Drag the divider to adjust the height. Move the active time cursor or choose **Play readings** to follow the readings on the schematic.
+4. Validate the simulation and click **▶ Run simulation**. Choose **Schematic left** or **Schematic above**. In compact mode, open the schematic menu for probes and playback controls. Move the active time cursor or choose **Play readings** to follow the readings on the schematic.
 
 Try the [KiCad voltage divider](examples/kicad/divider.kicad_sch). Click R1 and start the simulation. The output should read 2.5 V and the current through R1 should read 2.5 mA.
 
 - **Navigation** – Scroll to zoom, drag to pan and choose **Fit sheet** to reset the view. Use the sheet list or click a sheet box to navigate. **Find part** searches across sheets.
 - **ΔV** – Click the positive measurement point followed by the negative one. Use **Probe logic** to read the digital state of a supported gate pin.
 - **Colour wires** – Colour wires by their readings at the active cursor. Toggle again to restore the KiCad palette. A dash means no sample is available at that time. Run the simulation again to record newly added channels.
-- **Save simulation as…** – Save your probes and voltage differences with the simulation. The file `kicad-view.json` next to `circuit.yacs_ckt` links to the original drawing. For older projects and XML imports, use **KiCad → Link schematic…** to attach the matching schematic.
+- **Save simulation as…** – Save your probes and voltage differences with the simulation. The file `kicad-view.json` next to `circuit.yacs_ckt` links to the original drawing. For older projects and XML imports, use **Tools → KiCad → Link schematic…** to attach the matching schematic.
 
-Make wiring changes in KiCad. To update the project, open the corresponding simulation and choose **KiCad → Refresh circuit…** for either a schematic or an XML netlist. Review the changes before replacing the circuit.
+Make wiring changes in KiCad. To update the project, open the corresponding simulation and choose **Tools → KiCad → Refresh circuit…** for either a schematic or an XML netlist. Review the changes before replacing the circuit.
 
 Importing schematics requires `kicad-cli`. If necessary, set `KICAD_CLI` to the full path of the executable. You can import XML exports directly. The importer has been tested with KiCad 10.0.3. KiCad 11 support is unverified. See the [model mapping guide](INPUT_FORMAT.md#6-kicad-10-und-11) (in German) for supported symbols.
 

@@ -1,6 +1,6 @@
 //! Transactional library editing with curve and derivative preview.
 mod picker;
-use crate::{home, i18n::Language, view::si};
+use crate::{desktop::menu_item, home, i18n::Language, view::si};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -116,6 +116,7 @@ pub struct Editor {
     pub open: bool,
     picker: Option<picker::Picker>,
     open_error: String,
+    save_error: Option<String>,
     file: PathBuf,
     original: String,
     raw: String,
@@ -130,15 +131,18 @@ pub struct Editor {
     changed_table: bool,
 }
 impl Editor {
-    pub fn open_file(&mut self, file: &Path, lang: Language) -> Result<()> {
-        if self.raw == self.original
+    pub fn can_discard(&self, lang: Language) -> bool {
+        self.raw == self.original
             || rfd::MessageDialog::new()
                 .set_title(lang.t("draft"))
                 .set_description(lang.t("discard"))
                 .set_buttons(rfd::MessageButtons::OkCancel)
                 .show()
                 == rfd::MessageDialogResult::Ok
-        {
+    }
+
+    pub fn open_file(&mut self, file: &Path, lang: Language) -> Result<()> {
+        if self.can_discard(lang) {
             self.load(file)?;
         }
         Ok(())
@@ -443,103 +447,158 @@ impl Editor {
         }
     }
 
-    /// Offer file operations and both text and table editing in one window.
+    pub fn title(&self, lang: Language) -> String {
+        let title = lang.t("model_editor");
+        let Some(name) = self.file.file_name() else {
+            return title.to_owned();
+        };
+        let dirty = if self.raw != self.original { "*" } else { "" };
+        format!("{dirty}{} — {title}", name.to_string_lossy())
+    }
+
     pub fn show(&mut self, ctx: &Context, lang: Language, libraries: &[PathBuf]) {
-        let mut open = self.open;
-        Window::new(lang.t("model_editor"))
-            .id(Id::new("model_editor"))
-            .open(&mut open)
-            .default_width(650.)
-            .resizable(true)
-            .vscroll(true)
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if self.picker.is_some() {
-                        if ui.button(lang.t("back")).clicked() {
-                            self.picker = None;
-                            self.open_error.clear();
-                        }
-                        ui.strong(lang.t("open_library").trim_end_matches('…'));
-                        return;
-                    }
-                    if ui.button(lang.t("open_library")).clicked() {
-                        let dir = self
-                            .file
-                            .parent()
-                            .map(Path::to_owned)
-                            .unwrap_or_else(|| home::examples_dir().join("models"));
-                        self.picker = Some(picker::Picker::new(dir, ctx));
+        let browsing = self.picker.is_some();
+        let can_save = !browsing && self.raw != self.original && self.error.is_empty();
+        let can_undo = !browsing && !self.undo.is_empty();
+        let mut close = ctx.input(|i| i.viewport().close_requested());
+        let mut browse = self.save_error.is_none()
+            && !browsing
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O));
+        let mut save = self.save_error.is_none()
+            && can_save
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+        let mut undo = false;
+        TopBottomPanel::top("editor_menu").show(ctx, |ui| {
+            menu::bar(ui, |ui| {
+                ui.menu_button(lang.t("menu_file"), |ui| {
+                    browse |= menu_item(ui, !browsing, lang.t("open_library"), "Ctrl+O");
+                    save |= menu_item(ui, can_save, lang.t("save"), "Ctrl+S");
+                    ui.separator();
+                    close |= menu_item(ui, true, lang.t("close"), "");
+                });
+                ui.menu_button(lang.t("menu_edit"), |ui| {
+                    undo |= menu_item(ui, can_undo, lang.t("undo"), "");
+                });
+            });
+        });
+        if close {
+            if self.can_discard(lang) {
+                *self = Self::default();
+                return;
+            }
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        TopBottomPanel::top("editor_tools").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if browsing {
+                    if ui.button(lang.t("back")).clicked() {
+                        self.picker = None;
                         self.open_error.clear();
                     }
-                    if ui
-                        .add_enabled(!self.undo.is_empty(), Button::new(lang.t("undo")))
-                        .clicked()
-                    {
-                        self.undo();
-                    }
-                    if ui
-                        .add_enabled(
-                            self.raw != self.original && self.error.is_empty(),
-                            Button::new(lang.t("save")),
-                        )
-                        .clicked()
-                        && let Err(e) = self.save()
-                    {
-                        self.error = format!("{e:#}");
-                    }
-                });
-                if self.picker.is_some() || self.file.as_os_str().is_empty() {
-                    if let Some(file) = picker::choose(ui, lang, libraries, self.picker.as_mut()) {
-                        self.open_error.clear();
-                        if let Err(e) = self.open_file(&file, lang) {
-                            self.open_error = format!("{e:#}");
-                        }
-                    }
-                    if !self.open_error.is_empty() {
-                        ui.colored_label(
-                            ui.visuals().error_fg_color,
-                            lang.t("library_open_failed"),
-                        );
-                        ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
-                    }
-                    return;
-                }
-                ui.label(home::display_path(&self.file));
-                if !self.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
-                }
-                if self.changed_table {
-                    ui.label(lang.t("reformat"));
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if !library::paths(&self.doc).is_empty() {
-                        ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"));
-                    }
-                    if self.doc["functions"].is_object() {
-                        ui.selectable_value(&mut self.tab, Tab::TruthTable, lang.t("truth_table"));
-                    }
-                    ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"));
-                });
-                if self.tab == Tab::TruthTable {
-                    self.truth_table(ui, lang);
-                } else if self.tab == Tab::Source {
-                    let mut draft = self.raw.clone();
-                    if ui
-                        .add(
-                            TextEdit::multiline(&mut draft)
-                                .code_editor()
-                                .desired_rows(25)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed()
-                    {
-                        self.change(draft);
-                    }
-                } else if let Err(e) = self.table(ui, lang) {
-                    self.error = format!("{e:#}");
+                    ui.strong(lang.t("open_library").trim_end_matches('…'));
+                } else {
+                    browse |= ui.button(lang.t("open_library")).clicked();
+                    save |= ui
+                        .add_enabled(can_save, Button::new(lang.t("save")))
+                        .clicked();
+                    ui.separator();
+                    undo |= ui
+                        .add_enabled(can_undo, Button::new(lang.t("undo")))
+                        .clicked();
                 }
             });
-        self.open = open;
+        });
+        if browse {
+            let dir = self
+                .file
+                .parent()
+                .map(Path::to_owned)
+                .unwrap_or_else(|| home::examples_dir().join("models"));
+            self.picker = Some(picker::Picker::new(dir, ctx));
+            self.open_error.clear();
+        }
+        if undo {
+            self.undo();
+        }
+        if save && let Err(e) = self.save() {
+            self.save_error = Some(format!("{e:#}"));
+        }
+        if self.save_error.is_none()
+            && let Some(file) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            && let Err(e) = self.open_file(&file, lang)
+        {
+            self.open_error = format!("{e:#}");
+        }
+        CentralPanel::default()
+            .frame(crate::design::panel(ctx))
+            .show(ctx, |ui| {
+                ScrollArea::vertical()
+                    .id_salt(("editor", self.picker.is_some()))
+                    .show(ui, |ui| {
+                        if !self.open_error.is_empty() {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                lang.t("library_open_failed"),
+                            );
+                            ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
+                        }
+                        if self.picker.is_some() || self.file.as_os_str().is_empty() {
+                            if let Some(file) =
+                                picker::choose(ui, lang, libraries, self.picker.as_mut())
+                            {
+                                self.open_error.clear();
+                                if let Err(e) = self.open_file(&file, lang) {
+                                    self.open_error = format!("{e:#}");
+                                }
+                            }
+                            return;
+                        }
+                        ui.label(home::display_path(&self.file));
+                        if !self.error.is_empty() {
+                            ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
+                        }
+                        if self.changed_table {
+                            ui.label(lang.t("reformat"));
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if !library::paths(&self.doc).is_empty() {
+                                ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"));
+                            }
+                            if self.doc["functions"].is_object() {
+                                ui.selectable_value(
+                                    &mut self.tab,
+                                    Tab::TruthTable,
+                                    lang.t("truth_table"),
+                                );
+                            }
+                            ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"));
+                        });
+                        if self.tab == Tab::TruthTable {
+                            self.truth_table(ui, lang);
+                        } else if self.tab == Tab::Source {
+                            let mut draft = self.raw.clone();
+                            if ui
+                                .add(
+                                    TextEdit::multiline(&mut draft)
+                                        .code_editor()
+                                        .desired_rows(25)
+                                        .desired_width(f32::INFINITY),
+                                )
+                                .changed()
+                            {
+                                self.change(draft);
+                            }
+                        } else if let Err(e) = self.table(ui, lang) {
+                            self.error = format!("{e:#}");
+                        }
+                    });
+            });
+        if let Some(error) = &self.save_error
+            && crate::dialogs::error_dialog(ctx, lang, error, false)
+        {
+            self.save_error = None;
+        }
     }
 }
 #[cfg(test)]

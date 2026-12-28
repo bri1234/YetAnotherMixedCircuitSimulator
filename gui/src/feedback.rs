@@ -47,6 +47,46 @@ fn spice_notice(l: Language, detail: &str, prefix: &str) -> String {
     format!("{} {line}  {hint}", l.t(prefix))
 }
 
+pub fn explanation(l: Language, msg: &str, failed: bool) -> String {
+    if let Some((_, detail)) = msg.split_once("LTspice line ") {
+        return spice_notice(l, detail, "lt_line");
+    } else if let Some((_, detail)) = msg.split_once("SPICE line ") {
+        return spice_notice(l, detail, "spice_line");
+    } else if msg.contains("conflicting labels") || msg.contains("ambiguous net labels") {
+        l.t("lt_conflict")
+    } else if msg.contains("SPICE: missing ground") {
+        l.t("spice_ground")
+    } else if msg.contains("SPICE: no components") {
+        l.t("spice_empty")
+    } else if msg == "choose an empty import directory" {
+        l.t("project_folder")
+    } else if l.t(msg) != msg {
+        l.t(msg)
+    } else if msg.contains("os error 5)") || msg.contains("Permission denied") {
+        l.t("tip_access")
+    } else if msg.contains("os error 2)") || msg.contains("os error 3)") {
+        l.t("tip_missing")
+    } else if msg.contains("unknown")
+        && (msg.contains("model") || msg.contains("functions.") || msg.contains("families."))
+    {
+        l.t("tip_model")
+    } else if msg.contains(".pins") || msg.contains("electrical node") {
+        l.t("tip_pin")
+    } else if msg.contains("max_step") || msg.contains("positive value") || msg.contains("stop") {
+        l.t("tip_step")
+    } else if msg.contains("removed probe:")
+        || msg.contains("output: unknown")
+        || msg.contains("unknown digital channel")
+    {
+        l.t("tip_channel")
+    } else if failed {
+        l.t("failed")
+    } else {
+        l.t("tip_details")
+    }
+    .to_owned()
+}
+
 impl App {
     pub fn notice(&mut self, ctx: &Context, l: Language) {
         TopBottomPanel::top("notice")
@@ -69,53 +109,8 @@ impl App {
                         return;
                     }
                     let msg = &self.message;
-                    let spice_error;
-                    let label = if let Some((_, detail)) = msg.split_once("LTspice line ") {
-                        spice_error = spice_notice(l, detail, "lt_line");
-                        &spice_error
-                    } else if let Some((_, detail)) = msg.split_once("SPICE line ") {
-                        spice_error = spice_notice(l, detail, "spice_line");
-                        &spice_error
-                    } else if msg.contains("conflicting labels")
-                        || msg.contains("ambiguous net labels")
-                    {
-                        l.t("lt_conflict")
-                    } else if msg.contains("SPICE: missing ground") {
-                        l.t("spice_ground")
-                    } else if msg.contains("SPICE: no components") {
-                        l.t("spice_empty")
-                    } else if msg == "choose an empty import directory" {
-                        l.t("project_folder")
-                    } else if l.t(msg) != msg {
-                        l.t(msg)
-                    } else if msg.contains("os error 5)") || msg.contains("Permission denied") {
-                        l.t("tip_access")
-                    } else if msg.contains("os error 2)") || msg.contains("os error 3)") {
-                        l.t("tip_missing")
-                    } else if msg.contains("unknown")
-                        && (msg.contains("model")
-                            || msg.contains("functions.")
-                            || msg.contains("families."))
-                    {
-                        l.t("tip_model")
-                    } else if msg.contains(".pins") || msg.contains("electrical node") {
-                        l.t("tip_pin")
-                    } else if msg.contains("max_step")
-                        || msg.contains("positive value")
-                        || msg.contains("stop")
-                    {
-                        l.t("tip_step")
-                    } else if msg.contains("removed probe:")
-                        || msg.contains("output: unknown")
-                        || msg.contains("unknown digital channel")
-                    {
-                        l.t("tip_channel")
-                    } else if self.data.meta["status"] == "failed" {
-                        l.t("failed")
-                    } else {
-                        l.t("tip_details")
-                    };
-                    ui.colored_label(color, label);
+                    let label = explanation(l, msg, self.data.meta["status"] == "failed");
+                    ui.colored_label(color, &label);
                     if label != l.t(msg) {
                         ui.menu_button(l.t("details"), |ui| {
                             ui.set_max_width(465.);
@@ -143,9 +138,10 @@ impl App {
             text(&self.data.meta["status"])
         };
         TopBottomPanel::bottom("status")
-            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(12, 6)))
+            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 3)))
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().interact_size.y = 18.;
                     ui.colored_label(
                         if status == "failed" {
                             ui.visuals().error_fg_color
@@ -199,9 +195,11 @@ impl App {
             "console"
         })
         .resizable(self.console.is_some())
-        .default_height(if self.console.is_some() { 168. } else { 36. })
-        .height_range(36. ..=310.)
+        .default_height(if self.console.is_some() { 160. } else { 30. })
+        .height_range(30. ..=(ctx.available_rect().height() * 0.42).clamp(30., 310.))
         .show(ctx, |ui| {
+            ui.spacing_mut().button_padding = vec2(6., 3.);
+            ui.spacing_mut().interact_size.y = 22.;
             ui.horizontal_wrapped(|ui| {
                 for key in ["messages", "warnings", "log"] {
                     let selected = self.console == Some(key);
@@ -304,7 +302,7 @@ impl App {
                         {
                             self.run.automatic = false;
                             a["max_step"] = json!(format!("{:e} s", step / 2.));
-                            self.run.settings = true;
+                            self.dialog = Some(crate::dialogs::Dialog::simulation(&self.run));
                             self.message = "step_changed".into();
                         }
                     }

@@ -18,14 +18,6 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 use yacs::input::{Job, list};
 
-/// The default view leaves all space to the sheet until samples are available.
-#[derive(Default, PartialEq, Clone, Copy)]
-enum Layout {
-    Sheet,
-    Plots,
-    #[default]
-    Split,
-}
 /// Electrical pins may support a current, a logic value and a voltage.
 #[derive(Default, PartialEq, Clone, Copy)]
 enum Mode {
@@ -126,14 +118,13 @@ pub struct Viewer {
     drawing: Drawing,
     page: usize,
     camera: Camera,
-    layout: Layout,
+    pub inspect: Option<String>,
     mode: Mode,
     first: Option<String>,
     differences: Vec<[String; 2]>,
     query: String,
     heat: bool,
     playing: bool,
-    split: f32,
     checked: Instant,
     changed: bool,
     hover: String,
@@ -157,7 +148,7 @@ impl Viewer {
             drawing,
             page: 0,
             camera: Camera::default(),
-            layout: Layout::Split,
+            inspect: None,
             mode: Mode::Auto,
             first: None,
             differences: serde_json::from_value(job.spec["voltage_differences"].clone())
@@ -165,7 +156,6 @@ impl Viewer {
             query: String::new(),
             heat: false,
             playing: false,
-            split: 0.54,
             checked: Instant::now(),
             changed: false,
             hover: String::new(),
@@ -174,9 +164,7 @@ impl Viewer {
     /// Recover view options after validating a changed project.
     pub fn restore(&mut self, old: Self) {
         self.differences = old.differences;
-        self.layout = old.layout;
         self.heat = old.heat;
-        self.split = old.split;
         self.page = self
             .drawing
             .sheets
@@ -196,10 +184,25 @@ impl Viewer {
         ctx.request_repaint_after(Duration::from_secs(1));
         self.changed.then(|| self.drawing.source.clone())
     }
-    /// The panel below the splitter is reused by the standard waveform view.
-    pub fn plots(&self) -> bool {
-        self.layout != Layout::Sheet
+    /// Keep derived measurements current even when only the scope is visible.
+    pub fn hidden(&mut self, out: &Value, data: &mut Data) {
+        self.playing = false;
+        self.derive(out, data);
     }
+
+    pub fn locate(&mut self, id: &str) {
+        for (page, sheet) in self.drawing.sheets.iter().enumerate() {
+            if let Some(part) = sheet.parts.iter().find(|p| p.name == id) {
+                self.page = page;
+                self.camera = Camera {
+                    focus: Some(part.bounds.expand(12.)),
+                    ..Default::default()
+                };
+                break;
+            }
+        }
+    }
+
     /// Add or remove a measurement without affecting existing result files.
     fn select(out: &mut Value, name: &str, on: bool) {
         let Some(items) = out[domain(name)].as_array_mut() else {
@@ -355,7 +358,7 @@ impl Viewer {
             self.camera = Camera::default()
         }
     }
-    /// Advance the active waveform cursor over the recorded interval in ten seconds.
+    /// Playback controls can also live in the compact sheet menu.
     fn playback(&mut self, ui: &mut Ui, data: &Data, view: &mut View, l: Language) {
         let t = &mut view.cursor[view.active];
         if ui
@@ -370,12 +373,6 @@ impl Viewer {
             if self.playing && *t >= data.last() {
                 *t = 0.
             }
-        }
-        if self.playing {
-            *t = (*t + data.last() * ui.input(|i| i.stable_dt.min(0.1)) as f64 / 10.)
-                .min(data.last());
-            self.playing = *t < data.last();
-            ui.ctx().request_repaint();
         }
         if ui
             .add(
@@ -393,7 +390,21 @@ impl Viewer {
         ui.toggle_value(&mut self.heat, l.t("heat"))
             .on_hover_text(l.t("heat_hint"));
     }
-    /// Pick a layout and measurement tool, then reserve the upper pane for the drawing.
+    fn probes(&mut self, ui: &mut Ui, l: Language, channels: &Channels) {
+        let mode = self.mode;
+        ui.selectable_value(&mut self.mode, Mode::Auto, l.t("probe_auto"))
+            .on_hover_text(l.t("probe_hint"));
+        ui.selectable_value(&mut self.mode, Mode::Difference, "ΔV")
+            .on_hover_text(l.t("probe_diff"));
+        if channels.has_logic() {
+            ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"))
+                .on_hover_text(l.t("probe_logic"));
+        }
+        if self.mode != mode {
+            self.first = None
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -406,93 +417,89 @@ impl Viewer {
         let ready = !data.meta.is_null();
         let mut edited = false;
         self.derive(out, data);
+        if !ready {
+            self.playing = false;
+        }
+        let t = &mut view.cursor[view.active];
+        if self.playing {
+            *t = (*t + data.last() * ui.input(|i| i.stable_dt.min(0.1)) as f64 / 10.)
+                .min(data.last());
+            self.playing = *t < data.last();
+            ui.ctx().request_repaint();
+        }
+
+        let compact = ready && (ui.available_width() < 840. || ui.available_height() < 300.);
         ui.horizontal_wrapped(|ui| {
-            if ready {
-                for (layout, key) in [
-                    (Layout::Sheet, "sheet"),
-                    (Layout::Split, "split"),
-                    (Layout::Plots, "plots"),
-                ] {
-                    ui.selectable_value(&mut self.layout, layout, l.t(key));
+            if compact {
+                let key = match self.mode {
+                    Mode::Auto => l.t("sheet"),
+                    Mode::Logic => l.t("logic_tool"),
+                    Mode::Difference => "ΔV",
+                };
+                ui.menu_button(key, |ui| {
+                    self.navigation(ui, l);
+                    ui.separator();
+                    self.probes(ui, l, channels);
+                    ui.separator();
+                    self.playback(ui, data, view, l);
+                });
+                if ui.available_width() > 137. && ui.button(l.t("fit_sheet")).clicked() {
+                    self.camera = Camera::default();
                 }
-                ui.separator();
-            }
-            if self.layout != Layout::Plots || !ready {
+            } else {
                 self.navigation(ui, l);
                 ui.separator();
-                let mode = self.mode;
-                ui.selectable_value(&mut self.mode, Mode::Auto, l.t("probe_auto"))
-                    .on_hover_text(l.t("probe_hint"));
-                ui.selectable_value(&mut self.mode, Mode::Difference, "ΔV")
-                    .on_hover_text(l.t("probe_diff"));
-                if channels.has_logic() {
-                    ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"))
-                        .on_hover_text(l.t("probe_logic"));
-                }
-                if self.mode != mode {
-                    self.first = None
-                }
+                self.probes(ui, l, channels);
             }
-        });
-        if !ready {
-            self.playing = false
-        }
-        if ready && self.layout == Layout::Plots {
-            self.playing = false;
-            return false;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if ready {
-                self.playback(ui, data, view, l)
-            }
-            if let Some(a) = &self.first {
-                ui.strong(format!("{a} − …"));
-            }
-            let key = match self.mode {
-                Mode::Difference => "probe_diff",
-                Mode::Logic => "probe_logic",
-                Mode::Auto if ready => "probe_again",
-                Mode::Auto => "probe_hint",
-            };
-            let hint = if self.hover.is_empty() {
-                l.t(key)
-            } else {
-                &self.hover
-            };
-            ui.add(Label::new(RichText::new(hint).small()).truncate())
-                .on_hover_text(hint);
-        });
-        if !self.differences.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                self.differences.retain(|[a, b]| {
-                    let curve = format!("{a} − {b}");
-                    let label = Signals {
-                        view,
-                        out,
-                        channels,
-                        data,
-                    }
-                    .label(&curve)
-                    .0;
-                    let keep = !ui
-                        .small_button(format!("{label}  ×"))
-                        .on_hover_text(l.t("remove_difference"))
-                        .clicked();
-                    if !keep && let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
-                        c.visible = false
-                    }
-                    keep
+            if !self.differences.is_empty() {
+                ui.menu_button(format!("ΔV ({})", self.differences.len()), |ui| {
+                    self.differences.retain(|[a, b]| {
+                        let curve = format!("{a} − {b}");
+                        let label = Signals {
+                            view,
+                            out,
+                            channels,
+                            data,
+                        }
+                        .label(&curve)
+                        .0;
+                        let keep = !ui
+                            .small_button(format!("{label}  ×"))
+                            .on_hover_text(l.t("remove_difference"))
+                            .clicked();
+                        if !keep && let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
+                            c.visible = false
+                        }
+                        keep
+                    });
                 });
+            }
+        });
+        if !compact {
+            ui.horizontal_wrapped(|ui| {
+                if ready {
+                    self.playback(ui, data, view, l);
+                }
+                if let Some(a) = &self.first {
+                    ui.strong(format!("{a} − …"));
+                }
+                let key = match self.mode {
+                    Mode::Difference => "probe_diff",
+                    Mode::Logic => "probe_logic",
+                    Mode::Auto if ready => "probe_again",
+                    Mode::Auto => "probe_hint",
+                };
+                let hint = if self.hover.is_empty() {
+                    l.t(key)
+                } else {
+                    &self.hover
+                };
+                ui.add(Label::new(RichText::new(hint).small()).truncate())
+                    .on_hover_text(hint);
             });
         }
         let size = ui.available_size().max(Vec2::splat(1.));
-        let split = self.layout == Layout::Split && ready;
-        let h = if split {
-            (size.y * self.split).min((size.y - 172.).max(60.))
-        } else {
-            size.y
-        };
-        let (r, response) = ui.allocate_exact_size(vec2(size.x, h), Sense::click_and_drag());
+        let (r, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let sheet = &self.drawing.sheets[self.page];
         let map = self.camera.map(ui, &response, sheet);
         let painter = ui.painter_at(r);
@@ -535,26 +542,44 @@ impl Viewer {
         } else if hit.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
         }
-        if response.clicked()
-            && let Some(hit) = hit
+        if channels.properties
+            && let Some(id) = &channels.selected
+            && let Some(part) = sheet.parts.iter().find(|p| &p.name == id)
         {
+            painter.rect_stroke(
+                map.rect(part.bounds).expand(4.),
+                4.,
+                Stroke::new(2_f32, Color32::from_rgb(0, 137, 166)),
+                StrokeKind::Outside,
+            );
+        }
+        let part = response.hover_pos().and_then(|pos| {
+            sheet.parts.iter().find(|p| {
+                p.child.is_none()
+                    && map.rect(p.bounds).expand(2.).contains(pos)
+                    && channels.parts.contains_key(&p.name)
+            })
+        });
+        if response.secondary_clicked()
+            && let Some(p) = part
+        {
+            self.inspect = Some(p.name.clone());
+        }
+        let clicked = response.clicked();
+        if part.is_some() || compact && !self.hover.is_empty() {
+            response.on_hover_ui(|ui| {
+                if compact && !self.hover.is_empty() {
+                    ui.label(&self.hover);
+                }
+                if let Some(part) = part {
+                    ui.label(format!("{} · {}", part.name, l.t("inspect_hint")));
+                }
+            });
+        }
+        if clicked && let Some(hit) = hit {
             edited = matches!(hit, Hit::Signal(_));
             self.click(hit, out, data);
             self.derive(out, data);
-        }
-        if split {
-            let (r, drag) = ui.allocate_exact_size(vec2(size.x, 7.), Sense::drag());
-            if drag.dragged() {
-                self.split = ((h + drag.drag_delta().y) / size.y).clamp(0.2, 0.8)
-            }
-            let c = if drag.hovered() || drag.dragged() {
-                crate::design::accent(ui)
-            } else {
-                ui.visuals().weak_text_color()
-            };
-            drag.on_hover_cursor(CursorIcon::ResizeVertical);
-            ui.painter()
-                .rect_filled(Rect::from_center_size(r.center(), vec2(65., 4.)), 2., c);
         }
         edited
     }

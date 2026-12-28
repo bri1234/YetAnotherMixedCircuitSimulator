@@ -186,24 +186,42 @@ impl View {
         self.start = (t - self.span * 0.5).max(0.);
     }
     /// Draw the common time controls and stacked traces.
-    pub fn show(&mut self, ui: &mut Ui, d: &Data, lang: Language) {
+    pub fn show(&mut self, ui: &mut Ui, d: &Data, comparison: Option<&Data>, lang: Language) {
+        let width = ui.available_width();
+        let short = width < 555.;
+        let small = width < 850.;
+        let dt = self.cursor[1] - self.cursor[0];
+        let readings = |ui: &mut Ui| {
+            ui.monospace(format!("Δt  {}", si(dt, "s")));
+            if dt != 0. {
+                ui.monospace(si(1. / dt.abs(), "Hz"));
+            }
+        };
         ui.horizontal_wrapped(|ui| {
             if ui
-                .button(lang.t("fit"))
+                .button(lang.t(if small { "fit_short" } else { "fit" }))
                 .on_hover_text(lang.t("fit_hint"))
                 .clicked()
             {
                 self.fit(d)
             }
-            if ui.button("−").on_hover_text(lang.t("zoom_out")).clicked() {
-                self.zoom(2., 0.5)
-            }
-            if ui.button("+").on_hover_text(lang.t("zoom_in")).clicked() {
-                self.zoom(0.5, 0.5)
+            if width > 345. {
+                if ui.button("−").on_hover_text(lang.t("zoom_out")).clicked() {
+                    self.zoom(2., 0.5)
+                }
+                if ui.button("+").on_hover_text(lang.t("zoom_in")).clicked() {
+                    self.zoom(0.5, 0.5)
+                }
             }
             ui.separator();
             for i in 0..2 {
-                let label = format!("{}  {}", ["A", "B"][i], si(self.cursor[i], "s"));
+                let name = ["A", "B"][i];
+                let time = si(self.cursor[i], "s");
+                let label = if short {
+                    name.into()
+                } else {
+                    format!("{name}  {time}")
+                };
                 ui.selectable_value(
                     &mut self.active,
                     i,
@@ -212,25 +230,66 @@ impl View {
                     } else {
                         [crate::design::warning(ui), Color::from_rgb(25, 92, 155)][i]
                     }),
-                );
+                )
+                .on_hover_text(format!("{name}  {time}"));
             }
-            ui.checkbox(&mut self.snap, lang.t("snap"))
-                .on_hover_text(lang.t("snap_hint"));
-            let dt = self.cursor[1] - self.cursor[0];
-            ui.monospace(format!("Δt  {}", si(dt, "s")));
-            if dt != 0. {
-                ui.monospace(si(1. / dt.abs(), "Hz"));
+            if small {
+                ui.menu_button(lang.t("cursor_options"), |ui| {
+                    ui.checkbox(&mut self.snap, lang.t("snap"))
+                        .on_hover_text(lang.t("snap_hint"));
+                    if short {
+                        for i in 0..2 {
+                            ui.monospace(format!("{}  {}", ["A", "B"][i], si(self.cursor[i], "s")));
+                        }
+                    }
+                    readings(ui);
+                    ui.set_max_width(315.);
+                    ui.small(lang.t("cursor_help"));
+                });
+            } else {
+                ui.checkbox(&mut self.snap, lang.t("snap"))
+                    .on_hover_text(lang.t("snap_hint"));
+                readings(ui);
             }
         });
-        ui.small(lang.t("cursor_help"));
-        ui.add_space(8.);
         let w = ui.available_width().max(20.);
-        let count = d.analog.iter().filter(|c| c.visible).count()
-            + d.digital.iter().filter(|c| c.visible).count();
-        let height = ((ui.available_height() - 32.) / count.max(1) as f32
-            - ui.spacing().item_spacing.y)
-            .clamp(64., 240.);
-        let (axis, _) = ui.allocate_exact_size(vec2(w, 22.), Sense::hover());
+        // Compare matching signals on separate rows with a shared time axis.
+        let mut analog = Vec::new();
+        let mut digital = Vec::new();
+        for (i, c) in d.analog.iter().enumerate().filter(|(_, c)| c.visible) {
+            analog.push((i, c, false));
+            if let Some(old) = comparison.and_then(|data| {
+                data.analog
+                    .iter()
+                    .find(|p| p.name == c.name && p.unit == c.unit)
+            }) {
+                analog.push((i, old, true));
+            }
+        }
+        for (i, c) in d.digital.iter().enumerate().filter(|(_, c)| c.visible) {
+            digital.push((i, c, false, d.last()));
+            if let Some(data) = comparison
+                && let Some(old) = data.digital.iter().find(|p| p.name == c.name)
+            {
+                digital.push((i, old, true, data.last()));
+            }
+        }
+        let count = analog.len() + digital.len();
+        let title = |name: &str, old: bool| {
+            if old {
+                format!("{} · {name}", lang.t("previous_run"))
+            } else {
+                name.to_owned()
+            }
+        };
+        if count == 0 {
+            ui.centered_and_justified(|ui| ui.label(lang.t("no_traces")));
+            return;
+        }
+        let height =
+            ((ui.available_height() - 26.) / count as f32 - ui.spacing().item_spacing.y).max(64.);
+        let (axis, axis_response) = ui.allocate_exact_size(vec2(w, 19.), Sense::hover());
+        axis_response.on_hover_text(lang.t("cursor_help"));
         let ticks = (w / 130.).floor().max(2.) as usize;
         for i in 0..=ticks {
             let f = i as f64 / ticks as f64;
@@ -253,8 +312,8 @@ impl View {
             .id_salt("scope")
             .drag_to_scroll(false)
             .show(ui, |ui| {
-                for (i, c) in d.analog.iter().enumerate().filter(|(_, c)| c.visible) {
-                    let (r, p) = self.row(ui, height, ticks, &c.name, d);
+                for (i, c, old) in analog {
+                    let (r, p) = self.row(ui, height, ticks, &title(&c.name, old), d);
                     let samples =
                         reduce(&c.points, self.start, self.span, r.width().max(1.) as usize);
                     let lo = samples.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
@@ -290,8 +349,8 @@ impl View {
                         p.add(Shape::line(data, Stroke::new(1.7_f32, color)));
                     }
                 }
-                for (lane, c) in d.digital.iter().enumerate().filter(|(_, c)| c.visible) {
-                    let (r, p) = self.row(ui, height.min(108.), ticks, &c.name, d);
+                for (lane, c, old, last) in digital {
+                    let (r, p) = self.row(ui, height, ticks, &title(&c.name, old), d);
                     let first = c
                         .events
                         .partition_point(|e| e.0 < self.start)
@@ -302,7 +361,7 @@ impl View {
                             break;
                         }
                         let x = self.x(r, *t);
-                        let end = self.x(r, c.events.get(i + 1).map_or(d.last(), |e| e.0));
+                        let end = self.x(r, c.events.get(i + 1).map_or(last, |e| e.0));
                         let (top, bot) = (r.top() + 30., r.bottom() - 12.);
                         let y = match word.as_str() {
                             "1" => top,
@@ -428,8 +487,13 @@ impl View {
 impl View {
     /// Plot attempted steps and iteration counts on the waveform axis.
     pub fn attempts(&mut self, ui: &mut Ui, trials: &[yacs::control::Attempt], lang: Language) {
-        let (r, response) =
-            ui.allocate_exact_size(vec2(ui.available_width().max(1.), 100.), Sense::click());
+        let (r, response) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width().max(1.),
+                (ui.available_height() * 0.22).clamp(35., 100.),
+            ),
+            Sense::click(),
+        );
         let p = ui.painter_at(r);
         p.rect_filled(r, 5., Color::from_rgb(15, 24, 35));
         let max_h = trials.iter().map(|a| a.target - a.start).fold(0., f64::max);
@@ -464,7 +528,11 @@ impl View {
                 ((a.target - a.start) / max_h, MINT),
                 (a.iterations as f64 / max_n as f64, BLUE),
             ] {
-                p.circle_filled(pos2(x, r.bottom() - 4. - 70. * f as f32), 1.6, color);
+                p.circle_filled(
+                    pos2(x, r.bottom() - 4. - (r.height() - 30.).max(1.) * f as f32),
+                    1.6,
+                    color,
+                );
             }
         }
         let label = if let Some(a) = nearest {

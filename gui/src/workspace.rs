@@ -1,125 +1,8 @@
 //! Docked simulation workspace and contextual guidance.
-use crate::{Action, App, Page, design::*, home, i18n::Language, list, text};
+use crate::{Action, App, Page, design::*, home, i18n::Language, list, panes, text};
 use eframe::egui::*;
 
 impl App {
-    pub fn toolbar(&mut self, ctx: &Context, l: Language) {
-        let idle = self.run.worker.is_none();
-        let work = self.page == Page::Work;
-        let job = !self.run.spec.is_null();
-        TopBottomPanel::top("tools")
-            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(14, 9)))
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(
-                            idle,
-                            Button::new(RichText::new("YACS").size(21.).strong().color(accent(ui)))
-                                .frame(false),
-                        )
-                        .on_hover_text(l.t("home"))
-                        .clicked()
-                    {
-                        self.action(Action::Home);
-                    }
-                    ui.separator();
-                    if work {
-                        ui.add_enabled_ui(idle, |ui| {
-                            ui.horizontal_wrapped(|ui| {
-                                if ui.button(l.t("open_job")).clicked() {
-                                    self.action(Action::Open);
-                                }
-                                if ui.add_enabled(job, Button::new(l.t("save_as"))).clicked() {
-                                    self.action(Action::Save);
-                                }
-                                if ui.button(l.t("open_results")).clicked() {
-                                    self.action(Action::Results);
-                                }
-                                if ui
-                                    .button(l.t("import_spice"))
-                                    .on_hover_text(l.t("spice_hint"))
-                                    .clicked()
-                                {
-                                    self.action(Action::Spice);
-                                }
-                                ui.menu_button("KiCad", |ui| {
-                                    if ui
-                                        .add_enabled(job, Button::new(l.t("attach_sheet")))
-                                        .clicked()
-                                    {
-                                        ui.close_menu();
-                                        self.action(Action::Attach);
-                                    }
-                                    if ui.button(l.t("ipc_open")).clicked() {
-                                        ui.close_menu();
-                                        self.action(Action::EditorSource);
-                                    }
-                                    for (key, refresh) in
-                                        [("import", false), ("refresh_circuit", true)]
-                                    {
-                                        if ui
-                                            .add_enabled(!refresh || job, Button::new(l.t(key)))
-                                            .clicked()
-                                        {
-                                            ui.close_menu();
-                                            self.action(Action::Import(refresh));
-                                        }
-                                    }
-                                });
-                            });
-                        });
-                        ui.toggle_value(&mut self.editor.open, l.t("model_editor"));
-                        ui.separator();
-                        if idle {
-                            if ui
-                                .add_enabled(job, Button::new(l.t("validate_job")))
-                                .on_hover_text(l.t("check_hint"))
-                                .clicked()
-                            {
-                                self.action(Action::Check);
-                            }
-                            if ui
-                                .add_enabled(job, primary(l.t("start")))
-                                .on_hover_text(l.t("start_hint"))
-                                .clicked()
-                            {
-                                self.action(Action::Start);
-                            }
-                        } else {
-                            self.run.playback(ui, l);
-                        }
-                        ui.separator();
-                        if ui
-                            .selectable_label(!self.hide_left, l.t("channels"))
-                            .clicked()
-                        {
-                            self.hide_left = !self.hide_left;
-                            if ctx.screen_rect().width() < 985. && self.run.settings {
-                                self.run.settings = false;
-                                self.hide_left = false;
-                            }
-                        }
-                        ui.toggle_value(&mut self.run.settings, l.t("settings"));
-                    } else {
-                        if (job || !self.data.meta.is_null())
-                            && ui.button(l.t("workspace")).clicked()
-                        {
-                            self.page = Page::Work;
-                            self.step = None;
-                        }
-                        ui.toggle_value(&mut self.editor.open, l.t("model_editor"));
-                        ui.menu_button(l.t("settings"), |ui| {
-                            self.preferences.picker(ui);
-                            self.desktop.picker(ui, l);
-                        });
-                    }
-                    if ui.button(l.t("help")).clicked() {
-                        self.help = true;
-                    }
-                });
-            });
-    }
-
     pub fn set_step(&mut self, n: u8) {
         self.step = Some(n);
         if self.message == "valid_job" {
@@ -131,7 +14,7 @@ impl App {
                 self.select_channels = true;
                 self.hide_left = false;
             }
-            4 => self.run.settings = true,
+            4 => self.simulation_settings(),
             6 => {
                 self.hide_left = false;
                 self.select_channels = false;
@@ -189,6 +72,9 @@ impl App {
                                 }
                             }
                             4 => {
+                                if ui.button(l.t("simulation_settings")).clicked() {
+                                    self.simulation_settings();
+                                }
                                 if ui.add(primary(l.t("next"))).clicked() {
                                     self.set_step(5);
                                 }
@@ -217,34 +103,28 @@ impl App {
                 }));
             });
     }
-    pub fn help_window(&mut self, ctx: &Context, l: Language) {
-        let mut open = true;
-        Window::new(l.t("help"))
-            .id(Id::new("help"))
-            .open(&mut open)
-            .default_width(430.)
-            .vscroll(true)
-            .show(ctx, |ui| {
-                if ui
-                    .add_enabled(self.run.worker.is_none(), primary(l.t("tour")))
-                    .clicked()
-                {
-                    self.action(Action::Tour);
-                }
-                for i in 1..=6 {
-                    ui.strong(l.t(&format!("step{i}")));
-                    ui.label(l.t(&format!("tip{i}")));
-                }
-                ui.separator();
-                ui.label(l.t("cursor_help"));
-                ui.label(l.t("model_hint"));
-                ui.label(l.t("import_hint"));
-                ui.label(l.t("spice_hint"));
-                ui.label(l.t("probe_hint"));
-                ui.label(l.t("probe_diff"));
-                ui.label(l.t("drop_hint"));
-            });
-        self.help &= open;
+    pub fn help_contents(&mut self, ui: &mut Ui, l: Language) {
+        ui.heading(l.t("help_title"));
+        if ui
+            .add_enabled(self.run.worker.is_none(), primary(l.t("tour")))
+            .clicked()
+        {
+            self.action(Action::Tour);
+        }
+        for i in 1..=6 {
+            ui.strong(l.t(&format!("step{i}")));
+            ui.label(l.t(&format!("tip{i}")));
+        }
+        ui.separator();
+        ui.label(l.t("layout_help"));
+        ui.label(l.t("inspect_hint"));
+        ui.label(l.t("cursor_help"));
+        ui.label(l.t("model_hint"));
+        ui.label(l.t("import_hint"));
+        ui.label(l.t("spice_hint"));
+        ui.label(l.t("probe_hint"));
+        ui.label(l.t("probe_diff"));
+        ui.label(l.t("drop_hint"));
     }
 
     fn channels_panel(&mut self, ui: &mut Ui, l: Language) {
@@ -257,12 +137,20 @@ impl App {
             )
             .on_hover_text(home::display_path(&self.run.file));
             ui.collapsing(l.t("parts"), |ui| {
-                for (id, kind, pins) in &self.run.channels.parts {
-                    ui.collapsing(format!("{id}   {kind}"), |ui| {
-                        for p in pins {
-                            ui.monospace(p);
-                        }
-                    });
+                let channels = &mut self.run.channels;
+                for (id, part) in &channels.parts {
+                    let kind = part["model"].as_str().unwrap_or(text(&part["kind"]));
+                    if ui
+                        .selectable_label(
+                            channels.properties && channels.selected.as_ref() == Some(id),
+                            format!("{id}   {kind}"),
+                        )
+                        .on_hover_text(l.t("properties"))
+                        .clicked()
+                    {
+                        channels.selected = Some(id.clone());
+                        channels.properties = true;
+                    }
                 }
             });
             if !self.run.channels.libraries.is_empty() {
@@ -300,6 +188,77 @@ impl App {
         }
     }
 
+    fn properties(&mut self, ui: &mut Ui, l: Language) {
+        let c = &mut self.run.channels;
+        ui.horizontal(|ui| {
+            ui.heading(l.t("properties"));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("×").on_hover_text(l.t("close")).clicked() {
+                    c.properties = false;
+                }
+            });
+        });
+        ui.separator();
+        ComboBox::from_id_salt("inspect_part")
+            .width(ui.available_width())
+            .selected_text(c.selected.as_deref().unwrap_or(l.t("choose_part")))
+            .show_ui(ui, |ui| {
+                for name in c.parts.keys() {
+                    ui.selectable_value(&mut c.selected, Some(name.clone()), name);
+                }
+            });
+        let Some(id) = &c.selected else {
+            ui.label(l.t("inspect_hint"));
+            return;
+        };
+        let Some(part) = c.parts.get(id) else {
+            return;
+        };
+        if let Some(drawing) = &mut self.run.drawing
+            && ui.button(l.t("locate")).clicked()
+        {
+            if self.desktop.panes.layout == panes::Layout::Plots {
+                self.desktop.panes.layout = panes::Layout::Left;
+            }
+            drawing.locate(id);
+        }
+        for (key, value) in part.as_object().into_iter().flatten() {
+            if matches!(key.as_str(), "id" | "pins") {
+                continue;
+            }
+            let name = match key.as_str() {
+                "kind" => l.t("part_type"),
+                "model" => l.t("part_model"),
+                "value" => l.t("part_value"),
+                "waveform" => l.t("waveform"),
+                _ => key,
+            };
+            ui.strong(name);
+            if let Some(fields) = value.as_object() {
+                for (k, v) in fields {
+                    ui.monospace(format!(
+                        "{k}  {}",
+                        v.as_str()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| v.to_string())
+                    ));
+                }
+            } else {
+                ui.monospace(
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| value.to_string()),
+                );
+            }
+        }
+        ui.separator();
+        ui.strong(l.t("pin_connections"));
+        for (pin, net) in part["pins"].as_object().into_iter().flatten() {
+            ui.monospace(format!("{pin}  →  {}", text(net)));
+        }
+    }
+
     pub fn workspace(&mut self, ctx: &Context, l: Language) {
         let checked = (self.message == "valid_job").then(|| self.run.spec.clone());
         self.status(ctx, l);
@@ -319,16 +278,16 @@ impl App {
                 });
             });
         }
-        let small = ctx.screen_rect().width() < 985.;
-        let left = !self.hide_left && !(small && self.run.settings && self.step != Some(3));
-        if left {
+        let inspect = self.run.channels.properties;
+        let width = ctx.available_rect().width();
+        if !self.hide_left && (!inspect || width >= 980.) {
             let dock = if self.desktop.reverse {
                 SidePanel::right("channels")
             } else {
                 SidePanel::left("channels")
             };
-            dock.default_width(258.)
-                .width_range(195. ..=350.)
+            dock.default_width(232.)
+                .width_range(185. ..=(width * 0.28).clamp(185., 370.))
                 .frame(if self.step == Some(3) {
                     panel(ctx).stroke(Stroke::new(
                         2_f32,
@@ -343,65 +302,77 @@ impl App {
                         .show(ui, |ui| self.channels_panel(ui, l));
                 });
         }
-        if self.run.settings && !(small && self.step == Some(3)) {
+        if inspect {
             let dock = if self.desktop.reverse {
-                SidePanel::left("settings")
+                SidePanel::left("properties")
             } else {
-                SidePanel::right("settings")
+                SidePanel::right("properties")
             };
-            dock.default_width(287.)
-                .width_range(238. ..=390.)
-                .frame(if self.step == Some(4) {
-                    panel(ctx).stroke(Stroke::new(
-                        2_f32,
-                        ctx.style().visuals.selection.stroke.color,
-                    ))
-                } else {
-                    panel(ctx)
-                })
+            dock.default_width(220.)
+                .width_range(185. ..=(width * 0.28).clamp(185., 360.))
+                .frame(panel(ctx))
                 .show(ctx, |ui| {
                     ScrollArea::vertical()
-                        .id_salt("right_scroll")
-                        .show(ui, |ui| {
-                            self.run.settings(ui, &mut self.preferences);
-                            self.desktop.picker(ui, l);
-                        });
+                        .id_salt("property_scroll")
+                        .show(ui, |ui| self.properties(ui, l));
                 });
         }
         CentralPanel::default()
-            .frame(Frame::central_panel(&ctx.style()).inner_margin(14))
+            .frame(Frame::central_panel(&ctx.style()).inner_margin(7))
             .show(ctx, |ui| {
                 if !self.run.drawing_issue.is_empty() {
                     ui.colored_label(warning(ui), l.t(&self.run.drawing_issue));
                 }
+                let (sheet, plots) = self.desktop.panes.regions(
+                    ui,
+                    self.run.drawing.is_some(),
+                    !self.data.meta.is_null(),
+                    l,
+                );
                 if let Some(drawing) = &mut self.run.drawing {
-                    if drawing.show(
-                        ui,
-                        l,
-                        &self.run.channels,
-                        &mut self.run.spec["output"],
-                        &mut self.data,
-                        &mut self.view,
-                    ) {
-                        self.select_channels = true;
+                    if let Some(rect) = sheet {
+                        let mut sheet_ui = panes::pane(ui, "schematic", rect);
+                        if drawing.show(
+                            &mut sheet_ui,
+                            l,
+                            &self.run.channels,
+                            &mut self.run.spec["output"],
+                            &mut self.data,
+                            &mut self.view,
+                        ) {
+                            self.select_channels = true;
+                        }
+                        if let Some(id) = drawing.inspect.take() {
+                            self.run.channels.properties = true;
+                            self.run.channels.selected = Some(id);
+                        }
+                    } else {
+                        drawing.hidden(&self.run.spec["output"], &mut self.data);
                     }
                     drawing.sync(&mut self.run.spec);
-                    if self.data.meta.is_null() || !drawing.plots() {
-                        return;
-                    }
                 }
-                if self.data.meta.is_null() {
+                if let Some(rect) = plots {
+                    let mut scope = panes::pane(ui, "plots", rect);
+                    if self.run.diagnostics {
+                        self.view.attempts(&mut scope, &self.run.attempts, l);
+                    }
+                    if self.comparison.is_some() {
+                        scope.horizontal(|ui| {
+                            if ui.small_button("×").on_hover_text(l.t("close")).clicked() {
+                                self.comparison = None;
+                            }
+                            ui.small(l.t("compare_active"));
+                        });
+                    }
+                    self.view
+                        .show(&mut scope, &self.data, self.comparison.as_ref(), l);
+                } else if sheet.is_none() {
                     if self.run.worker.is_some() {
                         ui.spinner();
                         ui.label(l.t("running"));
-                        return;
+                    } else {
+                        self.overview(ui, l);
                     }
-                    self.overview(ui, l);
-                } else {
-                    if self.run.diagnostics {
-                        self.view.attempts(ui, &self.run.attempts, l);
-                    }
-                    self.view.show(ui, &self.data, l);
                 }
             });
         if checked.is_some_and(|s| s != self.run.spec) {

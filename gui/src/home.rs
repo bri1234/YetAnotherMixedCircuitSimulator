@@ -20,6 +20,7 @@ pub struct Desktop {
     pub reopen: bool,
     pub theme: ThemePreference,
     pub reverse: bool,
+    pub panes: crate::panes::Panes,
     file: Option<PathBuf>,
     saved: Value,
 }
@@ -40,6 +41,7 @@ impl Desktop {
             recent: serde_json::from_value(v["recent"].clone()).unwrap_or_default(),
             reopen: v["reopen"] == true,
             reverse: v["reverse"] == true,
+            panes: crate::panes::Panes::load(&v["panes"]),
             theme: match v["theme"].as_str() {
                 Some("dark") => ThemePreference::Dark,
                 Some("light") => ThemePreference::Light,
@@ -55,7 +57,7 @@ impl Desktop {
         d
     }
     fn snapshot(&self) -> Value {
-        json!({"recent":self.recent,"reopen":self.reopen,"reverse":self.reverse,
+        json!({"recent":self.recent,"reopen":self.reopen,"reverse":self.reverse,"panes":self.panes.snapshot(),
             "theme":match self.theme{ThemePreference::Dark=>"dark",ThemePreference::Light=>"light",ThemePreference::System=>"system"}})
     }
     pub fn persist(&mut self) -> anyhow::Result<()> {
@@ -78,24 +80,6 @@ impl Desktop {
         self.recent.retain(|x| x != p);
         self.recent.insert(0, p.to_owned());
         self.recent.truncate(6);
-    }
-    pub fn picker(&mut self, ui: &mut Ui, lang: Language) {
-        ui.horizontal_wrapped(|ui| {
-            for (choice, key) in [
-                (ThemePreference::System, "system"),
-                (ThemePreference::Light, "light"),
-                (ThemePreference::Dark, "dark"),
-            ] {
-                if ui
-                    .selectable_value(&mut self.theme, choice, lang.t(key))
-                    .changed()
-                {
-                    ui.ctx().set_theme(choice);
-                }
-            }
-        });
-        ui.checkbox(&mut self.reopen, lang.t("reopen"));
-        ui.checkbox(&mut self.reverse, lang.t("swap"));
     }
 }
 fn project_root() -> Option<PathBuf> {
@@ -216,54 +200,31 @@ impl App {
                     }
                     Frame::new()
                         .fill(INK)
-                        .corner_radius(14)
-                        .inner_margin(24)
+                        .corner_radius(10)
+                        .inner_margin(18)
                         .show(ui, |ui| {
-                            ui.columns(2, |cols| {
-                                let left = &mut cols[0];
-                                left.label(
-                                    RichText::new("YACS    /    YetAnotherCircuitSim")
-                                        .monospace()
-                                        .color(MINT),
-                                );
-                                left.label(
-                                    RichText::new(lang.t("welcome"))
-                                        .strong()
-                                        .size(28.)
-                                        .color(Color32::WHITE),
-                                );
-                                left.label(
-                                    RichText::new(lang.t("intro"))
-                                        .color(Color32::from_rgb(188, 209, 221)),
-                                );
-                                left.add_space(8.);
-                                let (key, action) = if self.step == Some(1) {
-                                    ("try_counter", Action::Example("counter"))
-                                } else {
-                                    ("tour", Action::Tour)
-                                };
-                                if left
-                                    .horizontal(|ui| ui.add(primary(lang.t(key))))
-                                    .inner
-                                    .clicked()
-                                {
-                                    self.action(action);
-                                }
-                                let h = left.min_rect().height();
-                                let right = &mut cols[1];
-                                let (r, _) = right.allocate_exact_size(
-                                    vec2(right.available_width(), h),
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.set_width((w * 0.58).min(520.));
+                                    ui.label(RichText::new("YACS").size(30.).strong().color(MINT));
+                                    ui.label(
+                                        RichText::new(lang.t("workspace_intro"))
+                                            .size(16.)
+                                            .color(Color32::WHITE),
+                                    );
+                                });
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 68.),
                                     Sense::hover(),
                                 );
-                                traces(right.painter(), r, "counter");
+                                traces(ui.painter(), r, "counter");
                             });
                         });
-                    ui.add_space(10.);
-                    ui.heading(lang.t("choose"));
+                    ui.add_space(8.);
                     let actions = [
-                        ("examples", "examples_hint", Action::Gallery),
-                        ("import_any", "import_hint", Action::Import(false)),
                         ("open_job", "open_hint", Action::Open),
+                        ("import_any", "import_hint", Action::Import(false)),
+                        ("examples", "examples_hint", Action::Gallery),
                         ("open_results", "results_hint", Action::Results),
                     ];
                     for row in actions.chunks(2) {
@@ -311,12 +272,16 @@ impl App {
                         });
                     }
                     ui.add_space(8.);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(lang.t("drop_hint"));
-                        if ui.link(lang.t("ipc_open")).clicked() {
-                            self.action(Action::EditorSource)
-                        }
-                    });
+                    ui.small(lang.t("drop_hint"));
+                    if self.step.is_none() {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.link(lang.t("tour")).clicked() {
+                                self.action(Action::Tour);
+                            }
+                            ui.weak(lang.t("intro"));
+                        });
+                    }
+
                     if !self.desktop.recent.is_empty() {
                         ui.separator();
                         ui.horizontal_wrapped(|ui| {
@@ -337,7 +302,6 @@ impl App {
                             });
                         }
                     }
-                    ui.checkbox(&mut self.desktop.reopen, lang.t("reopen"));
                 },
             );
         });

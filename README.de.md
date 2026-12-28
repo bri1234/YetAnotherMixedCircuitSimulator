@@ -12,17 +12,35 @@ YetAnotherCircuitSim simuliert analoge und digitale Schaltungen im Zeitverlauf. 
 Beim ersten Start erstellt Cargo das Programm, falls es noch fehlt. Dafür brauchst du eine Rust-Toolchain mit Cargo und einen nativen Linker. Danach verwenden die Startskripte die vorhandene Programmdatei.
 
 1. Wähle **Einführung starten → TTL-Zähler öffnen**. Die Einführung begleitet dich in sechs Schritten und lässt sich jederzeit beenden. Unter **Hilfe** kannst du sie erneut starten.
-2. Klicke auf **Simulation prüfen**. Behalte zunächst die empfohlenen Messkanäle und die Endzeit bei. Klicke in der Einführung zweimal auf **Weiter** und dann auf **▶ Simulation starten**.
-3. Wähle Cursor **A** oder **B** und klicke ins Diagramm. Die Messkanäle zeigen die Werte beider Zeitpunkte. Zoome mit dem Mausrad oder verschiebe den Ausschnitt mit gedrückter rechter Maustaste. **Zeitachse zurücksetzen** zeigt den ganzen Verlauf und setzt die Cursor auf 25 % und 75 % der Simulationsdauer.
+2. Klicke auf **Simulation prüfen**. Behalte zunächst die empfohlenen Messkanäle und die Endzeit bei. Klicke auf **Weiter**, bestätige die Simulationseinstellungen mit **OK** und wähle anschließend **Weiter → ▶ Simulation starten**.
+3. Wähle Cursor **A** oder **B** und klicke ins Diagramm. Die Messkanäle zeigen die Werte beider Zeitpunkte. Zoome mit dem Mausrad oder verschiebe den Ausschnitt mit gedrückter rechter Maustaste. **Zeitachse zurücksetzen** (bei wenig Platz **Einpassen**) zeigt den ganzen Verlauf und setzt die Cursor auf 25 % und 75 % der Simulationsdauer.
 
-Mit **YACS** oben links kommst du zur Startseite. Unter **Einstellungen** kannst du die Sprache und das helle oder dunkle Design wählen, die Seitenleisten tauschen und die letzte Simulation beim Programmstart öffnen lassen. Die Vorgabe folgt den Systemeinstellungen. In der englischen Oberfläche führt **Settings → Language → Deutsch** zurück.
+Mit **YACS** oben links kommst du zur Startseite. Unter **Bearbeiten → Programmeinstellungen…** wählst du die Sprache, das Design und die Seite der Messkanäle. Dort kannst du auch die letzte Simulation beim Programmstart öffnen lassen. Sprache und Design folgen zunächst den Systemeinstellungen. In der englischen Oberfläche führt **Edit → Application settings… → Deutsch → OK** zurück.
+
+**Übernehmen** aktiviert die Änderungen und lässt den Dialog offen. **OK** übernimmt die Änderungen und schließt den Dialog. **Abbrechen** oder **Esc** verwirft die Änderungen seit dem letzten Übernehmen. Über **Ansicht → Messkanäle** blendest du die Seitenleiste im Arbeitsbereich ein oder aus.
+
+Mit **Strg+O** öffnest du eine Simulation, mit **Strg+Umschalt+S** speicherst du sie unter einem neuen Namen. **F5** startet die Simulation. **F1** öffnet die Hilfe in einem eigenen Fenster.
 
 ## Eigene Simulation starten
 
 1. Klicke auf **Simulation öffnen…** und wähle eine Datei mit der Endung `.yacs_sim` aus. Alternativ kannst du die Datei in das Fenster ziehen. Unter **Beispiele erkunden** findest du acht vorbereitete Schaltungen.
 2. Suche unter **Messkanäle** nach dem Namen eines Signals oder Bauteils und wähle die gewünschten Kanäle aus. **Auswahl zurücksetzen** stellt die in der Simulationsdatei gespeicherte Auswahl wieder her. Nach einem Lauf trennt die Seitenleiste **Messwerte** und **Nächster Lauf**.
-3. Wähle unter **Einstellungen** die Endzeit und die Einheit. **Max. Schrittweite automatisch** begrenzt die Schrittweite auf ein Hundertstel der Dauer oder den kleineren Vorgabewert, soweit die Mindest- und Anfangsschritte dies erlauben. Unter **Solver-Einstellungen** kannst du das Verfahren und die Toleranzen einstellen.
+3. Wähle unter **Simulation → Simulationseinstellungen…** die Endzeit und die Einheit. **Max. Schrittweite automatisch** begrenzt die Schrittweite auf ein Hundertstel der Dauer oder den kleineren Vorgabewert, soweit die Mindest- und Anfangsschritte dies erlauben. Unter **Solver-Einstellungen** kannst du das Verfahren und die Toleranzen einstellen.
 4. Mit **Simulation speichern unter…** legst du eine eigene `.yacs_sim`-Datei an. Klicke anschließend auf **▶ Simulation starten**. Mit **Pausieren**, **Fortsetzen** und **Simulation abbrechen** steuerst du den Lauf.
+
+### Arbeitsbereich und Messkurven
+
+Vor dem ersten Lauf nutzt der Schaltplan die ganze Arbeitsfläche. Sobald Messdaten vorliegen, stehen rechts in der Werkzeugleiste und unter **Ansicht** vier Anordnungen zur Verfügung.
+
+- **Plan links** zeigt den Schaltplan neben den Messkurven.
+- **Plan oben** gibt den Kurven die volle Breite.
+- **Nur Kurven** und **Nur Schaltplan** nutzen jeweils die gesamte Arbeitsfläche.
+
+Ziehe den Trenner zum Anpassen der Größe. Ein Doppelklick stellt die Standardaufteilung mit rund zwei Dritteln für die Kurven wieder her. YACS merkt sich die Ansicht und die beiden Aufteilungen. Bei wenig Platz zeigt die Werkzeugleiste nur die Symbole. Halte den Mauszeiger darüber, um die Beschriftung zu lesen.
+
+Ein Rechtsklick auf ein Bauteil oder die Auswahl unter **Bauteile und Anschlüsse** öffnet die schreibgeschützten **Eigenschaften**. Mit **Im Schaltplan zeigen** springst du zum Bauteil. Die Messkanäle und die Eigenschaften lassen sich unter **Ansicht** ausblenden. Bei schmalen Fenstern wechseln sich beide Seitenleisten ab.
+
+Nach einem weiteren Lauf zeigt **Ansicht → Mit vorigem Lauf vergleichen** die passenden Signale des vorigen abgeschlossenen Laufs unter den aktuellen Kurven. Beide verwenden dieselbe Zeitachse. Jede Kurve hat eine eigene Werteskala. Die Cursorwerte in der Seitenleiste gehören zum aktuellen Lauf.
 
 ### YACS-Dateitypen
 
@@ -56,7 +74,7 @@ Die Anordnung ist fest. Zoome mit dem Mausrad und ziehe die Ansicht zum Verschie
 
 ## Ergebnisse speichern und öffnen
 
-Für jeden Lauf legt das Programm automatisch einen eigenen Ordner unter `results/run-…/output` an. Fehlen dort Schreibrechte, verwendet YACS den lokalen Datenordner deines Benutzerkontos. Die Statusleiste zeigt den tatsächlichen Pfad. Wenn du die Ergebnisdateien an einem anderen Ort speichern möchtest, wähle vor dem Start **Einstellungen → Ausgabeordner wählen…** und gib einen leeren Ordner an. Die Auswahl gilt für den nächsten Lauf dieser Simulation. **Standardordner verwenden** hebt sie wieder auf.
+Für jeden Lauf legt das Programm automatisch einen eigenen Ordner unter `results/run-…/output` an. Fehlen dort Schreibrechte, verwendet YACS den lokalen Datenordner deines Benutzerkontos. Die Statusleiste zeigt den tatsächlichen Pfad. Wenn du die Ergebnisdateien an einem anderen Ort speichern möchtest, wähle vor dem Start **Simulationseinstellungen… → Ausgabeordner wählen…** und gib einen leeren Ordner an. Die Auswahl gilt für den nächsten Lauf dieser Simulation. **Standardordner verwenden** hebt sie wieder auf.
 
 Über **Ergebnisse öffnen…** kannst du später den Ordner mit der Datei `metadata.json` auswählen. Die Datei enthält den Status und den letzten bestätigten Simulationszeitpunkt. Analoge Messwerte stehen in `analog.csv`, digitale Signalwechsel in `digital.csv`. Eine Kopie der Simulationsdatei bleibt auch bei eigener Ordnerwahl unter `results/run-…/simulation.yacs_sim` erhalten.
 
@@ -64,7 +82,7 @@ Unter **Meldungen** und **Warnungen** findest du Hinweise und technische Details
 
 ## Modelle und Wahrheitstabellen
 
-Unter **Modelleditor** kannst du Bibliotheken der aktuellen Simulation und zwei Beispiele direkt öffnen. Über **Modellbibliothek öffnen… → Ordner wählen…** prüft YACS Dateien mit den Endungen `.yacs_lib` und `.yacs_lib_toml` im gewählten Ordner. Die Liste zeigt nur gültige Modellbibliotheken mit den enthaltenen Namen. Simulationsdateien, Schaltungen und Ergebnisse bleiben ausgeblendet. Mit **Datei direkt öffnen…** kannst du eine Datei gezielt auswählen und bei Fehlern die technischen Details prüfen.
+**Werkzeuge → Modelleditor** öffnet ein eigenes Fenster. Dort kannst du mit **Strg+O** eine Modellbibliothek auswählen und mit **Strg+S** speichern. Du kannst Bibliotheken der aktuellen Simulation und zwei Beispiele direkt öffnen. Über **Modellbibliothek öffnen… → Ordner wählen…** prüft YACS Dateien mit den Endungen `.yacs_lib` und `.yacs_lib_toml` im gewählten Ordner. Die Liste zeigt nur gültige Modellbibliotheken mit den enthaltenen Namen. Simulationsdateien, Schaltungen und Ergebnisse bleiben ausgeblendet. Mit **Datei direkt öffnen…** kannst du eine Datei gezielt auswählen und bei Fehlern die technischen Details prüfen.
 
 - Mit [analog.yacs_lib](examples/models/analog.yacs_lib) kannst du unter **Kennlinie** die Kurve und ihre Ableitung betrachten und die Stützpunkte bearbeiten.
 - Öffne [digital.yacs_lib_toml](examples/models/digital.yacs_lib_toml) und wähle unter **Wahrheitstabelle** die Funktion **NAND2**. Die Tabelle zeigt für jede Kombination der Eingänge A und B den Ausgang Y. Neben `0` und `1` gibt es `X` (unbekannt) und `Z` (hochohmig). **Tabelle als CSV exportieren…** speichert alle Seiten der Tabelle.
@@ -83,7 +101,7 @@ Unter **Modellzuordnung** siehst du die vereinfachten YACS-Modelle für Halbleit
 
 ## SPICE-Netzliste simulieren
 
-1. Wähle auf der Startseite **Schaltung importieren…** oder ziehe eine Datei mit der Endung `.cir`, `.sp`, `.spice` oder `.net` ins Fenster. Im Arbeitsbereich gibt es auch die Schaltfläche **SPICE/LTspice importieren…**.
+1. Wähle auf der Startseite **Schaltung importieren…** oder ziehe eine Datei mit der Endung `.cir`, `.sp`, `.spice` oder `.net` ins Fenster. Über **Datei → SPICE/LTspice importieren…** kannst du den Dateityp direkt auswählen.
 2. Wähle einen leeren Projektordner. YACS legt dort eine eigene Simulation an und zeigt den automatisch gezeichneten Schaltplan. Die Quelldatei bleibt unverändert.
 3. Wähle bei Bedarf Messpunkte im Schaltplan und klicke auf **▶ Simulation starten**. Probiere das [RC-Beispiel](examples/spice/rc.cir) aus. Nach 1 ms sollte die Spannung am Ausgang etwa 3,16 V betragen.
 
@@ -94,16 +112,16 @@ Der Import unterstützt Transientensimulationen mit Widerständen, Kondensatoren
 1. Wähle **Schaltung importieren…** und öffne einen Schaltplan (`.kicad_sch`) oder eine exportierte XML-Netzliste.
 2. Wähle einen leeren Projektordner. Das Programm legt dort die Simulation an und öffnet sie.
 3. Klicke im Schaltplan auf eine **Leitung** für die Spannung gegen Masse oder auf einen **Widerstand** für den Strom. Bei mehreren Anschlüssen wählst du den gewünschten Pin. Der Pfeil zeigt die positive Stromrichtung. Ein weiterer Klick entfernt die Messung. Die importierten Netzspannungen sind vorausgewählt. Mit **Alle abwählen** beginnst du mit einer eigenen Auswahl.
-4. Prüfe die Simulation und klicke auf **▶ Simulation starten**. In der Ansicht **Geteilt** siehst du Schaltplan und Kurven zusammen. Ziehe am Trenner, um die Höhe zu ändern. Verschiebe den aktiven Zeitcursor oder wähle **Messwerte abspielen**, um die Messwerte im Schaltplan zu verfolgen.
+4. Prüfe die Simulation und klicke auf **▶ Simulation starten**. Wähle **Plan links** oder **Plan oben**. In der kompakten Ansicht findest du die Messwerkzeuge und die Wiedergabe im Menü des Schaltplans. Verschiebe den aktiven Zeitcursor oder wähle **Messwerte abspielen**, um die Messwerte im Schaltplan zu verfolgen.
 
 Probier es mit dem [KiCad-Spannungsteiler](examples/kicad/divider.kicad_sch) aus. Klicke auf R1 und starte die Simulation. Am Ausgang liegen 2,5 V an, durch R1 fließen 2,5 mA.
 
 - **Navigation** – Zoome mit dem Mausrad und verschiebe die Zeichnung durch Ziehen. **Blatt einpassen** zeigt das gesamte Blatt. Über die Blattliste oder einen Blattkasten wechselst du zu einem Unterblatt. **Bauteil suchen** findet auch Bauteile auf anderen Blättern.
 - **ΔV** – Klicke zuerst auf die positive, dann auf die negative Messstelle. **Logik messen** wählt bei unterstützten Gattern den digitalen Zustand eines Pins aus.
 - **Leitungen einfärben** – Die Leitungen zeigen die Messwerte am aktiven Cursor. Erneutes Anklicken stellt die KiCad-Farben wieder her. Ein Strich am Messpunkt bedeutet, dass für diesen Zeitpunkt kein Messwert vorliegt. Starte für neu hinzugefügte Kanäle einen weiteren Lauf.
-- **Simulation speichern unter…** – Speichere deine Messauswahl und Differenzspannungen in der Simulationsdatei. Die Datei `kicad-view.json` neben `circuit.yacs_ckt` verweist auf den Originalschaltplan. Bei älteren oder aus XML erstellten Projekten kannst du über **KiCad → Schaltplan verknüpfen…** den passenden Schaltplan hinzufügen.
+- **Simulation speichern unter…** – Speichere deine Messauswahl und Differenzspannungen in der Simulationsdatei. Die Datei `kicad-view.json` neben `circuit.yacs_ckt` verweist auf den Originalschaltplan. Bei älteren oder aus XML erstellten Projekten kannst du über **Werkzeuge → KiCad → Schaltplan verknüpfen…** den passenden Schaltplan hinzufügen.
 
-Ändere die Verdrahtung in KiCad. Öffne zum Aktualisieren die zugehörige Simulation und wähle **KiCad → Schaltung aktualisieren…** für den Schaltplan oder die XML-Netzliste. Prüfe die angezeigten Änderungen, bevor du die Schaltung ersetzt.
+Ändere die Verdrahtung in KiCad. Öffne zum Aktualisieren die zugehörige Simulation und wähle **Werkzeuge → KiCad → Schaltung aktualisieren…** für den Schaltplan oder die XML-Netzliste. Prüfe die angezeigten Änderungen, bevor du die Schaltung ersetzt.
 
 Für Schaltpläne wird `kicad-cli` benötigt. Setze bei Bedarf `KICAD_CLI` auf den vollständigen Programmpfad. XML-Exporte lassen sich direkt importieren. KiCad 10.0.3 ist getestet, KiCad 11 noch offen. Die [Modellzuordnung](INPUT_FORMAT.md#6-kicad-10-und-11) beschreibt die unterstützten Symbole.
 

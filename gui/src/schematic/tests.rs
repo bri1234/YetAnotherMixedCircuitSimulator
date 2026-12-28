@@ -596,3 +596,56 @@ FLAG 160 96 0";
     assert_eq!(m.pins[1].net, "D");
     assert_eq!(m.pins[2].net, "0");
 }
+
+#[test]
+fn right_click_inspects_a_component_without_toggling_current() {
+    let mut app = crate::App::default();
+    app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
+        .unwrap();
+    let ctx = Context::default();
+    let before = app.run.spec.clone();
+    app.run.channels.selected = Some("R1".into());
+    app.run.channels.properties = true;
+    let mut frame = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 800.))),
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        )
+    };
+    frame(vec![]);
+    let output = frame(vec![]);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r) if r.stroke.color == Color32::from_rgb(0, 137, 166) => {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    app.run.channels.selected = None;
+    for pressed in [true, false] {
+        let _ = ctx.run(
+            RawInput {
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Secondary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+    }
+    assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
+    assert_eq!(app.run.spec, before);
+}

@@ -57,10 +57,10 @@ fn lookup<'a>(catalog: &'a Catalog, key: &'a str) -> &'a str {
 
 /// User preference stored separately from circuit and solver settings.
 pub struct Preferences {
-    selected: Option<Language>,
+    pub(crate) selected: Option<Language>,
     system: Language,
     file: Option<PathBuf>,
-    save_failed: bool,
+    pub(crate) save_failed: bool,
 }
 impl Default for Preferences {
     /// Read the OS language once and apply any saved override.
@@ -90,7 +90,7 @@ impl Preferences {
         self.selected.unwrap_or(self.system)
     }
     /// Apply changes immediately even when the configuration folder is read-only.
-    fn select(&mut self, choice: Option<Language>) {
+    pub(crate) fn select(&mut self, choice: Option<Language>) {
         self.selected = choice;
         let code = match choice {
             None => "auto",
@@ -103,18 +103,13 @@ impl Preferences {
             .is_none_or(|path| save(path, code).is_err());
     }
     /// Show native language names so the switch is usable in either language.
-    pub fn picker(&mut self, ui: &mut Ui) {
-        let mut selected = self.selected;
+    pub fn picker(&self, ui: &mut Ui, selected: &mut Option<Language>) {
         ui.horizontal_wrapped(|ui| {
             ui.label(self.language().t("language"));
-            ui.selectable_value(&mut selected, None, self.language().t("automatic"));
-            ui.selectable_value(&mut selected, Some(Language::German), "Deutsch");
-            ui.selectable_value(&mut selected, Some(Language::English), "English");
+            ui.radio_value(selected, None, self.language().t("automatic"));
+            ui.radio_value(selected, Some(Language::German), "Deutsch");
+            ui.radio_value(selected, Some(Language::English), "English");
         });
-        if selected != self.selected {
-            self.select(selected);
-            ui.ctx().request_repaint();
-        }
         if self.save_failed {
             ui.colored_label(
                 eframe::egui::Color32::GOLD,
@@ -197,14 +192,19 @@ mod tests {
                 crate::design::setup(&ctx);
                 let screen = Rect::from_min_size(Pos2::ZERO, size);
                 for editor in [false, true] {
-                    app.editor.open = editor;
                     let mut frame = || {
                         ctx.run(
                             RawInput {
                                 screen_rect: Some(screen),
                                 ..Default::default()
                             },
-                            |ctx| app.show(ctx),
+                            |ctx| {
+                                if editor {
+                                    app.editor.show(ctx, lang, &[])
+                                } else {
+                                    app.show(ctx)
+                                }
+                            },
                         )
                     };
                     frame();
@@ -213,13 +213,23 @@ mod tests {
                         &["open_library", "undo", "save"]
                     } else {
                         &[
-                            "open_job",
-                            "save_as",
-                            "open_results",
-                            "import_spice",
-                            "model_editor",
-                            "validate_job",
-                            "start",
+                            "menu_file",
+                            "menu_tools",
+                            if size.x < 985. {
+                                "configure"
+                            } else {
+                                "simulation_settings"
+                            },
+                            if size.x < 985. {
+                                "check_short"
+                            } else {
+                                "validate_job"
+                            },
+                            if size.x < 985. {
+                                "start_short"
+                            } else {
+                                "start"
+                            },
                             "fit_sheet",
                         ]
                     };
@@ -235,22 +245,13 @@ mod tests {
         }
     }
 
-    /// Drive the real settings controls through egui without touching user settings.
-    #[test]
-    fn switch_in_open_job() {
-        use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput, Shape};
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("language");
-        let mut app = crate::App {
-            preferences: Preferences::load(Some(file.clone()), "de-AT"),
-            ..Default::default()
-        };
-        app.run
-            .load(Path::new("../examples/counter/simulation.yacs_sim"))
-            .unwrap();
-        app.open(Path::new("../examples/digital/results"));
-        let saved = app.view.cursor;
-        let ctx = Context::default();
+    fn click(
+        ctx: &eframe::egui::Context,
+        app: &mut crate::App,
+        controls: &[&str],
+    ) -> BTreeMap<String, eframe::egui::Pos2> {
+        use eframe::egui::{Event, Modifiers, PointerButton, RawInput, Shape};
+
         let mut frame = |events| {
             let input = RawInput {
                 events,
@@ -272,8 +273,11 @@ mod tests {
                 .collect::<BTreeMap<_, _>>()
         };
         frame(vec![]);
-        let initial = frame(vec![]);
-        let mut click = |pos| {
+        let mut labels = frame(vec![]);
+        for key in controls {
+            let pos = *labels
+                .get(*key)
+                .unwrap_or_else(|| panic!("missing {key}: {:?}", labels.keys()));
             for pressed in [true, false] {
                 frame(vec![
                     Event::PointerMoved(pos),
@@ -285,17 +289,164 @@ mod tests {
                     },
                 ]);
             }
-            frame(vec![])
+            frame(vec![]);
+            labels = frame(vec![]);
+        }
+        labels
+    }
+
+    #[test]
+    fn result_layouts_keep_traces_in_view() {
+        use crate::panes::Layout;
+        use eframe::egui::{Color32, Context, Pos2, RawInput, Rect, Shape, vec2};
+        for locale in ["de", "en"] {
+            let mut app = crate::App {
+                preferences: Preferences::load(None, locale),
+                ..Default::default()
+            };
+            app.perform(crate::Action::ResultDir(
+                "../examples/divider/results".into(),
+            ))
+            .unwrap();
+            for size in [vec2(760., 500.), vec2(1180., 650.), vec2(1600., 900.)] {
+                let ctx = Context::default();
+                crate::design::setup(&ctx);
+                let screen = Rect::from_min_size(Pos2::ZERO, size);
+                for mode in [Layout::Above, Layout::Left, Layout::Plots] {
+                    app.desktop.panes.layout = mode;
+                    let mut paint = || {
+                        ctx.run(
+                            RawInput {
+                                screen_rect: Some(screen),
+                                ..Default::default()
+                            },
+                            |ctx| app.show(ctx),
+                        )
+                    };
+                    paint();
+                    let output = paint();
+                    let rows = output
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.fill == Color32::from_rgb(15, 24, 35) => {
+                                Some(s.clip_rect.intersect(r.rect))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(rows.len(), 2, "{size:?} {mode:?}");
+                    assert!(
+                        rows.iter().all(|row| row.width() > 265.
+                            && row.height() > 57.
+                            && screen.contains_rect(*row)),
+                        "{locale} {size:?} {mode:?} {rows:?}"
+                    );
+                    if size.x >= 1180. {
+                        for key in ["plan_left", "plan_above", "plots_only", "sheet_only"] {
+                            let name = app.preferences.language().t(key);
+                            assert!(output.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == name && screen.contains_rect(t.visual_bounding_rect()))), "{name} {size:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn switch_layout_and_compare_without_changing_probes_or_cursors() {
+        use crate::panes::Layout;
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
         };
-        let labels = click(initial["Einstellungen"]);
-        assert!(labels.contains_key("Simulation"), "{:?}", labels.keys());
-        let labels = click(labels["English"]);
+        let dir = Path::new("../examples/divider/results");
+        app.perform(crate::Action::ResultDir(dir.into())).unwrap();
+        app.previous = Some(dir.into());
+        let cursors = app.view.cursor;
+        let spec = app.run.spec.clone();
+        let initial = click(&ctx, &mut app, &[]);
+        for key in ["Modelleditor", "Programmeinstellungen…"] {
+            assert!(!initial.contains_key(key));
+        }
+        for (label, mode) in [
+            ("Plan oben", Layout::Above),
+            ("Nur Schaltplan", Layout::Sheet),
+            ("Nur Kurven", Layout::Plots),
+            ("Plan links", Layout::Left),
+        ] {
+            let labels = click(&ctx, &mut app, &[label]);
+            assert_eq!(app.desktop.panes.layout, mode);
+            assert_eq!(
+                labels.contains_key("Zeitachse zurücksetzen"),
+                mode != Layout::Sheet
+            );
+            assert_eq!(
+                labels.contains_key("Blatt einpassen"),
+                mode != Layout::Plots
+            );
+        }
+        let labels = click(&ctx, &mut app, &["Ansicht", "Mit vorigem Lauf vergleichen"]);
+        assert!(labels.contains_key("Vorher · V(out)"));
+        assert_eq!(app.view.cursor, cursors);
+        assert_eq!(app.run.spec, spec);
+    }
+
+    #[test]
+    fn simulation_dialog_applies_only_confirmed_edits() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "en"),
+            ..Default::default()
+        };
+        app.load_job(Path::new("../examples/rc/simulation.yacs_sim"))
+            .unwrap();
+        let original = app.run.spec.clone();
+        let settings = "Simulation settings…";
+        let automatic = "Automatic maximum step size";
+        click(&ctx, &mut app, &[settings, automatic, "Cancel"]);
+        assert!(!app.run.automatic && app.dialog.is_none());
+        assert_eq!(app.run.spec, original);
+        click(&ctx, &mut app, &[settings, automatic, "Apply"]);
+        assert!(app.run.automatic && app.dialog.is_some());
+        click(&ctx, &mut app, &[automatic, "Cancel"]);
+        assert!(app.run.automatic && app.dialog.is_none());
+        click(&ctx, &mut app, &[settings, automatic, "OK"]);
+        assert!(!app.run.automatic && app.dialog.is_none());
+    }
+
+    /// Drive the real settings controls through egui without touching user settings.
+    #[test]
+    fn switch_in_open_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("language");
+        let mut app = crate::App {
+            preferences: Preferences::load(Some(file.clone()), "de-AT"),
+            ..Default::default()
+        };
+        app.run
+            .load(Path::new("../examples/counter/simulation.yacs_sim"))
+            .unwrap();
+        app.open(Path::new("../examples/digital/results"));
+        let saved = app.view.cursor;
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        click(
+            &ctx,
+            &mut app,
+            &["Bearbeiten", "Programmeinstellungen…", "English"],
+        );
+        assert!(!file.exists());
+        let labels = click(&ctx, &mut app, &["Übernehmen"]);
         for key in [
-            "Settings",
+            "Application settings",
             "Simulation",
             "Channels",
             "Completed",
-            "Open results…",
+            "Apply",
         ] {
             assert!(
                 labels.contains_key(key),
@@ -303,8 +454,9 @@ mod tests {
                 labels.keys()
             );
         }
+        click(&ctx, &mut app, &["Deutsch", "Cancel"]);
         assert_eq!(fs::read_to_string(file).unwrap().trim(), "en");
         assert_eq!(saved, app.view.cursor);
-        assert!(app.run.settings);
+        assert!(app.dialog.is_none());
     }
 }

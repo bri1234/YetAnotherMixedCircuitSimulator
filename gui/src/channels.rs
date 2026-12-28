@@ -13,7 +13,9 @@ use yacs::{
 #[derive(Default)]
 pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
-    pub parts: Vec<(String, String, Vec<String>)>,
+    pub parts: BTreeMap<String, Value>,
+    pub selected: Option<String>,
+    pub properties: bool,
     pub libraries: Vec<std::path::PathBuf>,
     query: String,
 }
@@ -57,9 +59,11 @@ impl Channels {
             .unwrap_or_default();
         for part in input::list(&job.circuit["components"]) {
             let id = text(&part["id"]);
-            let mut pins = Vec::new();
-            for (pin, net) in part["pins"].as_object().into_iter().flatten() {
-                pins.push(format!("{pin}  →  {}", text(net)));
+            for pin in part["pins"]
+                .as_object()
+                .into_iter()
+                .flat_map(|pins| pins.keys())
+            {
                 if let Some(a) = &analog
                     && !pin.contains('[')
                 {
@@ -70,11 +74,7 @@ impl Channels {
                     }
                 }
             }
-            choices.parts.push((
-                id.into(),
-                part["model"].as_str().unwrap_or(text(&part["kind"])).into(),
-                pins,
-            ));
+            choices.parts.insert(id.into(), part.clone());
         }
         Ok(choices)
     }
