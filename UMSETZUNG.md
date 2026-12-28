@@ -27,3 +27,9 @@ Die beiden 5-V-Profile unter §examples/models/families.json§ sind illustrative
 ## M5 – Demonstrator
 
 Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eines Gehäuses erzeugt Instanzen U1A bis U1D, deren Signalnamen auch zur Messung dienen. Der erste TTL-Zähler ist ein generischer vierstelliger Binärzähler. Die vereinfachten Transistor- und LED-Kennlinien dienen der Funktionsprüfung. Bei 1 µs ergibt sich Zählerstand 4. Die Referenzschaltung enthält keine Bauteiltoleranzen oder Temperaturabhängigkeit. Bei Treiberflanken vermeidet die Zusammenfassung numerisch identischer Grenzen extrem kleine Restschritte.
+
+## K1 – KiCad-Import, Teilabnahme
+
+- CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.json ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.json bleibt erhalten.
+- KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Hierarchische Netze und 74HC00-Gehäuse wurden mit synthetischem XML geprüft. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
+- Aktuell sind R, C, V und I mit zwei Pins, DC-Quellen sowie 74HC00 und 74LS00 vorgesehen. Zuordnung über Referenzpräfix bzw. Wert. Andere Modelle erfordern manuelle Zuordnung oder eine Erweiterung des Importers. Beim Aktualisieren werden Änderungen pro Referenz und entfernte Spannungsmessungen geprüft. Individuelle Modellzuordnungen und eine interaktive Konfliktauflösung stehen noch aus.

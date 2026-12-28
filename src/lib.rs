@@ -5,6 +5,7 @@ pub mod analog;
 pub mod bridge;
 pub mod digital;
 pub mod input;
+pub mod kicad;
 pub mod logic;
 pub mod matrix;
 pub mod output;

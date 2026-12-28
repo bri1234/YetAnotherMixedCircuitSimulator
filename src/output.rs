@@ -69,7 +69,7 @@ impl Output {
         writeln!(log, "Started {}", job.file.display())?;
         let o = &job.spec["output"];
         let meta = json!({"schema_version":1,"simulator":concat!("yacs ",env!("CARGO_PKG_VERSION")),"status":"running",
- "simulation":job.file,"circuit":job.circuit_file,"method":job.spec["analysis"]["method"],"stop_s":job.stop,
+ "simulation":pathdiff::diff_paths(&job.file,dir.canonicalize()?).unwrap_or(job.file.clone()),"circuit":pathdiff::diff_paths(&job.circuit_file,dir.canonicalize()?).unwrap_or(job.circuit_file.clone()),"method":job.spec["analysis"]["method"],"stop_s":job.stop,
  "last_time_s":null,"sampling":o["sampling"],"statistics":o["statistics"]!=false,"diagnostics":o["diagnostics"]!=false,
  "analog":job.analog.iter().map(|s|json!({"signal":s,"unit":&s[..1].replace('I',"A")})).collect::<Vec<_>>(),
  "digital":job.digital.iter().map(|s|json!({"signal":s,"width":crate::logic::width(s)})).collect::<Vec<_>>()});

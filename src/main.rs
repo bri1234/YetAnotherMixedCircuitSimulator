@@ -14,10 +14,24 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut code = 2;
     let result = (|| -> anyhow::Result<()> {
+        if let [verb, source, dir] = args.as_slice()
+            && verb == "refresh"
+        {
+            let delta = yacs::kicad::refresh(Path::new(source), Path::new(dir))?;
+            println!("Changed components: {delta:?}");
+            return Ok(());
+        }
+        if let [verb, source, option, output] = args.as_slice()
+            && verb == "import"
+            && option == "--out"
+        {
+            let circuit = yacs::kicad::import(Path::new(source))?;
+            return yacs::kicad::write_project(Path::new(output), &circuit);
+        }
         anyhow::ensure!(
             matches!(args.as_slice(),[cmd,_] if cmd=="check")
                 || matches!(args.as_slice(),[cmd,_,opt,_] if cmd=="run"&&opt=="--out"),
-            "Usage: yacs check JOB | yacs run JOB --out DIR"
+            "Usage: yacs check JOB | yacs run JOB --out DIR | yacs import SCH_OR_XML --out DIR"
         );
         let job = Job::load(Path::new(&args[1]))?;
         if args[0] == "check" {
