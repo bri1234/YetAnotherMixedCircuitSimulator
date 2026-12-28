@@ -275,7 +275,7 @@
                     "type": "string",
                     "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
                   },
-                  {"enum":["0","1","X","Z"]}
+                  {"type":"string","pattern":"^[01XZ]{1,64}$"}
                 ],
                 "minItems": 2,
                 "items": false

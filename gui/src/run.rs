@@ -153,7 +153,7 @@ impl Run {
                     Self::field(ui, "Min. Schritt", s, "min_step", "1 fs");
                     Self::field(ui, "Spannungstoleranz", s, "atol_v", "1 uV");
                     Self::field(ui, "Stromtoleranz", s, "atol_i", "1 nA");
-                    let mut tol = s["rtol"].as_f64().unwrap_or(1e-4);
+                    let mut tol = s["rtol"].as_f64().unwrap_or(4e-5);
                     ui.label("Relative Toleranz");
                     if ui
                         .add(DragValue::new(&mut tol).speed(1e-6).range(1e-15..=1.))

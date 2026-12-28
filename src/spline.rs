@@ -27,7 +27,7 @@ impl Segment {
 }
 /// Immutable collection of adjacent polynomial segments.
 #[derive(Clone, Debug)]
-pub struct Curve(Vec<Segment>);
+pub struct Curve(Vec<Segment>, bool);
 /// Limit one-sided PCHIP derivatives to avoid endpoint overshoots.
 fn endpoint(h: f64, k: f64, m: f64, n: f64) -> f64 {
     let slope = ((2. * h + k) * m - h * n) / (h + k);
@@ -48,13 +48,14 @@ impl Curve {
         if passive {
             ensure!(pts.iter().all(|(u, i)| u * i >= 0.), "passivity violation")
         }
-        let curve = Self::new(&pts, v["interpolation"] == "linear", monotone)?;
+        let mut curve = Self::new(&pts, v["interpolation"] == "linear", monotone)?;
         if passive && pts[0].0 < 0. && pts.last().unwrap().0 > 0. {
             ensure!(
                 curve.at(0.).0.abs() < 1e-14,
                 "nonzero current at zero voltage"
             )
         }
+        curve.1 = true;
         Ok(curve)
     }
     /// Build charge storage from either capacitance or an integrated charge table.
@@ -135,7 +136,16 @@ impl Curve {
             }
             segments.push(seg)
         }
-        Ok(Self(segments))
+        Ok(Self(segments, false))
+    }
+    /// Identify extrapolation of measured data, excluding synthetic linear laws.
+    pub fn outside(&self, u: f64) -> bool {
+        if !self.1 {
+            return false;
+        }
+        let end = &self.0[self.0.len() - 1];
+        let margin = 32. * f64::EPSILON * u.abs().max(1.);
+        u < self.0[0].start - margin || u > end.start + end.width + margin
     }
     /// Return the value and derivative at a query voltage.
     pub fn at(&self, u: f64) -> (f64, f64) {

@@ -1,20 +1,20 @@
 # YetAnotherCircuitSim – Konzept und Implementierungsplan
 
-**Stand 28. Dezember 2026 · Entwurf zur Umsetzung**
+**Stand 28. Dezember 2026 · Implementierter Prototyp und weitere Abnahme**
 
 YetAnotherCircuitSim soll gemischte Schaltungen aus TTL- und CMOS-ICs, analogen ICs und diskreten Bauteilen auf Leiterplattenebene simulieren. **Oberstes Ziel ist eine robuste Transientensimulation.** Auch bei ungünstigen Modellen soll der Anwender erkennen können, warum die simulierte Zeit kaum voranschreitet und welche Bauteile er untersuchen sollte.
 
-Der Rechenkern entsteht in **Rust**. Ein erster Prototyp soll zeigen, ob kontrollierte Kennlinien, eine implizite Integration und ereignisgesteuerte Logik die bisherigen Konvergenzprobleme verringern. Die Überlegenheit gegenüber ngspice ist eine zu prüfende Hypothese. Die folgenden Meilensteine und Grenzwerte sind Vorschläge, keine bereits erzielten Ergebnisse.
+Der Rechenkern und die Desktop-Oberfläche sind in **Rust** implementiert. Die [Kurzanleitung](README.md) beschreibt den Start, der [Umsetzungsstand](UMSETZUNG.md) dokumentiert Annahmen und Grenzen. Der [Vergleichsbericht](VERGLEICH.md) enthält Messwerte für die Abnahme. Eine allgemeine Verbesserung gegenüber ngspice ist bisher nicht nachgewiesen.
 
 **Lesehilfe.** Abschnitt 2 beschreibt den Weg vom KiCad-Schaltplan zur Simulation und die Desktop-Oberfläche. Abschnitt 3.2 erläutert die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
 
 ### Spezifikationen und Beispiele
 
-Die Schnittstellen der Version 1 sind in drei Dokumenten festgelegt. Sie beschreiben den Zielzustand der Implementierung. Nur die Formate und Beispieldaten liegen bereits vor.
+Die Schnittstellen der Version 1 sind in drei Dokumenten festgelegt. Sie beschreiben den Zielzustand der Implementierung. Die Implementierung nutzt die gemeinsam versionierten Schemas und die Beispieldaten als Referenz.
 
 | Dokument | Inhalt |
 |---|---|
-| [INPUT_FORMAT.md](INPUT_FORMAT.md) | Schaltung, Quellen, Simulationsauftrag, Anfangsbedingungen, Solverparameter und geplante CLI |
+| [INPUT_FORMAT.md](INPUT_FORMAT.md) | Schaltung, Quellen, Simulationsauftrag, Anfangsbedingungen, Solverparameter und CLI |
 | [MODEL_FORMAT.md](MODEL_FORMAT.md) | Analoge und digitale Bibliotheken, Spline-Daten, Funktionsblöcke, Zeit- und Familienprofile |
 | [OUTPUT_FORMAT.md](OUTPUT_FORMAT.md) | Messkanäle, Zeitraster, CSV, Metadaten, Statistik, Diagnosen und Abbruchverhalten |
 
@@ -280,7 +280,7 @@ Die Leitungsströme werden auch an den Versorgungspins verbucht. Die zeitlichen 
 
 ### 3.5 Modelle eingeben und in einer Schaltung verwenden
 
-Schaltungen und Analyseaufträge verwenden JSON. Für Bibliotheken akzeptiert der Modellcompiler JSON sowie TOML für die manuelle Eingabe von Tabellen und kommentierten Modellen. Beide Schreibweisen verwenden dasselbe versionierte Datenmodell, dieselben Einheiten und dieselbe Validierung. Die folgenden Beispiele beschreiben das geplante Format. Alle Kennlinien und Zeiten darin sind illustrative Werte. Sie dürfen nicht als garantierte Herstellerdaten verwendet werden.
+Schaltungen und Analyseaufträge verwenden JSON. Für Bibliotheken akzeptiert der Modellcompiler JSON sowie TOML für die manuelle Eingabe von Tabellen und kommentierten Modellen. Beide Schreibweisen verwenden dasselbe versionierte Datenmodell, dieselben Einheiten und dieselbe Validierung. Die folgenden Beispiele beschreiben das Eingabeformat. Alle Kennlinien und Zeiten darin sind illustrative Werte. Sie dürfen nicht als garantierte Herstellerdaten verwendet werden.
 
 | Ebene | Inhalt | Lebensdauer |
 |---|---|---|
@@ -816,15 +816,19 @@ Pro Fall erfassen wir Endzeit, Laufzeit, akzeptierte und verworfene Schritte, Ne
 
 Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber keinen messbaren Vorteil bringt, prüfen wir die Wiederverwendung der Modellbibliothek mit ngspice/XSPICE oder eine Anbindung an SUNDIALS IDA. Multirate-Verfahren, Parallelisierung und IBIS-Import folgen erst bei nachgewiesenem Bedarf.
 
-## 6. Erster Arbeitsabschnitt
+## 6. Umsetzungsstand
 
-- [x] Die drei Formatspezifikationen, zugehörige Schemas und Beispieldaten als Grundlage für M0 anlegen.
-- [ ] M0 mit Rust-Workspace, Auftragseinleser, CLI und Testlauf vervollständigen.
-- [ ] Die Testfälle für Spannungsteiler, RC-Ladung und einen fehlenden Massebezug vor der Solverimplementierung anlegen.
-- [ ] M1 mit festen Zeitschritten verifizieren, danach die adaptive Steuerung ergänzen und die Fehlerkurve gegen die analytische Lösung prüfen.
-- [ ] M2 mit dem Diodenbeispiel starten. PCHIP und stückweise lineare Interpolation bei identischen Eingangsdaten vergleichen.
-- [ ] Für M3 nach M0 die NAND-Beispiele aus Abschnitt 3.6 in beiden Formaten einlesen und mit unabhängig festgelegten Sollwerten prüfen. Danach Zustandsregeln und Taktfolgen ergänzen.
-- [ ] Bei der ersten verfügbaren problematischen Netzliste den Ausgangszustand mit ngspice dokumentieren und einen möglichst kleinen reproduzierbaren Testfall ableiten.
+- [x] M0 bis M2 mit Rust-Workspace, CLI, Formatprüfung, linearen und nichtlinearen Transienten.
+- [x] M3 bis M5 mit Logikcompiler, elektrischen Profilen, Schmitt-Trigger, LED-Zähler und NAND-Gehäusen.
+- [x] M6 mit dünnbesetzten Zeilen, BDF2, Kompression und synthetischen Lasttests.
+- [x] M7 mit Registerblöcken, 74HC595, Zeitfenstern und kombinatorischen Testvektoren.
+- [x] K1 für KiCad 10.0.3 mit Spannungsteiler und hierarchischem Schaltplan.
+- [x] G1 bis G3 mit Signalansicht, Steuerung, Live-Diagnose und Modelleditor.
+- [ ] K1 zusätzlich mit KiCad 11 und einem damit gespeicherten Schaltplan abnehmen.
+- [ ] M6 mit den bisherigen Problemschaltungen und vergleichbaren ngspice-Modellen abnehmen.
+- [ ] M7 gegen reale Datenblätter und gemessene elektrische Lastfälle abgleichen.
+
+Die Häkchen beziehen sich auf die beschriebenen Funktionsumfänge. Bekannte Einschränkungen und die gesondert ausstehenden Praxistests stehen in [UMSETZUNG.md](UMSETZUNG.md).
 
 ## 7. Technische Referenzen
 

@@ -49,7 +49,7 @@ impl Limits {
             }
         };
         Ok(Self {
-            rtol: s["rtol"].as_f64().unwrap_or(1e-4),
+            rtol: s["rtol"].as_f64().unwrap_or(4e-5),
             volts: tol("atol_v", "V", 1e-6)?,
             amps: tol("atol_i", "A", 1e-9)?,
             min,
@@ -57,7 +57,7 @@ impl Limits {
             budget: s["max_steps"].as_u64().unwrap_or(1000000),
             retries: s["max_retries"].as_u64().unwrap_or(12),
             newton: s["max_newton"].as_u64().unwrap_or(30),
-            delta: s["max_delta"].as_u64().unwrap_or(256),
+            delta: s["max_delta"].as_u64().unwrap_or(512),
         })
     }
     /// Compare state corrections with separate absolute voltage and current tolerances.
@@ -124,7 +124,13 @@ impl Grid {
     }
 }
 /// Integrate with step doubling, respecting source boundaries and user budgets.
-pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Control) -> Result<()> {
+pub fn simulate(
+    job: &Job,
+    net: &mut Analog,
+    mut digital: crate::digital::Digital,
+    out: &mut Output,
+    cancel: &dyn Control,
+) -> Result<()> {
     let lim = Limits::new(job)?;
     let bdf = text(&job.spec["analysis"]["method"]) == "bdf2";
     let mut t = 0.;
@@ -141,7 +147,6 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
         &lim,
         &mut out.stats,
     )?;
-    let mut digital = crate::digital::Digital::compile(job)?;
     digital.silent = true;
     for round in 0..lim.delta {
         net.sense(&mut digital, &x, None);
@@ -169,6 +174,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
     let initial = net.sample(job, &x, 0.)?;
     out.sample(0., &initial)?;
     out.commit(0.)?;
+    net.check_ranges(&x, out);
     let mut grid = Grid {
         time: 0.,
         index: 1,
@@ -295,6 +301,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
             }
             grid.push(job, out, t, net.sample(job, &x, t)?)?;
             out.stats.accept(h);
+            net.check_ranges(&x, out);
             if window > 0 && out.stats.accepted.is_multiple_of(window) {
                 ensure!(
                     t == job.stop || t - window_start >= 1e-10 * (job.stop - window_start),

@@ -27,6 +27,29 @@ pub fn get(p: &Words, name: &str) -> String {
         .cloned()
         .unwrap_or_else(|| "X".repeat(width(name).min(64)))
 }
+/// Match a bit or descending subrange against a declared bus port.
+fn selection(name: &str, port: &str) -> Option<std::ops::Range<usize>> {
+    let (base, range) = port.split_once('[')?;
+    let (hi, lo) = range.strip_suffix(']')?.split_once(':')?;
+    let (hi, lo) = (hi.parse::<usize>().ok()?, lo.parse::<usize>().ok()?);
+    if hi < lo || hi - lo >= 64 {
+        return None;
+    }
+    if name == base {
+        return Some(0..hi - lo + 1);
+    }
+    let (key, slice) = name.split_once('[')?;
+    if key != base {
+        return None;
+    }
+    let slice = slice.strip_suffix(']')?;
+    let (a, b) = slice.split_once(':').unwrap_or((slice, slice));
+    let (a, b) = (a.parse::<usize>().ok()?, b.parse::<usize>().ok()?);
+    if a > hi || b < lo || a < b {
+        return None;
+    }
+    Some(hi - a..hi - b + 1)
+}
 /// Convert known bits to an unsigned number, treating floating inputs as unknown.
 fn number(x: &str) -> Option<u64> {
     u64::from_str_radix(x, 2).ok()
@@ -51,7 +74,12 @@ impl Expr {
     /// Reject misspelled ports before simulation.
     fn validate(&self, inputs: &[String]) -> Result<()> {
         match self {
-            Self::Pin(p) => ensure!(inputs.contains(p), "unknown expression input {p}"),
+            Self::Pin(p) => ensure!(
+                inputs
+                    .iter()
+                    .any(|key| key == p || selection(p, key).is_some()),
+                "unknown expression input {p}"
+            ),
             Self::Not(x) => x.validate(inputs)?,
             Self::Binary(_, a, b) => {
                 a.validate(inputs)?;
@@ -75,6 +103,7 @@ impl Expr {
         let mut rank = usize::MAX;
         let ops = ["?", "|", "^", "&", "==", "<<", ">>", "+", "-"];
         let mut question = None;
+        let mut nested = 0;
         for (i, c) in s.char_indices() {
             if c == '(' || c == '[' {
                 depth += 1
@@ -87,7 +116,15 @@ impl Expr {
                 continue;
             }
             if c == '?' {
-                question = Some(i)
+                if question.is_some() {
+                    nested += 1;
+                } else {
+                    question = Some(i);
+                }
+            }
+            if c == ':' && nested > 0 {
+                nested -= 1;
+                continue;
             }
             if c == ':'
                 && let Some(q) = question
@@ -99,9 +136,14 @@ impl Expr {
                 ));
             }
             for (j, op) in ops.iter().enumerate() {
-                if s[i..].starts_with(op) && j <= rank {
+                let precedence = match *op {
+                    "-" => 7,
+                    ">>" => 5,
+                    _ => j,
+                };
+                if s[i..].starts_with(op) && precedence <= rank {
                     best = Some((i, *op));
-                    rank = j;
+                    rank = precedence;
                 }
             }
         }
@@ -132,7 +174,13 @@ impl Expr {
     /// Compute a word using controlling values for AND, OR and conditional selection.
     fn eval(&self, p: &Words) -> Option<u64> {
         match self {
-            Self::Pin(name) => number(p.get(name)?),
+            Self::Pin(name) => {
+                if let Some(v) = p.get(name) {
+                    return number(v);
+                }
+                p.iter()
+                    .find_map(|(port, value)| number(value.get(selection(name, port)?)?))
+            }
             Self::Constant(v) => Some(*v),
             Self::Not(a) => Some((a.eval(p)? == 0) as u64),
             Self::Select(c, a, b) => match c.eval(p) {
@@ -202,6 +250,7 @@ pub struct Function {
     previous: Words,
     state: Vec<String>,
     split: bool,
+    pub released: bool,
 }
 /// Collect named ports in the declared order.
 fn ports(v: &Value) -> Vec<String> {
@@ -281,7 +330,7 @@ impl Function {
                 let bits = f["bits"].as_u64().unwrap_or(0) as usize;
                 let modulus = f["modulus"].as_u64().context("modulus")?;
                 ensure!(
-                    (1..=63).contains(&bits) && modulus > 0 && modulus <= 1 << bits,
+                    (1..=63).contains(&bits) && modulus >= 2 && modulus <= 1 << bits,
                     "invalid modulus"
                 );
                 outputs.push(text(&f["output"]).into());
@@ -350,6 +399,26 @@ impl Function {
                 .all(|p| pins.contains(p) && width(p) <= 64),
             "function pin mismatch"
         );
+        if let Action::Count(c) = &action {
+            ensure!(
+                inputs.contains(&c.clock) && c.reset_value < c.modulus,
+                "invalid counter clock or reset"
+            );
+            c.enable.validate(&inputs)?;
+            c.reset.validate(&inputs)?;
+            if let Some((cond, pin)) = &c.load {
+                cond.validate(&inputs)?;
+                ensure!(
+                    inputs.contains(pin) && width(pin) == c.bits,
+                    "invalid load bus"
+                );
+            }
+            if let Some(carry) = &c.carry {
+                let mut ports = inputs.clone();
+                ports.push("Q".into());
+                carry.validate(&ports)?;
+            }
+        }
         if let Action::Assign(expr) = &action {
             for e in expr {
                 e.validate(&inputs)?;
@@ -358,6 +427,7 @@ impl Function {
         ensure!(
             !inputs.is_empty()
                 && !outputs.is_empty()
+                && inputs.len() + outputs.len() == pins.len()
                 && inputs.iter().all(|p| !outputs.contains(p)),
             "invalid ports"
         );
@@ -365,6 +435,7 @@ impl Function {
             state = outputs.iter().map(|p| get(&Words::new(), p)).collect()
         }
         Ok(Self {
+            released: false,
             split,
             inputs,
             outputs,
@@ -375,6 +446,7 @@ impl Function {
     }
     /// Update one primitive from the snapshot before this event round.
     pub fn evaluate(&mut self, mut values: Words, initial: bool) -> Vec<String> {
+        self.released = false;
         let old = &self.previous;
         match &mut self.action {
             Action::Network(c) => self.state = c.evaluate(&values, old, initial),
@@ -388,18 +460,27 @@ impl Function {
             Action::Table { rows, release } => {
                 let mut result: Option<String> = None;
                 for (mask, out) in rows {
+                    let mut uncertain = false;
                     let matches = mask.chars().zip(&self.inputs).all(|(m, name)| {
                         let now = values[name].as_str();
                         let prev = old.get(name).map(String::as_str);
                         match m {
                             '-' => true,
-                            'R' => !initial && prev == Some("0") && now == "1",
-                            'F' => !initial && prev == Some("1") && now == "0",
+                            'R' | 'F' => {
+                                let (a, b) = if m == 'R' { ("0", "1") } else { ("1", "0") };
+                                uncertain |= prev != Some(a) || now != b;
+                                !initial && prev.is_some_and(|p| p != now && p != b && now != a)
+                            }
                             _ => matches!(now, "X" | "Z") || now.starts_with(m),
                         }
                     });
                     if matches {
-                        result = Some(result.map_or_else(|| out.clone(), |s| merge(&s, out)))
+                        let value = if uncertain {
+                            merge(out, &self.state.concat())
+                        } else {
+                            out.clone()
+                        };
+                        result = Some(result.map_or_else(|| value.clone(), |s| merge(&s, &value)))
                     }
                 }
                 if let Some(result) = result {
@@ -411,6 +492,7 @@ impl Function {
                             && values[&self.inputs[i]] == "1"
                     })
                 {
+                    self.released = true;
                     self.state = result.clone()
                 }
             }

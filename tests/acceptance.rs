@@ -451,3 +451,38 @@ fn charge_threshold() {
             > 0
     );
 }
+
+/// Opposing drivers must resolve to X and undriven inputs to Z.
+#[test]
+fn opposing_drivers() {
+    let mut job = project("digital");
+    job.circuit["components"][1]["pins"]["y"] = json!("a");
+    let path = execute(&job, true);
+    let csv = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert!(csv.contains("0,0,a,X") && csv.contains("0,0,b,Z"));
+    assert_eq!(
+        report(&path, "diagnostics")["entries"][0]["code"],
+        "DRIVER_CONFLICT"
+    );
+}
+/// A steady reverse bias outside the measured range yields one summary.
+#[test]
+fn extrapolation() {
+    let mut job = project("diode-rc");
+    job.circuit["components"][0]["waveform"] = json!({"kind":"dc","value":"-6 V"});
+    let path = execute(&job, true);
+    let d = report(&path, "diagnostics");
+    assert_eq!(d["entries"][0]["code"], "EXTRAPOLATION");
+    assert_eq!(d["entries"][0]["components"][0], "D1");
+    assert_eq!(d["entries"].as_array().unwrap().len(), 1);
+}
+
+/// Refuse an ideal source wired to an analog input without a conversion model.
+#[test]
+fn electrical_domain() {
+    let mut job = project("mixed");
+    job.circuit["components"][1] =
+        json!({"id":"V","kind":"logic_source","pins":{"y":"clk"},"events":[["0 ns","1"]]});
+    let error = yacs::check(&job).unwrap_err();
+    assert!(error.to_string().contains("net clk"));
+}

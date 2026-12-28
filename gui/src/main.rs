@@ -18,6 +18,7 @@ struct App {
     data: Data,
     view: View,
     message: String,
+    smoke_test: bool,
 }
 impl App {
     /// Replace the current selection only after a successful read.
@@ -105,12 +106,20 @@ impl eframe::App for App {
     /// Redraw the workspace in response to input.
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.show(ctx);
+        if self.smoke_test {
+            assert!(self.message.is_empty(), "{}", self.message);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 }
 /// Start a native window using a supplied result path or the NAND fixture.
 fn main() -> eframe::Result {
+    let smoke_test = std::env::args_os()
+        .nth(1)
+        .is_some_and(|s| s == "--smoke-test");
     let opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_visible(!smoke_test)
             .with_inner_size([1220., 780.])
             .with_min_inner_size([760., 500.]),
         ..Default::default()
@@ -118,13 +127,23 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "YetAnotherCircuitSim",
         opts,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
-            let mut app = App::default();
-            let path = std::env::args_os()
-                .nth(1)
-                .unwrap_or_else(|| "examples/digital/results".into());
-            let path = Path::new(&path);
+            let mut app = App {
+                smoke_test,
+                ..Default::default()
+            };
+            let requested = std::env::args_os().nth(if smoke_test { 2 } else { 1 });
+            let path = requested
+                .as_deref()
+                .map(Path::new)
+                .unwrap_or_else(|| Path::new("examples/digital/results"));
+            let path = if requested.is_none() && !path.exists() {
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/digital/results")
+            } else {
+                path.to_owned()
+            };
+            let path = path.as_path();
             if path.is_file() {
                 if let Err(e) = app.run.load(path) {
                     app.message = format!("{e:#}");

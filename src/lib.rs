@@ -13,42 +13,61 @@ pub mod matrix;
 pub mod output;
 pub mod package;
 pub mod spline;
-use anyhow::Result;
 mod timing;
 pub mod transient;
-/// Compile the netlist and numerical limits without opening result files.
-pub fn check(job: &Job) -> Result<()> {
-    transient::Limits::new(job)?;
-    digital::Digital::compile(job)?;
-    if !digital_only(job) {
-        analog::Analog::compile(job)?;
-    }
-    Ok(())
-}
-/// Determine whether the analog solver can be skipped entirely.
-fn digital_only(job: &Job) -> bool {
-    input::list(&job.circuit["components"]).all(|c| {
-        c["kind"] == "logic_source"
-            || job.lib["models"][input::text(&c["model"])]["kind"] == "digital"
-    })
-}
 pub mod wave;
+use anyhow::Result;
 use input::Job;
 use std::path::Path;
-/// Simulate a compiled project and publish all requested samples.
-pub fn run(job: &Job, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
-    if digital_only(job) {
-        let mut engine = digital::Digital::compile(job)?;
-        let mut out = output::Output::create(job, dir)?;
-        let result = engine.run(job, &mut out, cancel);
-        out.finish(&result)?;
-        return result;
+
+/// A validated one-shot solver instance with immutable access to its request.
+pub struct Simulation<'a> {
+    job: &'a Job,
+    analog: Option<analog::Analog>,
+    digital: digital::Digital,
+}
+impl<'a> Simulation<'a> {
+    /// Compile the netlist, probes and numerical limits without opening result files.
+    pub fn prepare(job: &'a Job) -> Result<Self> {
+        let domains = job.domains()?;
+        transient::Limits::new(job)?;
+        let digital = digital::Digital::compile(job)?;
+        let analog = if domains.values().any(|d| *d == "analog") {
+            let net = analog::Analog::compile(job)?;
+            net.sample(job, &vec![0.; net.names.len()], 0.)?;
+            Some(net)
+        } else {
+            anyhow::ensure!(
+                job.analog.is_empty(),
+                "analog probes require an electrical model"
+            );
+            None
+        };
+        Ok(Self {
+            job,
+            analog,
+            digital,
+        })
     }
-    let mut net = analog::Analog::compile(job)?;
-    let mut out = output::Output::create(job, dir)?;
-    let result = transient::simulate(job, &mut net, &mut out, cancel);
-    out.finish(&result)?;
-    result
+    /// Run the compiled project once and finalize the result even on failure.
+    pub fn execute(mut self, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
+        let mut out = output::Output::create(self.job, dir)?;
+        let result = if let Some(net) = &mut self.analog {
+            transient::simulate(self.job, net, self.digital, &mut out, cancel)
+        } else {
+            self.digital.run(self.job, &mut out, cancel)
+        };
+        out.finish(&result)?;
+        result
+    }
+}
+/// Validate the entire request without solving it.
+pub fn check(job: &Job) -> Result<()> {
+    Simulation::prepare(job).map(drop)
+}
+/// Simulate a project and publish all requested samples.
+pub fn run(job: &Job, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
+    Simulation::prepare(job)?.execute(dir, cancel)
 }
 #[cfg(test)]
 mod tests {

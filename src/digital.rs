@@ -16,6 +16,7 @@ struct Driver {
 }
 /// A primitive connected to nets and indexes into the driver pool.
 struct Gate {
+    id: String,
     monitor: Option<crate::timing::Monitor>,
     logic: Function,
     inputs: Words,
@@ -30,6 +31,8 @@ pub struct Digital {
     drivers: Vec<Driver>,
     gates: Vec<Gate>,
     aliases: Words,
+    floating: Words,
+    conflicts: std::collections::BTreeSet<String>,
     pub nets: Words,
     last: Words,
     pub sensors: Words,
@@ -69,6 +72,10 @@ impl Digital {
                             .back()
                             .map_or(t == 0., |(prev, _): &(f64, String)| t > *prev),
                         "{id}: events must start at zero and increase"
+                    );
+                    ensure!(
+                        text(&row[1]).len() == width(&net),
+                        "{id}: event width must match {net}"
                     );
                     queue.push_back((t, text(&row[1]).into()));
                 }
@@ -124,6 +131,7 @@ impl Digital {
                 }
             }
             d.gates.push(Gate {
+                id: id.to_string(),
                 monitor: crate::timing::Monitor::new(id, &m["check"], &job.lib, &inputs)?,
                 logic,
                 inputs,
@@ -131,6 +139,17 @@ impl Digital {
                 rise: si(&m["delay"]["low_to_high"], "s")?,
                 fall: si(&m["delay"]["high_to_low"], "s")?,
             });
+        }
+        for net in d.aliases.values() {
+            if !net.contains('.') && !d.drivers.iter().any(|driver| &driver.net == net) {
+                d.floating.insert(net.clone(), "Z".repeat(width(net)));
+            }
+        }
+        for signal in &job.digital {
+            ensure!(
+                d.aliases.contains_key(signal) || d.aliases.values().any(|v| v == signal),
+                "unknown digital channel {signal}"
+            );
         }
         Ok(d)
     }
@@ -153,14 +172,30 @@ impl Digital {
         out.attempt_time = Some(t);
         for delta in 0..limit {
             let mut values = self.sensors.clone();
+            values.extend(self.floating.clone());
+            let mut conflicts = std::collections::BTreeSet::new();
             for d in &mut self.drivers {
                 while d.queue.front().is_some_and(|e| due(e.0, t)) {
                     d.value = d.queue.pop_front().unwrap().1
                 }
                 values
                     .entry(d.net.clone())
-                    .and_modify(|v| *v = resolve(v, &d.value))
+                    .and_modify(|v| {
+                        if v.bytes()
+                            .zip(d.value.bytes())
+                            .any(|pair| matches!(pair, (b'0', b'1') | (b'1', b'0')))
+                        {
+                            conflicts.insert(d.net.clone());
+                        }
+                        *v = resolve(v, &d.value);
+                    })
                     .or_insert_with(|| d.value.clone());
+            }
+            if !self.silent {
+                for net in conflicts.difference(&self.conflicts) {
+                    out.diagnostics.push(serde_json::json!({"severity":"warning","code":"DRIVER_CONFLICT","time_s":t,"message":format!("Opposing drivers on {net}"),"components":[],"nodes":[net],"action":"resolve X"}));
+                }
+                self.conflicts = conflicts;
             }
             for gate in &mut self.gates {
                 if !(init && delta == 0)
@@ -179,7 +214,11 @@ impl Digital {
                 if let Some(m) = &mut gate.monitor {
                     m.update(&inputs, t, init, out);
                 }
-                for (&index, want) in gate.drivers.iter().zip(gate.logic.evaluate(inputs, init)) {
+                let desired = gate.logic.evaluate(inputs, init);
+                if gate.logic.released {
+                    out.diagnostics.push(serde_json::json!({"severity":"warning","code":"SIMULTANEOUS_RELEASE","time_s":t,"message":format!("{}: simultaneous release",gate.id),"components":[gate.id],"nodes":[],"action":"apply release rule"}));
+                }
+                for (&index, want) in gate.drivers.iter().zip(desired) {
                     let driver = &mut self.drivers[index];
                     if driver.queue.front().is_some_and(|(_, v)| v == &want) {
                         continue;

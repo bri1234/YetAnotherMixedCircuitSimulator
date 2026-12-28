@@ -162,6 +162,44 @@ impl Analog {
         }
         Ok(net)
     }
+    /// Report measured-curve excursions independently of Newton's trial points.
+    pub fn check_ranges(&self, x: &[f64], out: &mut crate::output::Output) {
+        use crate::active::Active;
+        for b in &self.parts {
+            let u = x[b.p] - x[b.n];
+            let mut check = |curve: &Curve, v: f64| {
+                if curve.outside(v) {
+                    out.extrapolation(&b.id, v);
+                }
+            };
+            match &b.law {
+                Law::Diode {
+                    current, charge, ..
+                } => {
+                    check(current, u);
+                    check(charge, u);
+                }
+                Law::Driver { current, .. } => check(current, u),
+                Law::Active(a) => match a.as_ref() {
+                    Active::Npn {
+                        pins: [c, base, e],
+                        curve,
+                        ..
+                    } => {
+                        check(curve, x[*base] - x[*e]);
+                        check(curve, x[*base] - x[*c]);
+                    }
+                    Active::Mos {
+                        pins: [d, _, s],
+                        body,
+                        ..
+                    } => check(body, x[*s] - x[*d]),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
     /// Find the first upcoming source corner.
     pub fn boundary(&self, t: f64) -> f64 {
         self.parts

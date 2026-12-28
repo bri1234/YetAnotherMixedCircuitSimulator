@@ -68,13 +68,23 @@ impl<'de> Visitor<'de> for Unique {
 }
 /// Validate one input against the bundled schemas, with no network access.
 pub fn validate_schema(kind: &str, v: &Value) -> Result<()> {
-    let schema = match kind {
-        "simulation" => include_str!("../schemas/simulation.schema.json"),
-        "circuit" => include_str!("../schemas/circuit.schema.json"),
-        "model" => include_str!("../schemas/model.schema.json"),
+    use std::sync::OnceLock;
+    static SIMULATION: OnceLock<jsonschema::Validator> = OnceLock::new();
+    static CIRCUIT: OnceLock<jsonschema::Validator> = OnceLock::new();
+    static MODEL: OnceLock<jsonschema::Validator> = OnceLock::new();
+    let (cache, schema) = match kind {
+        "simulation" => (
+            &SIMULATION,
+            include_str!("../schemas/simulation.schema.json"),
+        ),
+        "circuit" => (&CIRCUIT, include_str!("../schemas/circuit.schema.json")),
+        "model" => (&MODEL, include_str!("../schemas/model.schema.json")),
         _ => bail!("unknown schema {kind}"),
     };
-    let validator = jsonschema::validator_for(&serde_json::from_str(schema)?)?;
+    let validator = cache.get_or_init(|| {
+        jsonschema::validator_for(&serde_json::from_str(schema).expect("embedded schema JSON"))
+            .expect("embedded schema")
+    });
     if let Err(err) = validator.validate(v) {
         bail!("{}: {err}", err.instance_path)
     }
@@ -227,6 +237,27 @@ impl Job {
         job.check()
             .with_context(|| job.circuit_file.display().to_string())?;
         Ok(job)
+    }
+    /// Classify ideal logic separately from analog nodes with physical pin models.
+    pub fn domains(&self) -> Result<std::collections::BTreeMap<&str, &'static str>> {
+        let mut nets = std::collections::BTreeMap::new();
+        for c in list(&self.circuit["components"]) {
+            let model = &self.lib["models"][text(&c["model"])];
+            let digital = c["kind"] == "logic_source" || model["kind"] == "digital";
+            let domain = if digital { "digital" } else { "analog" };
+            for net in c["pins"]
+                .as_object()
+                .context("missing pins")?
+                .values()
+                .map(text)
+            {
+                ensure!(
+                    nets.insert(net, domain).is_none_or(|d| d == domain),
+                    "net {net}: ideal logic connected to an electrical node, use an electrical pin profile"
+                );
+            }
+        }
+        Ok(nets)
     }
     /// Check connectivity references independently of solver capabilities.
     fn check(&self) -> Result<()> {

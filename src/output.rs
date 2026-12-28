@@ -49,6 +49,7 @@ pub struct Output {
     pub diagnostics: Vec<Value>,
     pending: usize,
     staged_events: Vec<u8>,
+    ranges: std::collections::BTreeMap<String, (f64, usize, f64, f64)>,
     last_sample: Option<f64>,
     pub off_grid: Option<(f64, Vec<f64>)>,
     pub attempt_time: Option<f64>,
@@ -73,6 +74,9 @@ impl Output {
         writeln!(digital, "time_s,delta,signal,value")?;
         let mut log = File::create_new(dir.join("simulation.log"))?;
         writeln!(log, "Started {}", job.file.display())?;
+        for (name, domain) in job.domains()? {
+            writeln!(log, "Net {name}: {domain}")?;
+        }
         let o = &job.spec["output"];
         let meta = json!({"schema_version":1,"simulator":concat!("yacs ",env!("CARGO_PKG_VERSION")),"status":"running",
  "simulation":pathdiff::diff_paths(&job.file,dir.canonicalize()?).unwrap_or(job.file.clone()),"circuit":pathdiff::diff_paths(&job.circuit_file,dir.canonicalize()?).unwrap_or(job.circuit_file.clone()),"method":job.spec["analysis"]["method"],"stop_s":job.stop,
@@ -91,6 +95,7 @@ impl Output {
             diagnostics: vec![],
             pending: 0,
             staged_events: Vec::new(),
+            ranges: Default::default(),
             last_sample: None,
             off_grid: None,
             attempt_time: None,
@@ -124,6 +129,16 @@ impl Output {
         self.pending = 0;
         self.meta["last_time_s"] = json!(self.time);
         save(&self.dir, "metadata.json", &self.meta)
+    }
+    /// Count out-of-range voltages only on accepted states.
+    pub fn extrapolation(&mut self, part: &str, u: f64) {
+        let e = self
+            .ranges
+            .entry(part.to_string())
+            .or_insert((self.time.unwrap_or(0.), 0, u, u));
+        e.1 += 1;
+        e.2 = e.2.min(u);
+        e.3 = e.3.max(u);
     }
     /// Serialize an accepted analog sample in SI units.
     pub fn sample(&mut self, t: f64, values: &[f64]) -> Result<()> {
@@ -238,6 +253,14 @@ impl Output {
  "runtime_s":self.start.elapsed().as_secs_f64(),"accepted_steps":s.accepted,"rejected_steps":s.rejected,
  "newton_iterations":s.iterations,"minimum_step_s":s.min,"maximum_step_s":s.max,"digital_events":s.events,"convergence_failures":s.failures}),
             )?;
+        }
+        for (part, (first, count, low, high)) in &self.ranges {
+            let id = part.split('.').next().unwrap_or(part);
+            self.diagnostics.push(
+                json!({"severity":"warning","code":"EXTRAPOLATION","time_s":first,
+                "message":format!("{part}: {count} extrapolations, {low} to {high} V"),
+                "components":[id],"nodes":[],"action":"tangent"}),
+            );
         }
         if self.meta["diagnostics"] == true {
             save(

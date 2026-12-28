@@ -12,7 +12,7 @@ Ein Auftrag in `simulation.json` wählt eine Schaltung in `circuit.json` aus. Di
 | Auftrag | [simulation.schema.json](schemas/simulation.schema.json) | [RC-Ladung](examples/rc/simulation.json) |
 | Bibliothek | [model.schema.json](schemas/model.schema.json) | [Diode](examples/models/analog.json) |
 
-Alle Schemas verwenden JSON Schema Draft 2020-12. Sie legen Feldnamen, Typen und zulässige Kombinationen fest. Die folgenden fachlichen Prüfungen ergänzen die Schemas. Die Dateien spezifizieren die Schnittstelle des geplanten Rust-Programms. Der Prüfer am Ende dieses Dokuments kann bereits separat ausgeführt werden.
+Alle Schemas verwenden JSON Schema Draft 2020-12. Sie legen Feldnamen, Typen und zulässige Kombinationen fest. Die folgenden fachlichen Prüfungen ergänzen die Schemas. Die Dateien spezifizieren die Schnittstelle des Rust-Programms. Der Prüfer am Ende dieses Dokuments kann bereits separat ausgeführt werden.
 
 ## 1. Gemeinsame Regeln
 
@@ -20,7 +20,7 @@ Alle Schemas verwenden JSON Schema Draft 2020-12. Sie legen Feldnamen, Typen und
 - Bezeichner bestehen aus ASCII-Buchstaben, Ziffern, Unterstrichen und Bindestrichen. Das erste Zeichen darf kein Bindestrich sein. Groß- und Kleinschreibung unterscheiden Namen. Der Punkt trennt Instanz und Anschluss. `Q[3:0]` bezeichnet einen Bus, `Q[0]` sein niederwertigstes Bit.
 - Größen sind Zeichenketten mit Dezimalpunkt, optionalem Exponenten, **einem Leerzeichen** und Einheit. Beispiele sind `"4.7 kOhm"`, `"1e-3 s"` und `"-2 mA"`. Zulässige Basiseinheiten sind `V`, `A`, `Ohm`, `F`, `C` und `s`. Präfixe sind `f p n u µ m k M G` oder leer. `u` und `µ` bedeuten beide Mikro. Punktpaare in Tabellen verwenden die expliziten Achseneinheiten.
 - Umrechnung nach SI in endliche `f64`-Werte. Dimensionsfehler, Überlauf und positive Größen, die auf null unterlaufen, sind Fehler. Zeitangaben sind nicht negativ. Widerstände, Bauteilkapazitäten, Schrittweiten und Perioden müssen positiv sein.
-- Ladefolge für den geplanten Importer ist Syntax, Schema, Auflösung der Verweise, Einheiten, fachliche Prüfungen und Topologie. Jede Meldung nennt Quelldatei und Objektpfad. Die Reihenfolge der Bibliotheken ändert keine Definition.
+- Ladefolge für den Importer ist Syntax, Schema, Auflösung der Verweise, Einheiten, fachliche Prüfungen und Topologie. Jede Meldung nennt Quelldatei und Objektpfad. Die Reihenfolge der Bibliotheken ändert keine Definition.
 
 ## 2. Schaltung
 
@@ -34,7 +34,7 @@ Jede Instanz besitzt `id`, `pins` und genau eine Auswahl über `kind` oder `mode
 | `kind = capacitor` | `p, n` | `value` in Farad, optional `initial_voltage` in Volt |
 | `kind = voltage_source` | `p, n` | `waveform` in Volt |
 | `kind = current_source` | `p, n` | `waveform` in Ampere, positiv von p nach n |
-| `kind = logic_source` | `y` | `events` als geordnete Paare aus Zeit und einem der Zeichen `0 1 X Z` |
+| `kind = logic_source` | `y` | `events` als geordnete Paare aus Zeit und einer Bitfolge aus `0 1 X Z` mit der Breite des Netzes, höchstens 64 Bit |
 | `model` | laut Bibliothek | Referenz auf einen Eintrag in `models`. Alle Pins genau einmal mit passender Breite verbinden |
 
 Eine digitale Quelle benötigt einen Eintrag bei null. Alle weiteren Zeiten steigen streng. Bis zum nächsten Ereignis bleibt der alte Wert gültig. Ein elektrisches Netz benötigt einen modellierten Treiber. Eine ideale Logikquelle legt keine analoge Ausgangsspannung fest.
@@ -92,11 +92,11 @@ Digitale Speicher folgen ihrem Modell. Bei null werden Eingangswerte und aktive 
 |---|---|---|
 | `initial_step` | Minimum aus `max_step` und `stop / 100` | Erster analoger Versuch vor Berücksichtigung der Ereignisse |
 | `min_step` | `1 fs` | Untergrenze für Wiederholungen nach numerischen Fehlern |
-| `rtol` | `1e-4` | Relative Fehlertoleranz |
+| `rtol` | `4e-5` | Relative Fehlertoleranz |
 | `atol_v`, `atol_i` | `1 uV`, `1 nA` | Absolute Fehlergrenzen für Spannung und Strom |
 | `max_newton` | 30 | Korrekturen pro nichtlinearer Lösung |
 | `max_retries` | 12 | Weitere Versuche pro Zeitschritt |
-| `max_delta` | 256 | Ereignisrunden am selben Zeitpunkt |
+| `max_delta` | 512 | Ereignisrunden am selben Zeitpunkt |
 | `max_samples` | 10000000 | Maximale Zahl der Zeilen bei gleichmäßigem Ausgaberaster, vor dem Start geprüft |
 | `progress_window` | 4096 | Nach dieser Zahl akzeptierter Schritte muss die Zeit um mindestens 10⁻¹⁰ der am Fensteranfang verbleibenden Dauer fortgeschritten sein. Null deaktiviert diese zusätzliche Prüfung. |
 | `max_steps` | 1000000 | Obergrenze für akzeptierte und verworfene analoge Versuche zusammen |
@@ -107,14 +107,14 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 
 `output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
 
-Die geplante CLI akzeptiert folgende Aufrufe.
+Die CLI akzeptiert folgende Aufrufe.
 
 ~~~text
 yacs check examples/rc/simulation.json
 yacs run examples/rc/simulation.json --out results/rc
 ~~~
 
-`check` prüft einschließlich Bibliotheken und Topologie. `run` führt dieselben Prüfungen aus und schreibt in einen neuen oder leeren Ordner. Bestehende Ergebnisse werden nicht überschrieben. Rückgabewerte sind 0 für Erfolg, 2 für ungültige oder nicht unterstützte Eingaben, 3 für numerischen Abbruch, 4 für Ein-/Ausgabefehler und 130 für einen Benutzerabbruch.
+`check` prüft Bibliotheken, Pinzuordnung, Signaltypen, Messkanäle und Solverparameter. Ob das Gleichungssystem singulär ist, zeigt sich beim Lösen. `run` führt dieselben Prüfungen aus und schreibt in einen neuen oder leeren Ordner. Bestehende Ergebnisse werden nicht überschrieben. Rückgabewerte sind 0 für Erfolg, 2 für ungültige oder nicht unterstützte Eingaben, 3 für numerischen Abbruch, 4 für Ein-/Ausgabefehler und 130 für einen Benutzerabbruch.
 
 ## 5. Beispiele und Prüfung
 

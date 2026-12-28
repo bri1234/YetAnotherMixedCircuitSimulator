@@ -37,11 +37,11 @@ fn main() -> ExitCode {
         anyhow::ensure!(
             matches!(args.as_slice(),[cmd,_] if cmd=="check")
                 || matches!(args.as_slice(),[cmd,_,opt,_] if cmd=="run"&&opt=="--out"),
-            "Usage: yacs check JOB | yacs run JOB --out DIR | yacs import SCH_OR_XML --out DIR"
+            "Usage: yacs check JOB | yacs run JOB --out DIR | yacs import SCH_OR_XML --out DIR | yacs refresh SCH_OR_XML DIR | yacs vectors LIB FUNC"
         );
         let job = Job::load(Path::new(&args[1]))?;
+        let simulation = yacs::Simulation::prepare(&job)?;
         if args[0] == "check" {
-            yacs::check(&job)?;
             println!("OK: {}", job.circuit_file.display());
             return Ok(());
         }
@@ -49,7 +49,7 @@ fn main() -> ExitCode {
         let flag = cancel.clone();
         ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
         code = 3;
-        yacs::run(&job, Path::new(&args[3]), cancel.as_ref())?;
+        simulation.execute(Path::new(&args[3]), cancel.as_ref())?;
         println!("Completed: {}", args[3]);
         Ok(())
     })();

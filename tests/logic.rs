@@ -97,3 +97,37 @@ fn count() {
         }
     }
 }
+
+/// Select a known subrange despite unrelated unknown bus bits.
+#[test]
+fn slices_and_unknown_clock() {
+    let mut def = json!({"kind":"expression","inputs":["D[7:0]"],"outputs":["Q[2:0]"],"assign":{"Q[2:0]":"D[5:3]"}});
+    let pins = ["D[7:0]".into(), "Q[2:0]".into()];
+    let mut model = Function::compile(&def, &pins).unwrap();
+    let data = Words::from([("D[7:0]".into(), "XZ101XZX".into())]);
+    assert_eq!(model.evaluate(data, false), ["101"]);
+    def["assign"]["Q[2:0]"] = json!("D[8:6]");
+    assert!(Function::compile(&def, &pins).is_err());
+    let lib: Value = toml::from_str(include_str!("../examples/models/storage.toml")).unwrap();
+    let pins = ["PRE_N", "CLR_N", "CLK", "D", "Q", "QN"];
+    let mut ff = Function::compile(&lib["functions"]["DFF74"], &pins.map(String::from)).unwrap();
+    assert_eq!(ff.evaluate(inputs(&pins, "1001"), true), ["0", "1"]);
+    assert_eq!(ff.evaluate(inputs(&pins, "11X1"), false), ["X", "X"]);
+}
+
+/// Confirm exact knots, monotonicity and continuity of cubic slopes against a linear reference.
+#[test]
+fn curve_interpolation() {
+    let points = [(0.4, 1e-6), (0.5, 10e-6), (0.6, 500e-6), (0.7, 0.01)];
+    let linear = yacs::spline::Curve::new(&points, true, true).unwrap();
+    let cubic = yacs::spline::Curve::new(&points, false, true).unwrap();
+    for (x, y) in points {
+        assert!((linear.at(x).0 - y).abs() < 1e-16);
+        assert!((cubic.at(x).0 - y).abs() < 1e-16);
+        assert!((cubic.at(x - 1e-11).1 - cubic.at(x + 1e-11).1).abs() < 1e-8);
+    }
+    for k in 0..=3000 {
+        assert!(cubic.at(0.4 + 0.0001 * k as f64).1 >= -1e-15);
+    }
+    assert!((linear.at(0.55).0 - cubic.at(0.55).0).abs() > 1e-6);
+}
