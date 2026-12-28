@@ -31,8 +31,8 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 ## K1 – KiCad-Import, Teilabnahme
 
 - CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.json ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.json bleibt erhalten.
-- KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Hierarchische Netze und 74HC00-Gehäuse wurden mit synthetischem XML geprüft. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
-- Aktuell sind R, C, V und I mit zwei Pins, DC-Quellen sowie 74HC00 und 74LS00 vorgesehen. Zuordnung über Referenzpräfix bzw. Wert. Andere Modelle erfordern manuelle Zuordnung oder eine Erweiterung des Importers. Beim Aktualisieren werden Änderungen pro Referenz und entfernte Spannungsmessungen geprüft. Individuelle Modellzuordnungen und eine interaktive Konfliktauflösung stehen noch aus.
+- KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Der Schaltplan `examples/kicad/hierarchy.kicad_sch` mit zwei Unterblättern wurde ebenfalls in KiCad 10.0.3 gespeichert und exportiert. Die beiden Vierfach-NANDs ergeben acht getrennte Ausgänge auf 5 V. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
+- Die [Zuordnung](INPUT_FORMAT.md#6-kicad-10-und-11) unterstützt R, C, V, I, zwei NAND-Gehäuse, Dioden, LED und explizite Pinfolgen für NPN, NMOS, Komparator und OPV. Änderungen werden gegen die letzte Importbasis geprüft. Bei Mehrdeutigkeiten bricht der Import ab. Für zusätzliche Bibliotheken ist bei Bedarf ein neuer Import in einen leeren Ordner erforderlich.
 
 ## M6 – Skalierung und Vergleich
 

@@ -127,3 +127,16 @@ yacs run examples/rc/simulation.json --out results/rc
 | [CMOS-Inverter mit Last](examples/mixed/simulation.json) | Pulsquelle, NAND mit B an HIGH, 20 pF Last und getrennte logische und elektrische Messung. |
 
 Der [Beispielprüfer](tools/check_formats.py) benötigt Python ab 3.11 und das Paket `jsonschema` ab 4.22. Aufruf aus dem Projektordner mit `python tools/check_formats.py`. Er prüft die gelieferten Dateien und gezielte Fehlerfälle. Die vollständige fachliche Prüfung der Schaltung ist Aufgabe des künftigen Rust-Compilers.
+
+## 6. KiCad 10 und 11
+
+Das Programm importiert eine XML-Netzliste oder ruft für `.kicad_sch` die KiCad-CLI auf. Hierarchische Netznamen werden eindeutig maskiert. Masse heißt `GND` oder `0`. R, C, V und I verwenden Pin 1 für den positiven Anschluss und Pin 2 für den negativen Anschluss. Quellen beginnen als Gleichquellen. Für `74HC00` und `74LS00` gilt die 14-polige Belegung aus der Bibliothek.
+
+| Feld am KiCad-Symbol | Beispiel | Bedeutung |
+|---|---|---|
+| `YACS_Model` | `NPN_demo` | Modell der mitgelieferten Bibliothek. Alternativ den Modellnamen als Bauteilwert angeben. |
+| `YACS_Pins` | `E B C` | Namen der Modellanschlüsse in Reihenfolge der physischen Pins ab 1. Einzelne Leerzeichen trennen die Einträge. |
+
+D und LED mit den üblichen Symbolnamen erhalten die Beispielmodelle `D_demo` bzw. `LED_demo` mit K an 1 und A an 2. Die Reihenfolge ist über `YACS_Pins` änderbar. Für `NPN_demo`, `NMOS_demo`, `CMP_demo` und `OP_demo` ist die Reihenfolge explizit anzugeben. Die Zuordnung nach Symbolnamen ersetzt keine Prüfung des Bauteils.
+
+`kicad-base.json` enthält den letzten unveränderten Import. Bei `refresh` werden lokale Änderungen von Modell, Quellenverlauf, Anfangsspannung und Wert bei identischer Referenz übernommen, wenn der neue Schaltplan dem nicht widerspricht. Neue Verdrahtung kommt aus KiCad. Bei einem Konflikt bleibt die bisherige Schaltung erhalten. Der Analyseauftrag wird vor dem Ersetzen gegen die neue Schaltung geprüft.

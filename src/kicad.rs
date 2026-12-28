@@ -96,7 +96,8 @@ pub fn from_xml(data: &str) -> Result<Value> {
         }
     }
     let mut parts = vec![];
-    let mut packages = false;
+    let mut libraries = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for comp in doc.descendants().filter(|n| n.has_tag_name("comp")) {
         let id = comp.attribute("ref").context("missing ref")?;
         let value = comp
@@ -115,14 +116,75 @@ pub fn from_xml(data: &str) -> Result<Value> {
                 .cloned()
                 .with_context(|| format!("{sheet} {id}: missing pin {k}"))
         };
-        let part = if matches!(value, "74LS00" | "74HC00") {
-            packages = true;
+        ensure!(seen.insert(id), "{sheet} duplicate reference {id}");
+        let field = |key: &str| {
+            comp.descendants()
+                .find(|f| f.has_tag_name("field") && f.attribute("name") == Some(key))
+                .and_then(|f| f.text())
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+        };
+        let symbol = comp
+            .children()
+            .find(|f| f.has_tag_name("libsource"))
+            .and_then(|f| f.attribute("part"))
+            .unwrap_or("");
+        let model = field("YACS_Model").unwrap_or(value);
+        let count = links.keys().filter(|(k, _)| *k == id).count();
+        let part = if matches!(model, "74LS00" | "74HC00") {
+            libraries.extend(["families.json", "digital.toml", "packages.toml"]);
+            ensure!(count == 14, "{sheet} {id} expected 14 pins");
             let mut pins = json!({});
             for number in 1..=14 {
                 let k = number.to_string();
                 pins[&k] = json!(pin(&k)?)
             }
-            json!({"id":id,"model":value,"pins":pins})
+            json!({"id":id,"model":model,"pins":pins})
+        } else if field("YACS_Model").is_some()
+            || matches!(
+                model,
+                "D_demo" | "LED_demo" | "NPN_demo" | "NMOS_demo" | "OP_demo" | "CMP_demo"
+            )
+            || matches!(symbol, "D" | "LED")
+        {
+            let (name, library, default) = match model {
+                "D_demo" => ("D_demo", "analog.json", "K A"),
+                "LED_demo" => ("LED_demo", "active.json", "K A"),
+                "NPN_demo" | "NMOS_demo" | "OP_demo" | "CMP_demo" => (model, "active.json", ""),
+                _ if field("YACS_Model").is_none() && symbol == "LED" => {
+                    ("LED_demo", "active.json", "K A")
+                }
+                _ if field("YACS_Model").is_none() && symbol == "D" => {
+                    ("D_demo", "analog.json", "K A")
+                }
+                _ => bail!("{sheet} {id}: unknown YACS_Model {model}"),
+            };
+            let order = field("YACS_Pins").unwrap_or(default);
+            ensure!(
+                !order.is_empty(),
+                "{sheet} {id}: YACS_Pins must specify pin names in physical order"
+            );
+            let mut pins = json!({});
+            for (i, key) in order.split_whitespace().enumerate() {
+                ensure!(
+                    pins.get(key).is_none(),
+                    "{sheet} {id}: duplicate terminal {key}"
+                );
+                pins[key] = json!(pin(&(i + 1).to_string())?);
+            }
+            ensure!(
+                pins.as_object().is_some_and(|p| p.len() == count),
+                "{sheet} {id}: check YACS_Pins"
+            );
+            let source: Value = serde_json::from_str(builtin(library)?)?;
+            let expected = &source["models"][name]["pins"];
+            ensure!(
+                crate::input::list(expected).count() == count
+                    && crate::input::list(expected).all(|p| pins.get(text(p)).is_some()),
+                "{sheet} {id}: expected {expected}"
+            );
+            libraries.insert(library);
+            json!({"id":id,"model":name,"pins":pins})
         } else {
             let (kind, unit) = match id.chars().next() {
                 Some('R') => ("resistor", "Ohm"),
@@ -131,10 +193,7 @@ pub fn from_xml(data: &str) -> Result<Value> {
                 Some('I') => ("current_source", "A"),
                 _ => bail!("{sheet} {id}: missing model mapping for {value}"),
             };
-            ensure!(
-                links.keys().filter(|(k, _)| *k == id).count() == 2,
-                "{sheet} {id}: expected two pins"
-            );
+            ensure!(count == 2, "{sheet} {id}: expected two pins");
             let mut device = json!({"id":id,"kind":kind,"pins":{"p":pin("1")?,"n":pin("2")?}});
             let q = quantity(value, unit).with_context(|| format!("{sheet} {id}"))?;
             if kind.ends_with("source") {
@@ -148,11 +207,10 @@ pub fn from_xml(data: &str) -> Result<Value> {
     }
     ensure!(original.contains_key("0"), "no GND or 0 net");
     parts.sort_by_key(|p| text(&p["id"]).to_string());
-    let libraries = if packages {
-        vec!["families.json", "digital.toml", "packages.toml"]
-    } else {
-        vec![]
-    };
+    ensure!(
+        links.keys().all(|(id, _)| seen.contains(id)),
+        "net references an unknown component"
+    );
     let circuit = json!({"schema_version":1,"ground":"0","components":parts,"libraries":libraries});
     validate_schema("circuit", &circuit)?;
     Ok(circuit)
@@ -202,6 +260,17 @@ pub fn changes(old: &Value, new: &Value) -> Vec<String> {
         })
         .collect()
 }
+/// Allow only the packaged libraries when importing schematic fields.
+fn builtin(name: &str) -> Result<&'static str> {
+    Ok(match name {
+        "families.json" => include_str!("../examples/models/families.json"),
+        "packages.toml" => include_str!("../examples/models/packages.toml"),
+        "digital.toml" => include_str!("../examples/models/digital.toml"),
+        "analog.json" => include_str!("../examples/models/analog.json"),
+        "active.json" => include_str!("../examples/models/active.json"),
+        _ => bail!("unknown bundled library {name}"),
+    })
+}
 /// Save an imported project in a fresh directory, preserving any existing project.
 pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
     fs::create_dir_all(dir)?;
@@ -219,24 +288,13 @@ pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
     }
     ensure!(!nets.is_empty(), "no observable nets");
     let job = json!({"schema_version":1,"circuit":"circuit.json","analysis":{"initial":"operating_point","kind":"transient","method":"backward_euler","stop":"1 ms","max_step":"10 us"},"output":{"format":"csv","sampling":"adaptive","analog":nets,"digital":[]}});
-    if circuit["libraries"] != json!([]) {
-        for (name, data) in [
-            (
-                "families.json",
-                include_str!("../examples/models/families.json"),
-            ),
-            (
-                "packages.toml",
-                include_str!("../examples/models/packages.toml"),
-            ),
-            (
-                "digital.toml",
-                include_str!("../examples/models/digital.toml"),
-            ),
-        ] {
-            fs::write(dir.join(name), data)?
-        }
+    for name in crate::input::list(&circuit["libraries"]).map(text) {
+        fs::write(dir.join(name), builtin(name)?)?;
     }
+    fs::write(
+        dir.join("kicad-base.json"),
+        serde_json::to_vec_pretty(circuit)?,
+    )?;
     fs::write(
         dir.join("circuit.json"),
         serde_json::to_vec_pretty(circuit)?,
@@ -252,6 +310,14 @@ pub fn refresh(source: &Path, project: &Path) -> Result<Vec<String>> {
     let path = project.join("circuit.json");
     let original = crate::input::read(&path, "circuit")?;
     let mut new = import(source)?;
+    let base_path = project.join("kicad-base.json");
+    let base = if base_path.exists() {
+        crate::input::read(&base_path, "circuit")?
+    } else {
+        original.clone()
+    };
+    let raw = new.clone();
+    merge_settings(&base, &original, &mut new)?;
     let changed = changes(&original, &new);
     let mut libs = original["libraries"]
         .as_array()
@@ -282,6 +348,41 @@ pub fn refresh(source: &Path, project: &Path) -> Result<Vec<String>> {
     }
     let mut tmp = tempfile::NamedTempFile::new_in(project)?;
     serde_json::to_writer_pretty(tmp.as_file_mut(), &new)?;
+    let mut preview = sim;
+    preview["circuit"] = json!(tmp.path().canonicalize()?);
+    let job = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
+    crate::check(&job)?;
     tmp.persist(path)?;
+    let mut snapshot = tempfile::NamedTempFile::new_in(project)?;
+    serde_json::to_writer_pretty(snapshot.as_file_mut(), &raw)?;
+    snapshot.persist(base_path)?;
     Ok(changed)
+}
+
+/// Merge local analysis overrides against the last unedited KiCad conversion.
+fn merge_settings(base: &Value, local: &Value, new: &mut Value) -> Result<()> {
+    for part in new["components"].as_array_mut().context("missing parts")? {
+        let id = text(&part["id"]).to_owned();
+        let Some(old) = crate::input::list(&base["components"]).find(|p| p["id"] == id) else {
+            continue;
+        };
+        let Some(edited) = crate::input::list(&local["components"]).find(|p| p["id"] == id) else {
+            continue;
+        };
+        for key in ["model", "waveform", "initial_voltage", "value"] {
+            if edited[key] == old[key] {
+                continue;
+            }
+            ensure!(
+                old["kind"] == part["kind"] && (part[key] == old[key] || part[key] == edited[key]),
+                "{id}.{key}: conflicting changes in schematic and project"
+            );
+            if let Some(value) = edited.get(key) {
+                part[key] = value.clone();
+            } else if let Some(obj) = part.as_object_mut() {
+                obj.remove(key);
+            }
+        }
+    }
+    validate_schema("circuit", new)
 }
