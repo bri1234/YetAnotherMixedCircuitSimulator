@@ -6,7 +6,7 @@ YetAnotherCircuitSim soll gemischte Schaltungen aus TTL- und CMOS-ICs, analogen 
 
 Der Rechenkern entsteht in **Rust**. Ein erster Prototyp soll zeigen, ob kontrollierte Kennlinien, eine implizite Integration und ereignisgesteuerte Logik die bisherigen Konvergenzprobleme verringern. Die Überlegenheit gegenüber ngspice ist eine zu prüfende Hypothese. Die folgenden Meilensteine und Grenzwerte sind Vorschläge, keine bereits erzielten Ergebnisse.
 
-**Lesehilfe.** Abschnitt 3.2 beschreibt die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
+**Lesehilfe.** Abschnitt 2 beschreibt die Desktop-Oberfläche. Abschnitt 3.2 erläutert die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
 
 ### Spezifikationen und Beispiele
 
@@ -36,7 +36,7 @@ Der erste vollständige Demonstrator ist ein **TTL-Zähler mit RC-Reset und eine
 
 **Dauerhafte Architekturentscheidung.** Digitale ICs werden direkt aus Datenblattfunktionen, Zustandsregeln und wiederverwendbaren Funktionsblöcken beschrieben. Der eigene Modellcompiler verarbeitet diese Beschreibungen. Alle für die digitale Simulation benötigten Funktionen laufen im Rust-Kern.
 
-Für die erste Version bleiben eine grafische Oberfläche, vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene außerhalb des Umfangs.
+Die erste Version des Rechenkerns läuft eigenständig über die CLI. Die Desktop-Oberfläche entsteht in drei eigenen Meilensteinen. Vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene bleiben außerhalb des ersten Umfangs.
 
 ## 2. Aufbau des Simulators
 
@@ -86,6 +86,53 @@ Für den eigenen Rechenkern gilt zunächst `#![forbid(unsafe_code)]`. Eine siche
 
 Die Simulation verwendet `f64` und intern SI-Einheiten. Unveränderliche Kennlinien werden gemeinsam genutzt. Zustände, zuletzt benutzte Spline-Abschnitte und Zeitverläufe gehören zur jeweiligen Instanz. Gleichartige Bauteile liegen gruppiert in Arrays. Der Compiler berechnet die Positionen ihrer Matrixeinträge vor. Änderungen an Werten dürfen keine veraltete numerische Faktorisierung weiterverwenden.
 
+### Desktop-Oberfläche mit Rust und egui
+
+Eine eigene Desktop-Anwendung im Cargo-Workspace verwendet **Rust und egui**. Sie greift wie die CLI auf die Simulatorbibliothek zu. Der Rechenkern hat keine Abhängigkeit von der Oberfläche. Die Anwendung kann gespeicherte Ergebnisse auch ohne installierte Modellbibliothek oder erneute Simulation öffnen.
+
+~~~text
+┌───────────────────────────────────────────────────────────────┐
+│ Projekt öffnen      Start   Pause   Fortsetzen   Abbrechen    │
+├──────────────────┬────────────────────────────────────────────┤
+│ Schaltung        │ Analoge Kurven      V(clk)     V(out_n)    │
+│ Auftrag          ├────────────────────────────────────────────┤
+│ Modelle          │ Digitale Spuren     U1A.Y      Q[7:0]      │
+│ Messsignale      ├────────────────────────────────────────────┤
+│                  │ Gemeinsame Zeitachse und Messcursor A/B    │
+├──────────────────┴────────────────────────────────────────────┤
+│ Meldungen    Konvergenz    Statistik    Protokoll             │
+├───────────────────────────────────────────────────────────────┤
+│ Laufstatus    simulierte Zeit / Endzeit    letzter Zeitschritt│
+└───────────────────────────────────────────────────────────────┘
+~~~
+
+#### G1 – Signalansicht (Waveform Viewer)
+
+Der Anwender öffnet einen [Ergebnisordner](OUTPUT_FORMAT.md), wählt links Signale aus und ordnet sie als Kurven oder digitale Spuren an. Ein gemeinsamer Zeitbereich hält alle Spuren beim Zoomen und Verschieben synchron. Beim [belasteten CMOS-Inverter](examples/mixed/simulation.json) lässt sich so die interne Umschaltung von `U1A.Y` mit dem Spannungsverlauf an `V(out_n)` vergleichen.
+
+- **Messen.** Zwei verschiebbare Cursor zeigen die Werte an A und B, die Zeitdifferenz und je nach Kanal ΔU oder ΔI. Für einen von null verschiedenen Abstand zeigt die Oberfläche zusätzlich den Kehrwert des absoluten Abstands. Er entspricht der Frequenz, wenn die Cursor genau eine Periode markieren. Abgeleitete Kurven wie `V(in) - V(out)` werden aus vorhandenen Kanälen gleicher Einheit berechnet.
+- **Digitalwerte.** Digitale Spuren halten ihren Wert bis zum nächsten Ereignis. Busse lassen sich binär, hexadezimal oder dezimal anzeigen. Bei unbekannten oder hochohmigen Bits bleibt das Bitmuster mit `X` und `Z` sichtbar. Gleichzeitige Ereignisse lassen sich nach Ereignisrunde auflösen.
+- **Große Messreihen.** Bei Millionen von Messpunkten ermittelt die Ansicht pro sichtbarer Pixelspalte den ersten und letzten Wert sowie Minimum und Maximum in zeitlicher Reihenfolge. Kurze gespeicherte Spitzen bleiben sichtbar. Eng benachbarte digitale Wechsel erhalten eine Aktivitätsmarkierung. Beim Hineinzoomen und für Messungen nutzt die Ansicht die gespeicherten Einzelwerte. Die Verdichtung betrifft nur die Darstellung.
+- **Unvollständige Läufe.** Status und letzter bestätigter Zeitpunkt sind stets sichtbar. Die Ansicht zeigt nur vollständig geschriebene Daten und kennzeichnet interpolierte Cursorwerte. Sie interpoliert weder über Sprünge noch über das Ende eines abgebrochenen Laufs hinaus.
+
+#### G2 – Simulationssteuerung und Live-Diagnose
+
+Die Oberfläche lädt Schaltung und Auftrag, prüft die Eingabe mit denselben Regeln wie die CLI und lässt Zeitgrenzen, Toleranzen, Verfahren und Messkanäle bearbeiten. Beim Start erhält der Rechenkern eine feste Kopie des Auftrags. Änderungen während des Laufs gelten für den nächsten Start.
+
+Ein eigener Arbeitsthread führt die Simulation aus. Start, Pause, Fortsetzen und Abbruch erfolgen über Steuerbefehle. Eine Pause wird an einer konsistenten Schritt- oder Ereignisgrenze bestätigt und bewahrt die Integrationshistorie sowie vorgemerkte Ereignisse. Beim Abbruch bleibt der letzte gültige Zustand auswertbar. Der Pausenzustand gehört zur laufenden Sitzung. Das Dateiformat der Version 1 führt den Lauf bis zum Abschluss weiter als `running`.
+
+Die Live-Ansicht übernimmt Messwerte blockweise. Bei langsamer Anzeige darf sie Bildschirmaktualisierungen zusammenfassen. Die gespeicherten Ergebnisse bleiben vollständig. Die Statusleiste zeigt die simulierte Zeit, ihren Anteil an der Endzeit und die letzte akzeptierte Schrittweite.
+
+**Fehlersuche.** Auf derselben Zeitachse erscheinen die versuchte Schrittweite, Newton-Iterationen und verworfene Versuche. Ein Klick auf eine Meldung markiert den betroffenen Zeitpunkt, die bekannten Netze und Bauteile. Liegt der Fehlversuch hinter dem letzten gültigen Punkt, bleiben beide Zeitpunkte unterscheidbar. Für diese Verlaufskurven liefert der Solver während der Sitzung pro Versuch Startzeit, Zielzeit, Iterationszahl, Annahme oder Ablehnung und gegebenenfalls den Grund. Die Summen in `statistics.json` reichen dafür nicht aus. Beim erneuten Öffnen zeigt G1 nur die tatsächlich gespeicherten Messwerte, Meldungen und Statistiken.
+
+#### G3 – Modelleditor
+
+Der Editor öffnet [JSON- und TOML-Bibliotheken](MODEL_FORMAT.md). Für eine Kennlinie zeigt er die Stützpunkte, den interpolierten Verlauf und die erste Ableitung mit Einheiten an. Bei einer Diode lassen sich Strom und differentieller Leitwert nebeneinander prüfen. Der Anwender verschiebt Punkte oder gibt Werte direkt ein. Der Modellcompiler prüft nach jeder Änderung Einheiten, Reihenfolge, Monotonie und die jeweils geforderten physikalischen Bedingungen.
+
+Änderungen bleiben bis zum Speichern in einer Arbeitskopie und können rückgängig gemacht werden. Fehler verweisen auf die betroffene Tabellenzeile oder den Pin. Erst ein gültiges Modell darf die aktive Bibliotheksdatei ersetzen. Ein laufender Auftrag behält seine bisherige Modellversion.
+
+Für die Schaltungseingabe bleiben die beschriebenen Netzlisten maßgeblich. Als spätere grafische Eingabe hat eine KiCad-Anbindung Vorrang vor einem eigenen Schaltplaneditor.
+
 ### Verbindliche Entwicklungsregeln
 
 1. **Gut strukturierter Code.** Module haben klar abgegrenzte Aufgaben und kleine Schnittstellen. Einlesen, Modellübersetzung, Berechnung und Ausgabe bleiben getrennt. Zusammengehörige Daten und ihre Prüfungen liegen beieinander.
@@ -93,7 +140,7 @@ Die Simulation verwendet `f64` und intern SI-Einheiten. Unveränderliche Kennlin
 3. **Englische Kommentare.** Sämtliche Kommentare im Quellcode, Dokumentationskommentare und Docstrings werden auf Englisch verfasst. Das gilt auch für Tests und Hilfsskripte. Die Projektdokumentation bleibt deutsch.
 4. **Alle Funktionen und Strukturen dokumentieren.** Jede Funktion, Methode und Datenstruktur einschließlich privater Hilfsfunktionen, Structs und Enums erhält unmittelbar an der Definition einen englischen Dokumentationskommentar. Er erläutert Zweck und bei Bedarf Einheiten, Invarianten, Seiteneffekte und Fehlerfälle. In Rust verwenden wir `///`, in Python Docstrings.
 5. **Für Menschen lesbarer Quellcode.** Aussagekräftige Namen, überschaubare Funktionen, explizite Einheiten und nachvollziehbare Zwischenergebnisse machen den Rechenweg prüfbar. Numerische Sonderfälle werden begründet. Für Rust gehören `cargo fmt --check`, `cargo clippy --all-targets` und `cargo test` zur Abnahme, sobald der Workspace existiert.
-6. **Lokales Git-Repository und Meilenstein-Commits.** Die Projektwurzel ist ein lokales Git-Repository. Nach jedem bestandenen Meilenstein M0 bis M7 wird der geprüfte Stand in einem eigenen Commit mit englischer Commit-Nachricht gesichert. Die Nachricht benennt den Meilenstein und das erreichte Ergebnis, beispielsweise `M1: Implement and verify adaptive RC transients`. Vor dem Commit prüfen wir die Änderungen, die zugehörigen Tests, Kommentare und Dokumentation. Ein Zwischenstand gilt nicht als abgeschlossener Meilenstein. Bei paralleler Umsetzung erhält jeder Meilenstein einen getrennten Commit.
+6. **Lokales Git-Repository und Meilenstein-Commits.** Die Projektwurzel ist ein lokales Git-Repository. Nach jedem bestandenen Meilenstein der Reihen M0 bis M7 und G1 bis G3 wird der geprüfte Stand in einem eigenen Commit mit englischer Commit-Nachricht gesichert. Die Nachricht benennt den Meilenstein und das erreichte Ergebnis, beispielsweise `M1: Implement and verify adaptive RC transients`. Vor dem Commit prüfen wir die Änderungen, die zugehörigen Tests, Kommentare und Dokumentation. Ein Zwischenstand gilt nicht als abgeschlossener Meilenstein. Bei paralleler Umsetzung erhält jeder Meilenstein einen getrennten Commit.
 
 ## 3. Elektrische und digitale Modelle
 
@@ -683,6 +730,16 @@ Die Reihenfolge priorisiert die größten technischen Risiken. Die Abnahmekriter
 
 **Abhängigkeiten.** Nach M0 kann M3 unabhängig von M1 und M2 entstehen. M4 verbindet beide Zweige. M5 ist die erste nutzbare Version für die angestrebte Schaltungsklasse. M6 und M7 bauen auf M5 auf und können unabhängig voneinander bearbeitet werden.
 
+### Meilensteine der Desktop-Oberfläche
+
+Die G-Reihe kann unabhängig von der weiteren Solveroptimierung voranschreiten. G1 beginnt mit den vorhandenen Musterdateien. Für G2 und G3 sind jeweils die im Test verwendeten Kernfunktionen erforderlich.
+
+| Meilenstein | Grundlage | Abnahmetest |
+|---|---|---|
+| **G1 – Signalansicht** | [Spannungsteiler](examples/divider/results/), [NAND](examples/digital/results/) und synthetische Messreihen | Die Cursor zeigen 2,5 V am Teiler und 1 ns Verzögerung zwischen der steigenden Flanke von `a` und der fallenden Flanke von `y`. Eine einzelne Spitze unter einer Million Stützstellen bleibt in der Gesamtansicht sichtbar. |
+| **G2 – Simulationssteuerung** | G1, analoge Läufe ab M1, Diagnose ab M2, gemischter Test ab M4 | Ein pausierter und fortgesetzter Lauf liefert dieselbe Ereignisfolge und dieselben Messwerte innerhalb der Toleranzen wie ein ununterbrochener Lauf. Bei erzwungenem Abbruch bleibt die letzte gültige Kurve sichtbar. Die Diagnose springt zum Fehlversuch. |
+| **G3 – Modelleditor** | Modellprüfung und Spline-Auswertung aus M2, Bibliothekseinleser aus M3 | Die Beispiel-Diode zeigt Strom und Steigung. Eine doppelte Stützspannung wird mit Zeilenangabe abgelehnt. Nach Korrektur, Speichern und erneutem Laden stimmen Kennlinie und Ableitung überein. |
+
 ### Prüfwerte für die ersten Meilensteine
 
 | Versuch | Referenz und vorgeschlagene Grenze |
@@ -727,7 +784,7 @@ Für den Vergleich werden dieselben Anregungen, Lasten, Startbedingungen, Messpu
 
 Pro Fall erfassen wir Endzeit, Laufzeit, akzeptierte und verworfene Schritte, Newton-Iterationen, kleinste Schrittweite, Signalfehler und Flankenzeiten. Wir wiederholen kritische Fälle mit engeren Toleranzen und kleinerer maximaler Schrittweite. Die bisherigen Problemschaltungen des Anwenders liegen noch nicht als Testfälle vor. Bis dahin bleibt die Aussage zur Robustheit auf die synthetischen Beispiele beschränkt.
 
-Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber keinen messbaren Vorteil bringt, prüfen wir die Wiederverwendung der Modellbibliothek mit ngspice/XSPICE oder eine Anbindung an SUNDIALS IDA. Multirate-Verfahren, Parallelisierung, IBIS-Import, KiCad-Anbindung und GUI folgen erst bei nachgewiesenem Bedarf.
+Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber keinen messbaren Vorteil bringt, prüfen wir die Wiederverwendung der Modellbibliothek mit ngspice/XSPICE oder eine Anbindung an SUNDIALS IDA. Multirate-Verfahren, Parallelisierung, IBIS-Import und KiCad-Anbindung folgen erst bei nachgewiesenem Bedarf.
 
 ## 6. Erster Arbeitsabschnitt
 
