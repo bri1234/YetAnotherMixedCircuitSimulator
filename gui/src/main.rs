@@ -1,0 +1,104 @@
+//! Desktop front end.
+#![forbid(unsafe_code)]
+mod data;
+mod view;
+use data::Data;
+use eframe::egui::*;
+use std::path::Path;
+use view::{View, si};
+use yacs::input::text;
+/// State belonging to the active desktop window.
+#[derive(Default)]
+struct App {
+    data: Data,
+    view: View,
+    message: String,
+}
+impl App {
+    /// Replace the current selection only after a successful read.
+    fn open(&mut self, path: &Path) {
+        match Data::open(path) {
+            Ok(d) => {
+                self.data = d;
+                self.view = View::default();
+                self.view.fit(&self.data);
+                self.message.clear();
+            }
+            Err(e) => self.message = format!("{e:#}"),
+        }
+    }
+    /// Display the navigation bar, status and signal workspace.
+    fn show(&mut self, ctx: &Context) {
+        TopBottomPanel::top("tools").show(ctx, |ui| {
+            ui.add_space(6.);
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(RichText::new("YACS").color(Color32::from_rgb(91, 224, 182)));
+                ui.separator();
+                if ui.button("Ergebnis öffnen…").clicked()
+                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.open(&path);
+                }
+                if ui.button("Neu laden").clicked() {
+                    self.open(&self.data.dir.clone());
+                }
+            });
+            ui.add_space(6.);
+        });
+        TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(text(&self.data.meta["status"]));
+                ui.monospace(si(self.data.last(), "s"));
+                ui.label(self.data.dir.display().to_string());
+            });
+            if !self.message.is_empty() {
+                ui.colored_label(Color32::LIGHT_RED, &self.message);
+            }
+        });
+        SidePanel::left("measurements")
+            .default_width(228.)
+            .show(ctx, |ui| {
+                ScrollArea::vertical().show(ui, |ui| self.view.side(ui, &mut self.data));
+            });
+        CentralPanel::default().show(ctx, |ui| self.view.show(ui, &self.data));
+    }
+}
+impl eframe::App for App {
+    /// Redraw the workspace in response to input.
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.show(ctx);
+    }
+}
+/// Start a native window using a supplied result path or the NAND fixture.
+fn main() -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([1220., 780.])
+            .with_min_inner_size([760., 500.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "YetAnotherCircuitSim",
+        opts,
+        Box::new(|cc| {
+            cc.egui_ctx.set_visuals(Visuals::dark());
+            let mut app = App::default();
+            let path = std::env::args_os()
+                .nth(1)
+                .unwrap_or_else(|| "examples/digital/results".into());
+            app.open(Path::new(&path));
+            Ok(Box::new(app))
+        }),
+    )
+}
+/// Exercise the layout and painter using an offscreen egui frame.
+#[test]
+fn render() {
+    let ctx = Context::default();
+    let mut app = App::default();
+    for dir in ["divider", "digital"] {
+        app.open(Path::new(&format!("../examples/{dir}/results")));
+        let output = ctx.run(RawInput::default(), |ctx| app.show(ctx));
+        assert!(app.message.is_empty() && output.shapes.len() > 20);
+    }
+}

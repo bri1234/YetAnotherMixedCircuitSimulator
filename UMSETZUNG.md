@@ -48,3 +48,8 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - Testmodell HC595_demo mit idealen Digitalpins, bis 64 Bit, absteigenden Ausschnitten und zwei kaskadierten ICs. Der Speicher liest den alten Schiebeinhalt. Tests decken gemeinsamen Takt, Freigabe und Zeitverletzungen ab. Die Werte sind illustrativ. Es liegt kein abgeglichenes Herstellerdatenblatt vor.
 - Zeitprüfungen überwachen ein explizites Daten-/Taktpaar je digitalem Modell. Bei Verstößen gibt es eine Warnung. Keine statistische Metastabilität. Tristate-Blöcke dienen als letzte Stufe. Keine beliebig tiefe Rekursion von Teil-ICs.
 - `cargo run -- vectors examples/models/digital.toml NAND2` erzeugt kombinatorische CSV-Testvektoren für bis zu acht einbitige Eingänge. Sequenzielle Referenzfolgen sind eigenständige Tests. Die optionale Eingabehilfe für PDF-Datenblätter bleibt offen.
+
+## G1 – Signalansicht
+
+- `cargo run -p yacs-gui` öffnet die NAND-Musterdaten. Alternativ einen Ergebnisordner als Argument angeben. Auswahl links, Cursor A/B per Klick oder Ziehen, Zoom per Mausrad, Verschieben per rechter Maustaste. Digitalwerte können nach Ereignisrunde und Basis gelesen werden.
+- Die Anzeige verdichtet nur sichtbare Werte. Die vollständigen Daten verbleiben im Arbeitsspeicher. Eine Million Stichproben mit Einzelspitze, die Beispielverzögerung 1 ns, die Teilerspannung und das Zeichnen im virtuellen egui-Kontext sind getestet. Analoge Zwischenwerte sind markiert. Nicht in den CSV-Daten erkennbare Sprünge lassen sich nicht rekonstruieren.
