@@ -1,0 +1,172 @@
+//! Streaming writer for accepted states and solver diagnostics.
+use crate::input::Job;
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+/// Counters include rejected trials but never count internal half steps as accepted.
+#[derive(Default)]
+pub struct Stats {
+    pub accepted: u64,
+    pub rejected: u64,
+    pub iterations: u64,
+    pub failures: u64,
+    pub events: u64,
+    min: Option<f64>,
+    max: Option<f64>,
+}
+impl Stats {
+    /// Record a successful outer step in seconds.
+    pub fn accept(&mut self, h: f64) {
+        self.accepted += 1;
+        self.min = Some(self.min.unwrap_or(h).min(h));
+        self.max = Some(self.max.unwrap_or(h).max(h));
+    }
+}
+/// Atomic replacement keeps the last complete status visible to readers.
+fn save(dir: &Path, name: &str, v: &Value) -> Result<()> {
+    let path = dir.join(name);
+    let temp = path.with_extension("tmp");
+    fs::write(&temp, serde_json::to_vec_pretty(v)?)?;
+    fs::rename(temp, path)?;
+    Ok(())
+}
+/// Result sink and mutable progress state for a single run.
+pub struct Output {
+    dir: PathBuf,
+    meta: Value,
+    start: Instant,
+    analog: BufWriter<File>,
+    digital: BufWriter<File>,
+    log: File,
+    pub stats: Stats,
+    pub time: Option<f64>,
+    pub diagnostics: Vec<Value>,
+    pending: usize,
+}
+impl Output {
+    /// Create the output set only in an empty directory.
+    pub fn create(job: &Job, dir: &Path) -> Result<Self> {
+        fs::create_dir_all(dir)?;
+        ensure!(
+            fs::read_dir(dir)?.next().is_none(),
+            "output folder is not empty"
+        );
+        let mut analog = BufWriter::new(File::create_new(dir.join("analog.csv"))?);
+        let mut digital = BufWriter::new(File::create_new(dir.join("digital.csv"))?);
+        write!(analog, "time_s")?;
+        for name in &job.analog {
+            write!(analog, ",{name}")?
+        }
+        writeln!(analog)?;
+        writeln!(digital, "time_s,delta,signal,value")?;
+        let mut log = File::create_new(dir.join("simulation.log"))?;
+        writeln!(log, "Started {}", job.file.display())?;
+        let o = &job.spec["output"];
+        let meta = json!({"schema_version":1,"simulator":concat!("yacs ",env!("CARGO_PKG_VERSION")),"status":"running",
+ "simulation":job.file,"circuit":job.circuit_file,"method":job.spec["analysis"]["method"],"stop_s":job.stop,
+ "last_time_s":null,"sampling":o["sampling"],"statistics":o["statistics"]!=false,"diagnostics":o["diagnostics"]!=false,
+ "analog":job.analog.iter().map(|s|json!({"signal":s,"unit":&s[..1].replace('I',"A")})).collect::<Vec<_>>(),
+ "digital":job.digital.iter().map(|s|json!({"signal":s,"width":1})).collect::<Vec<_>>()});
+        let mut out = Self {
+            dir: dir.into(),
+            meta,
+            start: Instant::now(),
+            analog,
+            digital,
+            log,
+            stats: Stats::default(),
+            time: None,
+            diagnostics: vec![],
+            pending: 0,
+        };
+        out.flush()?;
+        Ok(out)
+    }
+    /// Flush both streams before advancing the metadata watermark.
+    pub fn flush(&mut self) -> Result<()> {
+        self.analog.flush()?;
+        self.digital.flush()?;
+        self.pending = 0;
+        self.meta["last_time_s"] = json!(self.time);
+        save(&self.dir, "metadata.json", &self.meta)
+    }
+    /// Serialize an accepted analog sample in SI units.
+    pub fn sample(&mut self, t: f64, values: &[f64]) -> Result<()> {
+        if values.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            values.iter().all(|v| v.is_finite()),
+            "NONFINITE: invalid sample"
+        );
+        write!(self.analog, "{t}")?;
+        for v in values {
+            write!(self.analog, ",{v}")?
+        }
+        writeln!(self.analog)?;
+        Ok(())
+    }
+    /// Serialize an initial logic value or change.
+    pub fn event(&mut self, t: f64, delta: u64, name: &str, value: &str) -> Result<()> {
+        writeln!(self.digital, "{t},{delta},{name},{value}")?;
+        Ok(())
+    }
+    /// Advance the watermark only after processing all signals at this time.
+    pub fn commit(&mut self, t: f64) -> Result<()> {
+        self.time = Some(t);
+        self.pending += 1;
+        if self.pending >= 256 {
+            self.flush()?
+        }
+        Ok(())
+    }
+    /// Publish final status after closing the logical result streams.
+    pub fn finish(mut self, result: &Result<()>) -> Result<()> {
+        let status = match result {
+            Ok(()) => "completed",
+            Err(err) => {
+                let msg = format!("{err:#}");
+                let code = msg.split(':').next().unwrap_or("");
+                let code = if code.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
+                    code
+                } else {
+                    "SIMULATION_ERROR"
+                };
+                writeln!(self.log, "{msg}")?;
+                self.diagnostics.push(json!({"severity":"error","code":code,"time_s":self.time,"message":msg,"action":"abort","components":[],"nodes":[]}));
+                if code == "CANCELLED" {
+                    "cancelled"
+                } else {
+                    "failed"
+                }
+            }
+        };
+        self.flush()?;
+        if self.meta["statistics"] == true {
+            let s = &self.stats;
+            save(
+                &self.dir,
+                "statistics.json",
+                &json!({"schema_version":1,"status":status,"simulated_time_s":self.time,
+ "runtime_s":self.start.elapsed().as_secs_f64(),"accepted_steps":s.accepted,"rejected_steps":s.rejected,
+ "newton_iterations":s.iterations,"minimum_step_s":s.min,"maximum_step_s":s.max,"digital_events":s.events,"convergence_failures":s.failures}),
+            )?;
+        }
+        if self.meta["diagnostics"] == true {
+            save(
+                &self.dir,
+                "diagnostics.json",
+                &json!({"schema_version":1,"entries":self.diagnostics}),
+            )?;
+        }
+        writeln!(self.log, "{status} at {:?} s", self.time)?;
+        self.meta["status"] = json!(status);
+        save(&self.dir, "metadata.json", &self.meta)
+    }
+}

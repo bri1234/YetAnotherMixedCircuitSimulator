@@ -1,0 +1,48 @@
+//! CLI for checking projects and producing result directories.
+#![forbid(unsafe_code)]
+use std::{
+    path::Path,
+    process::ExitCode,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use yacs::input::Job;
+/// Validate the request, attach the interrupt flag and translate failures to exit codes.
+fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut code = 2;
+    let result = (|| -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(args.as_slice(),[cmd,_] if cmd=="check")
+                || matches!(args.as_slice(),[cmd,_,opt,_] if cmd=="run"&&opt=="--out"),
+            "Usage: yacs check JOB | yacs run JOB --out DIR"
+        );
+        let job = Job::load(Path::new(&args[1]))?;
+        if args[0] == "check" {
+            println!("OK: {}", job.circuit_file.display());
+            return Ok(());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        ctrlc::set_handler(move || flag.store(true, Ordering::Relaxed))?;
+        code = 3;
+        yacs::run(&job, Path::new(&args[3]), &cancel)?;
+        println!("Completed: {}", args[3]);
+        Ok(())
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error:#}");
+            if error.is::<std::io::Error>() {
+                code = 4
+            }
+            if error.to_string().starts_with("CANCELLED") {
+                code = 130
+            }
+            ExitCode::from(code)
+        }
+    }
+}
