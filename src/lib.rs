@@ -1,6 +1,7 @@
 //! Safe mixed-signal simulation and versioned file formats.
 #![forbid(unsafe_code)]
 pub mod analog;
+pub mod bridge;
 pub mod digital;
 pub mod input;
 pub mod logic;
@@ -24,9 +25,9 @@ pub fn run(job: &Job, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Res
         out.finish(&result)?;
         return result;
     }
-    let net = analog::Analog::compile(job)?;
+    let mut net = analog::Analog::compile(job)?;
     let mut out = output::Output::create(job, dir)?;
-    let result = transient::simulate(job, &net, &mut out, cancel);
+    let result = transient::simulate(job, &mut net, &mut out, cancel);
     out.finish(&result)?;
     result
 }

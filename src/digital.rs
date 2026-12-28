@@ -28,6 +28,7 @@ struct Gate {
 /// Scheduler state, separate from the analog solver trial state.
 #[derive(Default)]
 pub struct Digital {
+    pub silent: bool,
     drivers: Vec<Driver>,
     gates: Vec<Gate>,
     aliases: Words,
@@ -200,7 +201,7 @@ impl Digital {
             }
             self.nets = values;
             let settled = !due(self.next_time(), t);
-            if !init || settled {
+            if (!init || settled) && !self.silent {
                 for name in &job.digital {
                     let net = self.aliases.get(name).unwrap_or(name);
                     let value = self

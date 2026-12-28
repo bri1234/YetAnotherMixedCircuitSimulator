@@ -127,3 +127,79 @@ fn logic_timing() {
         "DELTA_LIMIT"
     );
 }
+/// Assert edge localization, charging and finite rise time on the CMOS fixture.
+#[test]
+fn mixed_edges() {
+    let job = project("mixed");
+    let path = execute(&job, true);
+    let changes = fs::read_to_string(path.join("digital.csv")).unwrap();
+    let times: Vec<f64> = changes
+        .lines()
+        .skip(1)
+        .map(|s| s.split(',').next().unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(times.len(), 5);
+    for (t, ns) in times.iter().zip([0., 16., 49., 96., 129.]) {
+        assert!((t * 1e9 - ns).abs() < 0.001)
+    }
+    let rows = samples(&path);
+    assert!(rows.iter().any(|r| r[2] < 0.1) && rows.iter().any(|r| r[2] > 4.9));
+}
+/// A feedback oscillator needs an explicit capacitor initial condition.
+#[test]
+fn schmitt_feedback() {
+    let mut job = project("mixed");
+    let input = &mut job.lib["families"]["CMOS_demo_5V"]["input"];
+    input["threshold"] = json!({"rising":"3 V","falling":"2 V"});
+    job.circuit["components"][1] =
+        json!({"id":"R1","kind":"resistor","value":"1 kOhm","pins":{"p":"out_n","n":"clk"}});
+    job.circuit["components"][3]["pins"]["p"] = json!("clk");
+    job.circuit["components"][3]["initial_voltage"] = json!("0 V");
+    job.spec["analysis"]["initial"] = json!("specified");
+    let path = execute(&job, true);
+    let trace = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert!(trace.lines().count() >= 5, "{trace}");
+}
+/// Released open-collector pins require a pull-up to establish a DC level.
+#[test]
+fn open_collector() {
+    let mut job = project("mixed");
+    job.stop = 1e-9;
+    let output = &mut job.lib["families"]["CMOS_demo_5V"]["output"];
+    output["kind"] = json!("open_collector");
+    output.as_object_mut().unwrap().remove("pull_up");
+    job.circuit["components"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"Rp","kind":"resistor","value":"1 kOhm","pins":{"p":"v5","n":"out_n"}}));
+    job.analog.pop();
+    assert!((samples(&execute(&job, true))[0][2] - 5.).abs() < 1e-6);
+}
+/// Exercise both driver profiles and release a tristate output under load.
+#[test]
+fn pin_profiles() {
+    let mut job = project("mixed");
+    job.stop = 1e-9;
+    let library: Value =
+        serde_json::from_str(include_str!("../examples/models/families.json")).unwrap();
+    yacs::input::validate_schema("model", &library).unwrap();
+    job.lib = library;
+    job.lib["functions"] = toml::from_str::<Value>(include_str!("../examples/models/digital.toml"))
+        .unwrap()["functions"]
+        .clone();
+    job.circuit["components"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"R","kind":"resistor","value":"1 kOhm","pins":{"p":"out_n","n":"0"}}));
+    job.circuit["components"][2]["model"] = json!("LS_NAND");
+    let low = samples(&execute(&job, true))[0][2];
+    job.circuit["components"][2]["model"] = json!("HC_NAND");
+    let high = samples(&execute(&job, true))[0][2];
+    assert!(high > low && low > 1.);
+    job.circuit["components"][2]["model"] = json!("HC_TRI");
+    let pins = &mut job.circuit["components"][2]["pins"];
+    pins.as_object_mut().unwrap().remove("B");
+    pins["OE_N"] = json!("v5");
+    let z = samples(&execute(&job, true))[0][2];
+    assert!(z.abs() < 1e-9);
+}

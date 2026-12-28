@@ -19,3 +19,7 @@ PCHIP, lineare Kennlinien, Ladungstabellen und Endtangenten sind implementiert. 
 ## M3 – Digitale Logik
 
 Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstabellen, Ausdrücke und Zähler. Die Warteschlange ist pro Treiber organisiert, die Suche nach dem nächsten Ereignis ist linear. Die erste Version optimiert für kleine Schaltungen. Noch offen sind vollständige Mehrdeutigkeitsregeln für unsichere Taktflanken, Konfliktdiagnosen für alle Treibertypen und eine vollständige Typprüfung freier Busausdrücke.
+
+## M4 – Kopplung
+
+Die beiden 5-V-Profile unter §examples/models/families.json§ sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.

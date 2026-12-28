@@ -113,7 +113,7 @@ impl Grid {
     }
 }
 /// Integrate with step doubling, respecting source boundaries and user budgets.
-pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
+pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBool) -> Result<()> {
     let lim = Limits::new(job)?;
     ensure!(
         text(&job.spec["output"]["sampling"]) != "compressed",
@@ -131,6 +131,30 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
         &lim,
         &mut out.stats,
     )?;
+    let mut digital = crate::digital::Digital::compile(job)?;
+    digital.silent = true;
+    for round in 0..lim.delta {
+        net.sense(&mut digital, &x, None);
+        digital.settle(0., true, lim.delta, job, out)?;
+        if !net.drive(0., &digital)? {
+            break;
+        }
+        ensure!(
+            round + 1 < lim.delta,
+            "DELTA_LIMIT: inconsistent mixed operating point"
+        );
+        x = net.implicit(
+            Step {
+                time: 0.,
+                h: 0.,
+                prev: &x,
+            },
+            &lim,
+            &mut out.stats,
+        )?;
+    }
+    digital.silent = false;
+    digital.settle(0., true, lim.delta, job, out)?;
     let initial = net.sample(job, &x, 0.)?;
     out.sample(0., &initial)?;
     out.commit(0.)?;
@@ -146,7 +170,10 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
             out.stats.accepted + out.stats.rejected < lim.budget,
             "BUDGET_EXCEEDED: maximum attempts"
         );
-        let end = (t + h).min(job.stop).min(net.boundary(t));
+        let end = (t + h)
+            .min(job.stop)
+            .min(net.boundary(t))
+            .min(digital.next_time());
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
         let mut solve =
@@ -155,9 +182,20 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
             let full = solve(end, h, &x)?;
             let mid = solve(t + h / 2., h / 2., &x)?;
             let fine = solve(end, h / 2., &mid)?;
-            Ok((lim.error(net, &full, &fine), fine))
+            let a = net.crossing(&digital, &x, &mid);
+            let b = net.crossing(&digital, &mid, &fine);
+            let fraction = if a < 1. {
+                a / 2.
+            } else if b < 1. {
+                0.5 + b / 2.
+            } else if net.crossing(&digital, &x, &fine) < 1. {
+                0.5
+            } else {
+                1.
+            };
+            Ok((lim.error(net, &full, &fine), fine, fraction))
         })();
-        let (error, fine) = match trial {
+        let (error, fine, fraction) = match trial {
             Ok(a) => a,
             Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
                 retries += 1;
@@ -170,6 +208,11 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
             }
             Err(err) => return Err(err),
         };
+        if fraction < 1. && h > lim.min * 2. {
+            h = (h * fraction).max(lim.min);
+            out.stats.rejected += 1;
+            continue;
+        }
         let factor = (0.9 / error.sqrt()).clamp(0.2, 2.);
         if error > 1. {
             out.stats.rejected += 1;
@@ -181,8 +224,11 @@ pub fn simulate(job: &Job, net: &Analog, out: &mut Output, cancel: &AtomicBool) 
         } else {
             retries = 0;
             out.stats.accept(h);
-            x = fine;
+            let old = std::mem::replace(&mut x, fine);
             t = end;
+            net.sense(&mut digital, &x, Some(&old));
+            digital.settle(t, false, lim.delta, job, out)?;
+            net.drive(t, &digital)?;
             grid.push(job, out, t, net.sample(job, &x, t)?)?;
         }
         h = (h * factor).clamp(lim.min, job.max_step);

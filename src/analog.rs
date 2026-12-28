@@ -10,6 +10,11 @@ use crate::{
 use anyhow::{Context, Result, bail};
 /// The extra current for a capacitor also enforces its initial voltage when specified.
 pub enum Law {
+    Driver {
+        ramp: crate::bridge::Ramp,
+        current: Curve,
+        index: usize,
+    },
     Diode {
         current: Curve,
         charge: Curve,
@@ -35,6 +40,7 @@ pub struct Branch {
 pub struct Analog {
     pub names: Vec<String>,
     pub parts: Vec<Branch>,
+    pub sensors: Vec<crate::bridge::Sensor>,
 }
 /// Immutable accepted state and time discretization for a trial.
 #[derive(Clone, Copy)]
@@ -58,11 +64,22 @@ impl Analog {
         let mut net = Self {
             names: vec![text(&job.circuit["ground"]).into()],
             parts: vec![],
+            sensors: vec![],
         };
         for c in list(&job.circuit["components"]) {
             let id = text(&c["id"]);
+            if c["kind"] == "logic_source" {
+                continue;
+            }
             if let Some(name) = c["model"].as_str() {
                 let model = &job.lib["models"][name];
+                if model["kind"] == "digital" {
+                    continue;
+                }
+                if model["kind"] == "gate" {
+                    net.gate(job, c, model)?;
+                    continue;
+                }
                 if model["kind"] == "diode" {
                     let p = net.node(text(&c["pins"]["A"]));
                     let n = net.node(text(&c["pins"]["K"]));
@@ -112,6 +129,7 @@ impl Analog {
         self.parts
             .iter()
             .filter_map(|b| match &b.law {
+                Law::Driver { ramp, .. } => ramp.boundary(t),
                 Law::Voltage(w, _) | Law::Current(w) => Some(w.at(t).1),
                 _ => None,
             })
@@ -141,6 +159,21 @@ impl Analog {
                     m.0[k][p] -= g;
                     m.0[k][n] += g;
                     m.0[k][size] = i - g * u;
+                    (0., 0., Some(k))
+                }
+                Law::Driver {
+                    ramp,
+                    current,
+                    index,
+                } => {
+                    let u = x[p] - x[n];
+                    let (i, g) = current.at(u);
+                    let weight = ramp.at(step.time);
+                    let k = *index;
+                    m.0[k][k] = 1.;
+                    m.0[k][p] -= g * weight;
+                    m.0[k][n] += g * weight;
+                    m.0[k][size] = (i - g * u) * weight;
                     (0., 0., Some(k))
                 }
                 Law::Resistance(r) => (1. / r, 0., None),
@@ -214,11 +247,25 @@ impl Analog {
         if !self
             .parts
             .iter()
-            .any(|b| matches!(b.law, Law::Diode { .. }))
+            .any(|b| matches!(b.law, Law::Diode { .. } | Law::Driver { .. }))
         {
             return self.solve(step);
         }
         let mut x = step.prev.to_vec();
+        // Seed a newly enabled DC pull-up near its rail to avoid a flat current plateau.
+        if step.h == 0. {
+            for b in &self.parts {
+                if let Law::Driver { ramp, .. } = &b.law
+                    && ramp.at(0.) > 0.
+                {
+                    if b.id.ends_with(".pull_up") {
+                        x[b.n] = x[b.p]
+                    } else {
+                        x[b.p] = x[b.n]
+                    }
+                }
+            }
+        }
         let (mut norm, mut worst) = self.residual(step, &x, lim);
         for _ in 0..lim.newton {
             stats.iterations += 1;
@@ -269,13 +316,21 @@ impl Analog {
                         .context("unknown voltage")?]);
                 }
                 let (id, pin) = key.split_once('.').context("invalid probe")?;
+                if self
+                    .parts
+                    .iter()
+                    .any(|b| b.id.starts_with(&format!("{id}.")))
+                {
+                    return self.pin_current(id, pin, x);
+                }
                 let b = self
                     .parts
                     .iter()
                     .find(|b| b.id == id)
                     .context("unknown branch")?;
                 let current = match &b.law {
-                    Law::Diode { index: k, .. }
+                    Law::Driver { index: k, .. }
+                    | Law::Diode { index: k, .. }
                     | Law::Voltage(_, k)
                     | Law::Capacitor { index: k, .. } => x[*k],
                     Law::Resistance(r) => (x[b.p] - x[b.n]) / r,
