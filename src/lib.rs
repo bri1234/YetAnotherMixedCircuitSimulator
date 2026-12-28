@@ -12,6 +12,7 @@ pub mod logic;
 pub mod matrix;
 pub mod output;
 pub mod package;
+pub mod spice;
 pub mod spline;
 mod timing;
 pub mod transient;

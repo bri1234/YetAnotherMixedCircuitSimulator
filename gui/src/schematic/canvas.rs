@@ -61,9 +61,21 @@ impl Map {
     }
     /// Lay out text once for display and mouse targeting.
     fn caption(&self, p: &Painter, c: &Caption) -> (Rect, std::sync::Arc<Galley>) {
-        let size = (c.height * self.scale * 1.25).clamp(8., 38.);
+        let size = (c.height * self.scale * 1.25).clamp(10.5, 38.);
         let g = p.layout_no_wrap(c.text.clone(), FontId::proportional(size), c.color);
-        (c.align.anchor_size(self.at(c.at), g.size()), g)
+        let mut at = self.at(c.at);
+        if c.net.is_some() {
+            if c.align.0[1] == Align::Max {
+                at.y -= 5.;
+            }
+            if c.align.0[0] == Align::Min {
+                at.x += 5.;
+            }
+            if c.align.0[0] == Align::Max {
+                at.x -= 5.;
+            }
+        }
+        (c.align.anchor_size(at, g.size()), g)
     }
 }
 /// Pointer targets have explicit semantics even when a wire and a pin coincide.
@@ -183,7 +195,8 @@ fn markers(sheet: &Sheet, map: &Map, signals: &Signals<'_>, area: Rect) -> Vec<M
     };
     for cap in &sheet.captions {
         if let Some(n) = &cap.net {
-            add(map.at(cap.at), &format!("V({n})"), None)
+            add(map.at(cap.at), &format!("V({n})"), None);
+            add(map.at(cap.at), n, None)
         }
     }
     for w in &sheet.wires {
@@ -216,14 +229,21 @@ fn tag(p: &Painter, m: Marker, signals: &Signals<'_>, used: &mut Vec<Rect>) {
     let area = p.clip_rect().shrink(4.);
     let at = m.at;
     let mut placement = None;
-    for i in 0..14 {
-        let side = if i % 2 == 0 { 13. } else { -size.x - 13. };
-        let dy = if i == 0 || i == 1 {
-            5.
-        } else if i % 4 < 2 {
-            (i / 4) as f32 * (size.y + 5.)
+    for i in 0..20 {
+        let gap = match i {
+            2 | 3 => 44.,
+            4 | 5 => 66.,
+            _ => 13.,
+        };
+        let side = if i % 2 == 0 { gap } else { -size.x - gap };
+        let dy = if (2..=5).contains(&i) {
+            -size.y / 2.
+        } else if i == 0 || i == 1 {
+            6.
+        } else if i % 4 >= 2 {
+            -((i - 2) / 4) as f32 * (size.y + 5.)
         } else {
-            -((i / 4) + 1) as f32 * (size.y + 5.)
+            ((i - 2) / 4) as f32 * (size.y + 5.)
         };
         let candidate = Rect::from_min_size(at + vec2(side, dy), size);
         if area.contains_rect(candidate) && !used.iter().any(|b| b.intersects(candidate)) {
@@ -363,7 +383,13 @@ pub(super) fn paint(
         used.push(r);
         p.galley(r.min, g, cap.color);
     }
-    for marker in markers(sheet, map, signals, area) {
+    let mut probes = markers(sheet, map, signals, area);
+    // Reserve locations for adjacent IC pin tags before placing more flexible net tags.
+    probes.sort_by_key(|m| crate::channels::domain(&m.name) == "analog");
+    for marker in &probes {
+        used.push(Rect::from_center_size(marker.at, Vec2::splat(13.)))
+    }
+    for marker in probes {
         tag(p, marker, signals, &mut used)
     }
 }

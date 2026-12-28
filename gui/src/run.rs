@@ -48,10 +48,10 @@ impl Run {
         let channels = crate::channels::Channels::discover(job.clone())?;
         self.drawing_issue.clear();
         self.drawing = match crate::schematic::Viewer::load(&job, &channels) {
-            Ok(v) => v,
+            Ok(v) => Some(v),
             Err(e) => {
                 self.drawing_issue = format!("{e:#}");
-                None
+                Some(crate::schematic::Viewer::from_netlist(&job, &channels))
             }
         };
         self.file = file;
@@ -59,7 +59,7 @@ impl Run {
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;
-        self.settings = self.drawing.is_none();
+        self.settings = false;
         self.automatic = false;
         self.paused_start = false;
         self.started = None;

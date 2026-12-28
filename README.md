@@ -24,6 +24,12 @@ Click **YACS** in the top left to return home. In **Settings**, choose a languag
 3. Under **Settings**, choose a stop time and unit. **Automatic step limit** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Advanced** to adjust the method and tolerances.
 4. Choose **Save as…** to save the job as a separate JSON file. Click **▶ Start** to run it. Use **Pause**, **Resume**, or **Cancel** to control the simulation.
 
+### Automatic schematic
+
+When you open a job without a linked KiCad drawing, YACS generates a schematic from its netlist. This also works for all eight examples and XML imports. In the **TTL counter with LED** example, click a green wire for voltage, D1 for LED current, or a counter output in **Logic** mode. Click again to remove a probe.
+
+The layout is fixed. Scroll to zoom and drag to pan. Matching net labels indicate an electrical connection even when the wires are drawn separately. A linked KiCad drawing takes precedence.
+
 ### Example jobs
 
 | Task | Example |
@@ -54,9 +60,27 @@ Choose **Models → Open library…** and select a model library.
 
 The truth table supports combinational expressions and tables with up to eight single-bit inputs. The preview includes valid unsaved changes in **Source**.
 
+## Simulate an LTspice schematic
+
+1. Choose **Import circuit…** and select an LTspice schematic (`.asc`), or drag it into the window.
+2. Select an empty project folder. YACS retains component positions, wires and net labels and draws the parts with its own symbols. No LTspice installation is required.
+3. Click a wire for voltage or a part or terminal for current, then click **▶ Start**.
+
+The [voltage divider](examples/ltspice/divider.asc) should produce 2.5 V at the output. In the [LED switch](examples/ltspice/led.asc), click D1 to trace the pulsed LED current.
+
+Open **Model mapping** to review simplified YACS semiconductor models. LTspice part numbers serve as labels. YACS never loads vendor models. The imported NPN model uses 20 pF of base-emitter capacitance for more stable switching. The importer supports single sheets and selected local `.asy` symbols. See [supported symbols and limitations](INPUT_FORMAT.md#8-ltspice-import) (in German).
+
+## Simulate a SPICE netlist
+
+1. Choose **Import circuit…** on the home screen or drag a `.cir`, `.sp`, `.spice` or `.net` file into the window. You can also use **SPICE / LTspice…** in the workspace.
+2. Select an empty project folder. YACS creates a standalone job and draws the schematic automatically. The source file stays unchanged.
+3. Adjust the probes on the schematic if needed and click **▶ Start**. Try the [RC example](examples/spice/rc.cir). The output should reach about 3.16 V after 1 ms.
+
+The importer supports transient simulations with resistors, capacitors and independent voltage and current sources (DC, PULSE, PWL, SIN). It approximates simple diode, NPN and NMOS models with static YACS models. Unsupported features such as inductors, subcircuits and external libraries produce a line-numbered error. See the [SPICE syntax guide](INPUT_FORMAT.md#7-spice-import) (in German).
+
 ## Import a KiCad schematic
 
-1. Choose **Import from KiCad…** and select a schematic (`.kicad_sch`) or an exported XML netlist.
+1. Choose **Import circuit…** and select a schematic (`.kicad_sch`) or an exported XML netlist.
 2. Select an empty project folder. The application creates a simulation job there and opens it.
 3. Click a **wire** for voltage relative to ground or a **resistor** for current. For devices with multiple terminals, click the desired pin. The arrow shows the positive current direction. Click again to remove a probe. Imported net voltages are selected initially. Choose **Clear** to start with an empty selection.
 4. Validate the job and click **▶ Start**. **Split** shows the schematic and traces together. Drag the divider to adjust the height. Move the active time cursor or choose **Play** to follow the readings on the schematic.
@@ -95,6 +119,20 @@ cargo run -- check examples/mixed/simulation.json
 cargo run -- run examples/mixed/simulation.json --out results/inverter
 cargo run -p yacs-gui -- results/inverter
 cargo run -- vectors examples/models/digital.toml NAND2
+~~~
+
+### Import and simulate an LTspice schematic
+
+~~~powershell
+cargo run -- import examples/ltspice/divider.asc --out results/lt-divider
+cargo run -- run results/lt-divider/simulation.json --out results/lt-divider/run1
+~~~
+
+### Import and simulate a SPICE netlist
+
+~~~powershell
+cargo run -- import examples/spice/rc.cir --out results/spice-rc
+cargo run -- run results/spice-rc/simulation.json --out results/spice-rc/run1
 ~~~
 
 ### Import and refresh a KiCad project

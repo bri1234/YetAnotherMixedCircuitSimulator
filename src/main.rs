@@ -31,12 +31,31 @@ fn main() -> ExitCode {
             && verb == "import"
             && option == "--out"
         {
-            return yacs::kicad::import_project(Path::new(source), Path::new(output));
+            let path = Path::new(source);
+            if yacs::spice::supports(path) {
+                let project = yacs::spice::Project::read(path)?;
+                project.save(Path::new(output))?;
+                if let Some(layout) = project.ltspice_layout() {
+                    for mapping in &layout.mappings {
+                        eprintln!("LTspice → YACS: {mapping}")
+                    }
+                } else if project.uses_approximation() {
+                    eprintln!(
+                        "SPICE import uses approximate static YACS semiconductor models at 27 °C."
+                    );
+                }
+                println!(
+                    "Imported: {}",
+                    Path::new(output).join("simulation.json").display()
+                );
+                return Ok(());
+            }
+            return yacs::kicad::import_project(path, Path::new(output));
         }
         anyhow::ensure!(
             matches!(args.as_slice(),[cmd,_] if cmd=="check")
                 || matches!(args.as_slice(),[cmd,_,opt,_] if cmd=="run"&&opt=="--out"),
-            "Usage: yacs check JOB | yacs run JOB --out DIR | yacs import SCH_OR_XML --out DIR | yacs refresh SCH_OR_XML DIR | yacs vectors LIB FUNC"
+            "Usage: yacs check JOB | yacs run JOB --out DIR | yacs import SCH_XML_SPICE_OR_ASC --out DIR | yacs refresh SCH_OR_XML DIR | yacs vectors LIB FUNC"
         );
         let job = Job::load(Path::new(&args[1]))?;
         let simulation = yacs::Simulation::prepare(&job)?;

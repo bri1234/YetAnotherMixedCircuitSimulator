@@ -36,6 +36,7 @@ enum Action {
     Job(PathBuf),
     Save,
     Import(bool),
+    Spice,
     EditorSource,
     Attach,
     ImportFile(PathBuf, bool),
@@ -108,6 +109,19 @@ impl App {
         }
         Ok(())
     }
+    fn open_spice(&mut self, project: &yacs::spice::Project, target: &Path) -> Result<()> {
+        project.save(target)?;
+        self.load_job(&target.join("simulation.json"))?;
+        if project.uses_approximation() {
+            self.message = if project.ltspice_layout().is_some() {
+                "lt_hint"
+            } else {
+                "spice_models"
+            }
+            .into();
+        }
+        Ok(())
+    }
     fn action(&mut self, a: Action) {
         if let Err(e) = self.perform(a) {
             self.message = format!("{e:#}");
@@ -177,18 +191,47 @@ impl App {
                         "no_project"
                     );
                     yacs::kicad::attach(&src, dir)?;
-                    self.run.drawing = schematic::Viewer::load(&job, &self.run.channels)?;
+                    self.run.drawing = Some(schematic::Viewer::load(&job, &self.run.channels)?);
                     self.run.drawing_issue.clear();
                     self.run.settings = false;
                     self.message.clear();
                 }
             }
-            Import(refresh) => {
+            Spice => {
+                let mut formats = yacs::spice::EXTENSIONS.to_vec();
+                formats.push("asc");
                 if let Some(path) = dialog()
+                    .add_filter("SPICE / LTspice", &formats)
+                    .add_filter("LTspice", &["asc"])
+                    .add_filter("SPICE", yacs::spice::EXTENSIONS)
+                    .pick_file()
+                {
+                    self.perform(ImportFile(path, false))?;
+                }
+            }
+            Import(refresh) => {
+                let mut picker = dialog();
+                if !refresh && self.page == Page::Home {
+                    let mut extensions = vec!["kicad_sch", "xml", "asc"];
+                    extensions.extend_from_slice(yacs::spice::EXTENSIONS);
+                    picker = picker
+                        .add_filter("KiCad / SPICE / LTspice", &extensions)
+                        .add_filter("LTspice", &["asc"])
+                        .add_filter("SPICE", yacs::spice::EXTENSIONS);
+                }
+                if let Some(path) = picker
                     .add_filter("KiCad", &["kicad_sch", "xml"])
                     .pick_file()
                 {
                     self.perform(ImportFile(path, refresh))?;
+                }
+            }
+            ImportFile(path, false) if yacs::spice::supports(&path) => {
+                let project = yacs::spice::Project::read(&path)?;
+                if self.can_replace()
+                    && let Some(target) = dialog().set_title(l.t("project_folder")).pick_folder()
+                {
+                    self.open_spice(&project, &target)?;
                 }
             }
             ImportFile(path, refresh) => {
@@ -266,6 +309,7 @@ impl App {
                     .to_string_lossy()
                     .to_lowercase();
                 let action = match ext.as_str() {
+                    _ if yacs::spice::supports(&file) => ImportFile(file, false),
                     "xml" | "kicad_sch" => ImportFile(file, false),
                     "toml" => Library(file),
                     "json" if file.ends_with("metadata.json") => {

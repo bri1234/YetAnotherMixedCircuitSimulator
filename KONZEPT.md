@@ -76,7 +76,7 @@ Der gespeicherte KiCad-Schaltplan ist die maßgebliche Quelle für Bauteile und 
 4. **Prüfen und simulieren.** Der Import erzeugt eine Schaltungsbeschreibung gemäß [INPUT_FORMAT.md](INPUT_FORMAT.md). Der separate Auftrag `simulation.json` legt Analyse und Messsignale fest. Die vorhandenen JSON-Schaltungen bleiben als reproduzierbare Testfälle und für automatisierte Läufe nutzbar.
 5. **Änderungen übernehmen.** Nach einer Änderung in KiCad speichert der Anwender den Schaltplan und aktualisiert den Import. Bei einer extern exportierten Netzliste muss diese zuvor neu erzeugt werden. Der Simulator zeigt hinzugefügte, entfernte und geänderte Bauteile und Netze an. Eindeutige Zuordnungen bleiben erhalten. Ungültige Modell- oder Messverweise müssen vor dem nächsten Lauf geklärt werden.
 
-Für die interaktive Ansicht liest der Simulator die Geometrie und die eingebetteten Symbole direkt aus den `.kicad_sch`-Dateien. Die KiCad-Netzliste bleibt maßgeblich für die elektrischen Verbindungen. Blattinstanz, Symbolreferenz und Pinnummer verbinden die Zeichnung mit den Messgrößen. Bei einem reinen XML-Import bleibt die Messliste verfügbar. Für die grafische Ansicht kann der Anwender den zugehörigen Schaltplan öffnen.
+Für die interaktive Ansicht liest der Simulator die Geometrie und die eingebetteten Symbole direkt aus den `.kicad_sch`-Dateien. Die KiCad-Netzliste bleibt maßgeblich für die elektrischen Verbindungen. Blattinstanz, Symbolreferenz und Pinnummer verbinden die Zeichnung mit den Messgrößen. Bei einem reinen XML-Import wird die Ansicht automatisch aus der Netzliste erzeugt. Eine nachträglich verknüpfte KiCad-Zeichnung hat Vorrang.
 
 ### Aufteilung der Netze
 
@@ -162,6 +162,10 @@ Ein **eigener Vektor-Renderer in Rust und egui** zeichnet den Schaltplan aus ein
 Die Standardansicht orientiert sich am hellen KiCad-Farbschema mit grünen Leitungen und Verbindungspunkten, dunkelroten Symbolkonturen und Anschlüssen, hellgelben Symbolfüllungen und gut lesbaren Beschriftungen. Entscheidend sind korrekte Anschlusspositionen, eindeutig erkennbare Verbindungen und lesbare Texte. Eine pixelgenaue Übereinstimmung mit KiCad ist kein Abnahmekriterium.
 
 Schaltplan und Zeitdiagramme erscheinen standardmäßig übereinander mit verschiebbarem Trenner. Beide Ansichten lassen sich einzeln vergrößern. Ein Klick auf eine Leitung wählt die Netzspannung oder das verfügbare Digitalsignal, ein Klick auf ein Bauteil oder einen Anschluss den zugehörigen Strom. Pfeile zeigen die positive Stromrichtung. Messspitzen und Kurven verwenden dieselbe Farbe und Beschriftung. Die optionale Einfärbung nach Messwerten lässt sich jederzeit auf die KiCad-Farben zurücksetzen.
+
+#### Automatische Ansicht für Netzlisten
+
+Bei YACS-Aufträgen ohne verknüpfte Zeichnung ermittelt die Oberfläche aus den Anschlussrichtungen den Signalfluss. Quellen, Logik und Lasten werden in Spalten angeordnet. Versorgungsanschlüsse, Masse und vertikale Lastzweige werden getrennt behandelt. Leitungen verlaufen rechtwinklig. Bei Platzkonflikten verbinden gleichnamige Netzbeschriftungen die Leitungsenden. Der Simulator verwendet dieselben Messkanäle wie bei der KiCad-Ansicht. Die Anordnung wird beim Laden im Speicher berechnet und lässt sich nicht von Hand bearbeiten.
 
 ### Verbindliche Entwicklungsregeln
 
@@ -771,6 +775,10 @@ Die folgenden Abnahmetests werden für KiCad 10 und KiCad 11 getrennt durchgefü
 | Spannungsteiler in KiCad | Der automatisch geöffnete Schaltplan und die separat exportierte XML-Netzliste ergeben dieselbe Pin-Netz-Zuordnung. Am Mittelpunkt liegen wie im [Referenzfall](examples/divider/simulation.json) 2,5 V an. |
 | Hierarchischer Schaltplan mit 74HC00 | Lokale Netze mit gleichem Namen bleiben getrennt. Vier Gatter und die Versorgung gehören zu einem Gehäuse. |
 | Erneuter Import | Eine geänderte Widerstandsangabe wird übernommen. Ein entfernter Messknoten wird vor dem Start gemeldet. Schaltplan und gespeicherter Analyseauftrag bleiben unverändert. |
+
+### LTspice und SPICE
+
+Bei der [Übernahme von LTspice-Schaltplänen](INPUT_FORMAT.md#8-ltspice-import) haben robuste Zeitintegration und nachvollziehbare Modellannahmen Vorrang vor herstellerspezifischen Details. Der Import bewahrt die Verdrahtung, zeigt die Modellzuordnung an und meldet nicht unterstützte elektrische Angaben. Die Ergebnisansicht verwendet die gespeicherte Anordnung. Bei [reinen SPICE-Netzlisten](INPUT_FORMAT.md#7-spice-import) erzeugt YACS die Zeichnung automatisch.
 
 ### Meilensteine der Desktop-Oberfläche
 

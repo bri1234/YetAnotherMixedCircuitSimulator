@@ -173,7 +173,7 @@ pub fn glyph(ui: &mut Ui, name: &str) {
                 }
             }
         }
-        "import" => {
+        "import_any" => {
             p.rect_stroke(r.shrink(9.), 2, st, StrokeKind::Middle);
             for f in [-3., 3.] {
                 for s in [-1., 1.] {

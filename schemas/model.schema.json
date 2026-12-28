@@ -48,6 +48,7 @@
             "pins": {"const":["C","B","E"]},
             "source": {"type":"string","minLength":1},
             "junction": {"$ref":"#/$defs/iv"},
+            "base_emitter_capacitance": {"type":"string","pattern":"^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?F$"},
             "alpha_f": {"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},
             "alpha_r": {"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1}
           },

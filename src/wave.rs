@@ -6,6 +6,14 @@ use serde_json::Value;
 pub enum Wave {
     Constant(f64),
     Linear(Vec<(f64, f64)>),
+    Sine {
+        offset: f64,
+        amplitude: f64,
+        frequency: f64,
+        delay: f64,
+        damping: f64,
+        phase: f64,
+    },
     Pulse {
         low: f64,
         high: f64,
@@ -36,7 +44,7 @@ pub fn points(v: &Value, x: &str, y: &str) -> Result<Vec<(f64, f64)>> {
     Ok(rows)
 }
 impl Wave {
-    /// Validate and compile a DC, piecewise linear or pulse source.
+    /// Validate and compile a DC, sine, piecewise linear or pulse source.
     pub fn parse(w: &Value, unit: &str) -> Result<Self> {
         Ok(match text(&w["kind"]) {
             "dc" => Self::Constant(si(&w["value"], unit)?),
@@ -44,6 +52,26 @@ impl Wave {
                 let p = points(w, "s", unit)?;
                 ensure!(p[0].0 == 0., "first point must be at zero");
                 Self::Linear(p)
+            }
+            "sine" => {
+                let frequency = w["frequency_hz"].as_f64().context("missing frequency")?;
+                let damping = w["damping"].as_f64().context("missing damping")?;
+                let delay = si(&w["delay"], "s")?;
+                ensure!(
+                    frequency > 0. && delay >= 0. && damping >= 0.,
+                    "invalid sine frequency, delay or damping"
+                );
+                Self::Sine {
+                    offset: si(&w["offset"], unit)?,
+                    amplitude: si(&w["amplitude"], unit)?,
+                    frequency,
+                    delay,
+                    damping,
+                    phase: w["phase_deg"]
+                        .as_f64()
+                        .context("missing phase")?
+                        .to_radians(),
+                }
             }
             "pulse" => {
                 let rise = positive(&w["rise"], "s")?;
@@ -68,6 +96,27 @@ impl Wave {
     pub fn at(&self, t: f64) -> (f64, f64) {
         match *self {
             Self::Constant(v) => (v, f64::INFINITY),
+            Self::Sine {
+                offset,
+                amplitude,
+                frequency,
+                delay,
+                damping,
+                phase,
+            } => {
+                let elapsed = (t - delay).max(0.);
+                let angle = std::f64::consts::TAU * (frequency * elapsed).fract() + phase;
+                // Resistive networks have no local integration error to limit the step.
+                let next = if t < delay {
+                    delay
+                } else {
+                    t + 1. / (64. * frequency)
+                };
+                (
+                    offset + amplitude * (-damping * elapsed).exp() * angle.sin(),
+                    next,
+                )
+            }
             Self::Linear(ref p) => {
                 let k = p.partition_point(|(x, _)| *x <= t);
                 let &(a, b) = &p[k.saturating_sub(1)];

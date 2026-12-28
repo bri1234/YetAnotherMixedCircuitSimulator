@@ -218,25 +218,28 @@ mod tests {
                 .collect::<BTreeMap<_, _>>()
         };
         frame(vec![]);
-        let labels = frame(vec![]);
+        let initial = frame(vec![]);
+        let mut click = |pos| {
+            for pressed in [true, false] {
+                frame(vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+            frame(vec![])
+        };
+        let labels = click(initial["Einstellungen"]);
         assert!(
             labels.contains_key("Simulationsauftrag"),
             "{:?}",
             labels.keys()
         );
-        let pos = labels["English"];
-        for pressed in [true, false] {
-            frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
-        let labels = frame(vec![]);
+        let labels = click(labels["English"]);
         for key in [
             "Settings",
             "Simulation job",

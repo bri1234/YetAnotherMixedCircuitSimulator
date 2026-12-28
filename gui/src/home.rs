@@ -252,7 +252,7 @@ impl App {
                     ui.heading(lang.t("choose"));
                     let actions = [
                         ("examples", "examples_hint", Action::Gallery),
-                        ("import", "import_hint", Action::Import(false)),
+                        ("import_any", "import_hint", Action::Import(false)),
                         ("open_job", "open_hint", Action::Open),
                         ("open_results", "results_hint", Action::Results),
                     ];

@@ -12,7 +12,7 @@ default-run = "yacs"
 [dependencies]
 anyhow = "1"
 serde_json = "1"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 toml = "1"
 jsonschema = { version = "0.33", default-features = false }
 ctrlc = "3"

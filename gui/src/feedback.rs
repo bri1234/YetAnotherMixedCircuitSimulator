@@ -20,6 +20,33 @@ fn advice(code: &str) -> &'static str {
     }
 }
 
+/// Keep the failing card visible while putting long technical diagnostics in Details.
+fn spice_notice(l: Language, detail: &str, prefix: &str) -> String {
+    let (card, reason) = detail
+        .split_once("): ")
+        .map_or((detail, ""), |(line, msg)| (&detail[..=line.len()], msg));
+    let hint = if reason.contains("unsupported or missing symbol") {
+        l.t("lt_symbol")
+    } else if reason.contains("unconnected terminal") {
+        l.t("lt_terminal")
+    } else if reason.starts_with("unsupported") {
+        l.t("spice_unsupported")
+    } else if reason.starts_with("unknown model") {
+        l.t("spice_missing_model")
+    } else if reason.contains("UIC") {
+        l.t("spice_ic")
+    } else if reason.starts_with("duplicate") {
+        l.t("spice_duplicate")
+    } else {
+        reason
+    };
+    let mut line: String = card.chars().take(105).collect();
+    if line.len() < card.len() {
+        line.push('…')
+    }
+    format!("{} {line}  {hint}", l.t(prefix))
+}
+
 impl App {
     pub fn notice(&mut self, ctx: &Context, l: Language) {
         TopBottomPanel::top("notice")
@@ -29,7 +56,9 @@ impl App {
                     self.message.as_str(),
                     "valid_job" | "saved" | "step_changed"
                 );
-                let color = if ok {
+                let color = if matches!(self.message.as_str(), "spice_models" | "lt_hint") {
+                    warning(ui)
+                } else if ok {
                     accent(ui)
                 } else {
                     ui.visuals().error_fg_color
@@ -40,7 +69,24 @@ impl App {
                         return;
                     }
                     let msg = &self.message;
-                    let label = if l.t(msg) != msg {
+                    let spice_error;
+                    let label = if let Some((_, detail)) = msg.split_once("LTspice line ") {
+                        spice_error = spice_notice(l, detail, "lt_line");
+                        &spice_error
+                    } else if let Some((_, detail)) = msg.split_once("SPICE line ") {
+                        spice_error = spice_notice(l, detail, "spice_line");
+                        &spice_error
+                    } else if msg.contains("conflicting labels")
+                        || msg.contains("ambiguous net labels")
+                    {
+                        l.t("lt_conflict")
+                    } else if msg.contains("SPICE: missing ground") {
+                        l.t("spice_ground")
+                    } else if msg.contains("SPICE: no components") {
+                        l.t("spice_empty")
+                    } else if msg == "choose an empty import directory" {
+                        l.t("project_folder")
+                    } else if l.t(msg) != msg {
                         l.t(msg)
                     } else if msg.contains("os error 5)") || msg.contains("Permission denied") {
                         l.t("tip_access")

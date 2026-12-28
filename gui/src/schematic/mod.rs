@@ -1,4 +1,5 @@
-//! Interactive read-only KiCad viewer with a linked waveform cursor.
+//! Read-only view for KiCad drawings and automatic layouts with a linked waveform cursor.
+mod automatic;
 mod canvas;
 mod geometry;
 mod model;
@@ -138,9 +139,21 @@ pub struct Viewer {
     hover: String,
 }
 impl Viewer {
-    /// An XML-only import keeps using the normal channel browser.
-    pub fn load(job: &Job, channels: &Channels) -> Result<Option<Self>> {
-        Ok(Drawing::load(job, channels)?.map(|drawing| Self {
+    /// Prefer the original drawing and synthesize geometry for a bare netlist.
+    pub fn load(job: &Job, channels: &Channels) -> Result<Self> {
+        let drawing =
+            Drawing::load(job, channels)?.unwrap_or_else(|| Drawing::generated(job, channels));
+        Ok(Self::new(job, drawing))
+    }
+
+    /// Keep a usable schematic from the current job when an external link is stale.
+    pub fn from_netlist(job: &Job, channels: &Channels) -> Self {
+        Self::new(job, Drawing::generated(job, channels))
+    }
+
+    /// Initialise common navigation and measurement state for either source.
+    fn new(job: &Job, drawing: Drawing) -> Self {
+        Self {
             drawing,
             page: 0,
             camera: Camera::default(),
@@ -156,7 +169,7 @@ impl Viewer {
             checked: Instant::now(),
             changed: false,
             hover: String::new(),
-        }))
+        }
     }
     /// Recover view options after validating a changed project.
     pub fn restore(&mut self, old: Self) {
@@ -173,6 +186,9 @@ impl Viewer {
     }
     /// Poll all distinct source files at most once per second.
     pub fn update_source(&mut self, ctx: &Context) -> Option<std::path::PathBuf> {
+        if self.drawing.generated_layout() || self.drawing.ltspice.is_some() {
+            return None;
+        }
         if self.checked.elapsed() >= Duration::from_secs(1) {
             self.checked = Instant::now();
             self.changed = self.drawing.changed();
@@ -276,19 +292,38 @@ impl Viewer {
             }
         };
         let mut next = None;
-        ComboBox::from_id_salt("drawing-sheet")
-            .width(122.)
-            .selected_text(title(&self.drawing.sheets[self.page].name))
-            .show_ui(ui, |ui| {
-                for (i, s) in self.drawing.sheets.iter().enumerate() {
-                    if ui
-                        .selectable_label(i == self.page, title(&s.name))
-                        .clicked()
-                    {
-                        next = Some((i, None))
+        if let Some(mappings) = &self.drawing.ltspice {
+            ui.strong("LTspice");
+            if !mappings.is_empty() {
+                ui.menu_button(l.t("lt_models"), |ui| {
+                    ui.set_max_width(365.);
+                    ui.label(l.t("lt_hint"));
+                    ui.separator();
+                    ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                        for mapping in mappings {
+                            ui.monospace(mapping);
+                        }
+                    });
+                });
+            }
+        } else if self.drawing.generated_layout() {
+            ui.strong(l.t("auto_sheet"))
+                .on_hover_text(l.t("auto_sheet_hint"));
+        } else {
+            ComboBox::from_id_salt("drawing-sheet")
+                .width(122.)
+                .selected_text(title(&self.drawing.sheets[self.page].name))
+                .show_ui(ui, |ui| {
+                    for (i, s) in self.drawing.sheets.iter().enumerate() {
+                        if ui
+                            .selectable_label(i == self.page, title(&s.name))
+                            .clicked()
+                        {
+                            next = Some((i, None))
+                        }
                     }
-                }
-            });
+                });
+        }
         ui.menu_button(l.t("find_part"), |ui| {
             ui.add(
                 TextEdit::singleline(&mut self.query)

@@ -1,0 +1,7 @@
+* RC charging from 0 to 5 V, time constant 1 ms
+V1 in 0 DC 5
+R1 in out 1k
+C1 out 0 1u IC=0
+.tran 10u 5m UIC
+.save V(in) V(out) I(R1)
+.end

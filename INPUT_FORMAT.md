@@ -45,6 +45,7 @@ Eine digitale Quelle benötigt einen Eintrag bei null. Alle weiteren Zeiten stei
 |---|---|
 | `dc` | `value` ist über die gesamte Zeit konstant. |
 | `pwl` | `units` enthält Zeit- und Signaleinheit. `points` enthält mindestens zwei Paare ab Zeit null mit streng steigenden Zeiten. Zwischen Punkten wird linear interpoliert, danach der letzte Wert gehalten. |
+| `sine` | `offset` und `amplitude` in Volt oder Ampere, `frequency_hz` positiv, `delay` als Zeit, `damping` nicht negativ in 1/s, `phase_deg` in Grad. Bis zur Verzögerung gilt der Anfangswert. |
 | `pulse` | `low`, `high`, `delay`, `rise`, `width`, `fall`, `period`. Nach der Wartezeit folgen linearer Anstieg, HIGH-Plateau, linearer Abfall und LOW bis zum nächsten Periodenbeginn. |
 
 Bei Pulsen müssen Flankenzeiten und Plateau positiv sein. Ihre Summe darf die Periode nicht überschreiten. Quellenknicke begrenzen den Integrationsschritt. Zeitlich zusammenfallende Änderungen werden gemeinsam verarbeitet.
@@ -142,3 +143,56 @@ D und LED mit den üblichen Symbolnamen erhalten die Beispielmodelle `D_demo` bz
 `kicad-base.json` enthält den letzten unveränderten Import. Bei `refresh` werden lokale Änderungen von Modell, Quellenverlauf, Anfangsspannung und Wert bei identischer Referenz übernommen, wenn der neue Schaltplan dem nicht widerspricht. Neue Verdrahtung kommt aus KiCad. Bei einem Konflikt bleibt die bisherige Schaltung erhalten. Der Analyseauftrag wird vor dem Ersetzen gegen die neue Schaltung geprüft.
 
 Beim Schaltplanimport speichert `kicad-view.json` im Projektordner den absoluten Quellpfad, den Lesezeitpunkt, ursprüngliche Netznamen und die Zuordnung physischer Pins zu Modellanschlüssen. Die GUI liest daraus die Verknüpfung. Bei einem XML-Import bleibt die Messliste auch ohne Schaltplan nutzbar. Eine Aktualisierung aus XML löst die bisherige Schaltplanverknüpfung. Über „Schaltplan verknüpfen…“ lässt sie sich bei übereinstimmender Importbasis wiederherstellen.
+
+## 7. SPICE-Import
+
+`yacs import examples/spice/rc.cir --out results/spice-rc` erzeugt `circuit.json`, `simulation.json` und bei Bedarf `models.json`. Der Import prüft den Auftrag mit dem YACS-Solver. Das Ziel muss neu oder leer sein. Die Dateien sind unabhängig von der Quelle. Bei einer Änderung der Netzliste importierst du sie in einen neuen Ordner.
+
+### Unterstützter Umfang
+
+- Eigenständige UTF-8-Dateien mit den Endungen `.cir`, `.sp`, `.spice` und `.net`. Für einen eindeutigen Titel empfiehlt sich eine Kommentarzeile mit `*` oder `.title`. Fortsetzungszeilen beginnen mit `+`. Kommentare am Zeilenende beginnen mit `;` oder `$`. `.end` beendet die Eingabe.
+- Namen werden ohne Unterscheidung der ASCII-Groß- und Kleinschreibung aufgelöst. `0` und `GND` sind Masse. Sonderzeichen in Namen werden für das YACS-Schema als Hexadezimalbytes kodiert.
+- Zahlen mit Dezimalpunkt, optionalem Exponenten und SPICE-Präfixen. `M` und `m` bedeuten Milli, `Meg` bedeutet Mega. `u` und `µ` bedeuten Mikro. Beispiele sind `1k`, `10uF` und `2.2e-6`.
+- `Rname p n Wert` und `Cname p n Wert [IC=Spannung]`. Kondensatoranfangswerte erfordern `UIC`. Damit starten alle übrigen Kondensatoren bei 0 V.
+- `Vname p n Quelle` und `Iname p n Quelle`. Die Quelle kann ein konstanter Wert mit optionalem `DC`, `PULSE(low high delay rise fall width period)`, `PWL(t0 y0 t1 y1 ...)` oder `SIN(offset amplitude frequency [delay damping phase])` sein. Ein zusätzlicher DC-Wert muss dem Anfangswert entsprechen. Bei PULSE gelten für fehlende oder auf null gesetzte Flankenzeiten die Ausgabeschritte. Die Flanken und das Plateau müssen zusammen in die Periode passen. PWL-Zeiten steigen streng.
+- `.tran step stop [0 [max_step]] [UIC]` setzt Ausgaberaster, Endzeit und optional die Schrittgrenze. Bei `.tran stop` oder Schrittangabe null ist die Ausgabe adaptiv. Ohne `.tran` gelten 1 ms Endzeit und 10 µs maximale Schrittweite. Ohne `UIC` berechnet YACS den Arbeitspunkt.
+- `.save` und `.print tran` akzeptieren durch Leerzeichen getrennte Messpunkte wie `V(out) I(R1)`. Der positive Strom fließt in den ersten Anschluss. Ohne Auswahl oder mit `all` werden die Spannungen aller Netze außer Masse gewählt.
+
+### Halbleiter
+
+Eine passende `.model`-Zeile darf auch hinter der Instanz stehen. YACS erzeugt statische Näherungen bei 27 °C. Die Sperrschichtkennlinie wird tabelliert und außerhalb der Tabelle tangential fortgesetzt. Effekte wie Durchbruch, Ladungsspeicherung und Temperaturabhängigkeit sind in diesen Näherungen nicht enthalten.
+
+| Instanz | Modell | Unterstützte Parameter |
+|---|---|---|
+| `D1 A K name` | `.model name D(...)` | `IS`, `N`, `RS` |
+| `Q1 C B E name` | `.model name NPN(...)` | `IS`, `BF`, `BR` mit gemeinsamer Kennlinie für beide Übergänge |
+| `M1 D G S S name` | `.model name NMOS(...)` | `LEVEL=1`, `VTO`, `KP`, `IS`. Bulk muss mit Source verbunden sein. Optional zusammen `W` und `L` an der Instanz angeben. |
+
+Andere Modellparameter, Spulen, gesteuerte Quellen, Ausdrücke, `.include`, `.lib`, `.subckt`, Steuerblöcke sowie AC- und DC-Sweeps werden abgewiesen. Der Import führt keine externen Befehle aus.
+
+## 8. LTspice-Import
+
+`yacs import examples/ltspice/divider.asc --out results/lt-divider` liest ein LTspice-Blatt im Format `Version 4`. YACS erkennt UTF-8, ältere Dateien mit einbytekodiertem Mikrozeichen und UTF-16 mit Byte Order Mark. Die Quelldatei bleibt unverändert. Die Dateien im Zielordner einschließlich `ltspice-view.json` bilden ein eigenständiges Projekt. Bei Änderungen am Original ist ein neuer Import erforderlich.
+
+### Anschlussbelegung und Darstellung
+
+YACS dreht und spiegelt die Anschlüsse auf dem LTspice-Raster. Ein Leitungsende auf einer anderen Leitung bildet einen Abzweig. Eine reine Kreuzung ohne Kontaktpunkt bleibt getrennt. Gleiche Netznamen verbinden auch getrennt gezeichnete Anschlüsse. Masse wird als `0` geführt. Unbenannte Netze erhalten freie Namen wie `N001`. Mehrdeutige Netznamen und isolierte, unbeschriftete Anschlüsse führen zu einer Fehlermeldung.
+
+Die Ansicht verwendet die importierten Positionen und Leitungen. YACS zeichnet die Symbole und ihre Beschriftungen selbst. Rein grafische Elemente, die genaue Schriftanordnung und längere Kommentare werden nicht übernommen. Wenn die Anschlussbelegung des Projekts nachträglich von der gespeicherten Zeichnung abweicht, zeigt YACS einen Hinweis und erzeugt die Ansicht aus der aktuellen Netzliste.
+
+| LTspice-Symbol | Abbildung |
+|---|---|
+| `res`, `res2` | Linearer Widerstand |
+| `cap`, `polcap` | Linearer Kondensator, ohne Polaritätsprüfung |
+| `voltage`, `current` | Unabhängige Quellen mit DC, PULSE, PWL, SIN oder SINE |
+| `diode`, `LED` | Vereinfachte Dioden- bzw. LED-Kennlinie |
+| `npn`, `npn2` | NPN mit Kollektor, Basis und Emitter |
+| `nmos`, `nmos4` | NMOS mit Drain, Gate und Source. Der vierte Anschluss muss mit Source verbunden sein. |
+
+Eigene `.asy`-Dateien dürfen im Schaltplanordner oder dessen Unterordnern liegen. YACS liest die Pinpositionen, die Reihenfolge aus `PINATTR SpiceOrder`, den Vorgabewert und das Präfix. Zulässig sind `R`, `C`, `V`, `I`, `D`, `QN` und `MN`. Die Pinreihenfolge muss vollständig und eindeutig sein. Hierarchische Symbole und externe Modellbibliotheken sind ausgeschlossen.
+
+### Simulation
+
+Unterstützt werden `.tran`, `.save` und `.print tran` wie beim [SPICE-Import](#7-spice-import). Bei `.tran … startup` und ausschließlich konstanten Quellen fährt YACS deren Werte in den ersten 20 µs linear von null hoch. Kombinationen mit `UIC` oder zeitabhängigen Quellen werden abgewiesen. Weitere Analysen, Parameterformeln, `.model`, `.include` und Unterschaltungen werden nicht ausgeführt.
+
+Der Symboltyp entscheidet über das vereinfachte Halbleitermodell. Der ursprüngliche Bauteilname bleibt zur Orientierung sichtbar. Unter **Modellzuordnung** bzw. beim CLI-Import zeigt YACS die Zuordnung an. Beim NPN-Modell berücksichtigt YACS 20 pF zwischen Basis und Emitter. Für neue LTspice-Aufträge mit diesem Modell setzt der Import `atol_i` auf 10 nA, `rtol` auf 0,0001 und `max_newton` auf 60. Diese Vorgaben sind auf Schaltvorgänge ausgelegt. Bei sehr kleinen Strömen ist die absolute Toleranz zu beachten. Alle Werte bleiben im erzeugten Projekt einsehbar.

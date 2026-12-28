@@ -24,6 +24,12 @@ Mit **YACS** oben links kommst du zur Startseite. Unter **Einstellungen** kannst
 3. Wähle unter **Einstellungen** die Endzeit und die Einheit. **Schrittgrenze automatisch** begrenzt die Schrittweite auf ein Hundertstel der Dauer oder den kleineren Vorgabewert, soweit die Mindest- und Anfangsschritte dies erlauben. Unter **Erweitert** kannst du das Verfahren und die Toleranzen einstellen.
 4. Mit **Speichern unter…** kannst du den Auftrag als eigene JSON-Datei ablegen. **▶ Start** beginnt die Simulation. Mit **Pause**, **Fortsetzen** und **Abbrechen** steuerst du den Lauf.
 
+### Automatischer Schaltplan
+
+Beim Öffnen eines Auftrags ohne verknüpfte KiCad-Zeichnung erzeugt YACS den Schaltplan direkt aus der Netzliste. Das funktioniert auch bei den acht Beispielen und bei XML-Importen. Klicke beim **TTL-Zähler mit LED** auf eine grüne Leitung für die Spannung, auf D1 für den LED-Strom oder im Modus **Logik** auf einen Zählerausgang. Ein zweiter Klick entfernt den Messpunkt.
+
+Die Anordnung ist fest. Zoome mit dem Mausrad und ziehe die Ansicht zum Verschieben. Gleich benannte Leitungen gehören zum selben Netz, auch wenn sie getrennt gezeichnet sind. Eine verknüpfte KiCad-Zeichnung hat Vorrang.
+
 ### Beispielaufträge
 
 | Aufgabe | Beispiel |
@@ -54,9 +60,27 @@ Unter **Meldungen** und **Warnungen** findest du Hinweise und technische Details
 
 Die Wahrheitstabelle unterstützt kombinatorische Ausdrücke und Tabellen mit bis zu acht Eingängen von jeweils einem Bit. Die Vorschau berücksichtigt auch gültige, noch nicht gespeicherte Änderungen im **Quelltext**.
 
+## LTspice-Schaltplan simulieren
+
+1. Wähle **Schaltung importieren…** und öffne eine LTspice-Datei (`.asc`). Du kannst die Datei auch ins Fenster ziehen.
+2. Wähle einen leeren Projektordner. YACS übernimmt die Positionen, Leitungen und Netznamen und zeichnet die Bauteile mit eigenen Symbolen. Dafür brauchst du keine LTspice-Installation.
+3. Klicke auf eine Leitung für die Spannung oder auf ein Bauteil bzw. einen Anschluss für den Strom. Klicke anschließend auf **▶ Start**.
+
+Beim [Spannungsteiler](examples/ltspice/divider.asc) sollten am Ausgang 2,5 V anliegen. Beim [LED-Schalter](examples/ltspice/led.asc) kannst du direkt auf D1 klicken und den gepulsten LED-Strom verfolgen.
+
+Unter **Modellzuordnung** siehst du die vereinfachten YACS-Modelle für Halbleiter. Die Typbezeichnung aus LTspice dient der Orientierung. YACS lädt keine Herstellermodelle. Das importierte NPN-Modell enthält eine Basis-Emitter-Kapazität von 20 pF für stabilere Schaltvorgänge. Der Import unterstützt einzelne Blätter und ausgewählte lokale `.asy`-Symbole. [Unterstützte Symbole und Grenzen](INPUT_FORMAT.md#8-ltspice-import)
+
+## SPICE-Netzliste simulieren
+
+1. Wähle auf der Startseite **Schaltung importieren…** oder ziehe eine Datei mit der Endung `.cir`, `.sp`, `.spice` oder `.net` ins Fenster. Im Arbeitsbereich gibt es auch die Schaltfläche **SPICE / LTspice…**.
+2. Wähle einen leeren Projektordner. YACS legt dort einen eigenen Auftrag an und zeigt den automatisch gezeichneten Schaltplan. Die Quelldatei bleibt unverändert.
+3. Wähle bei Bedarf Messpunkte im Schaltplan und klicke auf **▶ Start**. Probiere das [RC-Beispiel](examples/spice/rc.cir) aus. Nach 1 ms sollte die Spannung am Ausgang etwa 3,16 V betragen.
+
+Der Import unterstützt Transientensimulationen mit Widerständen, Kondensatoren und unabhängigen Spannungs- und Stromquellen (DC, PULSE, PWL, SIN). Einfache Dioden, NPN-Transistoren und NMOS werden über vereinfachte statische Modelle angenähert. Für nicht unterstützte Angaben wie Spulen, Unterschaltungen oder externe Bibliotheken meldet YACS die betreffende Zeile. [Unterstützte SPICE-Syntax](INPUT_FORMAT.md#7-spice-import)
+
 ## Schaltplan aus KiCad übernehmen
 
-1. Wähle **KiCad importieren…** und öffne einen Schaltplan (`.kicad_sch`) oder eine exportierte XML-Netzliste.
+1. Wähle **Schaltung importieren…** und öffne einen Schaltplan (`.kicad_sch`) oder eine exportierte XML-Netzliste.
 2. Wähle einen leeren Projektordner. Das Programm legt dort den Simulationsauftrag an und öffnet ihn.
 3. Klicke im Schaltplan auf eine **Leitung** für die Spannung gegen Masse oder auf einen **Widerstand** für den Strom. Bei mehreren Anschlüssen wählst du den gewünschten Pin. Der Pfeil zeigt die positive Stromrichtung. Ein weiterer Klick entfernt die Messung. Die importierten Netzspannungen sind vorausgewählt. Mit **Leeren** beginnst du mit einer eigenen Auswahl.
 4. Prüfe den Auftrag und klicke auf **▶ Start**. In der Ansicht **Geteilt** siehst du Schaltplan und Kurven zusammen. Ziehe am Trenner, um die Höhe zu ändern. Verschiebe den aktiven Zeitcursor oder wähle **Abspielen**, um die Messwerte im Schaltplan zu verfolgen.
@@ -95,6 +119,20 @@ cargo run -- check examples/mixed/simulation.json
 cargo run -- run examples/mixed/simulation.json --out results/inverter
 cargo run -p yacs-gui -- results/inverter
 cargo run -- vectors examples/models/digital.toml NAND2
+~~~
+
+### LTspice-Schaltplan importieren und simulieren
+
+~~~powershell
+cargo run -- import examples/ltspice/divider.asc --out results/lt-divider
+cargo run -- run results/lt-divider/simulation.json --out results/lt-divider/lauf1
+~~~
+
+### SPICE-Netzliste importieren und simulieren
+
+~~~powershell
+cargo run -- import examples/spice/rc.cir --out results/spice-rc
+cargo run -- run results/spice-rc/simulation.json --out results/spice-rc/lauf1
 ~~~
 
 ### KiCad-Projekt importieren und aktualisieren

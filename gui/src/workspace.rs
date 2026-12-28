@@ -35,6 +35,13 @@ impl App {
                                 if ui.button(l.t("open_results")).clicked() {
                                     self.action(Action::Results);
                                 }
+                                if ui
+                                    .button("SPICE / LTspice…")
+                                    .on_hover_text(l.t("spice_hint"))
+                                    .clicked()
+                                {
+                                    self.action(Action::Spice);
+                                }
                                 ui.menu_button("KiCad", |ui| {
                                     if ui
                                         .add_enabled(job, Button::new(l.t("attach_sheet")))
@@ -232,6 +239,7 @@ impl App {
                 ui.label(l.t("cursor_help"));
                 ui.label(l.t("model_hint"));
                 ui.label(l.t("import_hint"));
+                ui.label(l.t("spice_hint"));
                 ui.label(l.t("probe_hint"));
                 ui.label(l.t("probe_diff"));
                 ui.label(l.t("drop_hint"));
@@ -361,6 +369,9 @@ impl App {
         CentralPanel::default()
             .frame(Frame::central_panel(&ctx.style()).inner_margin(14))
             .show(ctx, |ui| {
+                if !self.run.drawing_issue.is_empty() {
+                    ui.colored_label(warning(ui), l.t(&self.run.drawing_issue));
+                }
                 if let Some(drawing) = &mut self.run.drawing {
                     if drawing.show(
                         ui,
@@ -375,30 +386,6 @@ impl App {
                     drawing.sync(&mut self.run.spec);
                     if self.data.meta.is_null() || !drawing.plots() {
                         return;
-                    }
-                } else {
-                    if !self.run.drawing_issue.is_empty() {
-                        ui.colored_label(warning(ui), l.t(&self.run.drawing_issue));
-                    }
-                    // A detached schematic still permits viewing saved differences.
-                    let spec = &mut self.run.spec;
-                    if let Some(mut pairs) = spec
-                        .get("voltage_differences")
-                        .and_then(|v| v.as_array())
-                        .cloned()
-                    {
-                        pairs.retain(|pair| {
-                            list(pair).all(|n| list(&spec["output"]["analog"]).any(|v| v == n))
-                        });
-                        for pair in &pairs {
-                            let locate = |n: &serde_json::Value| {
-                                self.data.analog.iter().position(|c| n == &c.name)
-                            };
-                            if let (Some(a), Some(b)) = (locate(&pair[0]), locate(&pair[1])) {
-                                self.data.difference(a, b);
-                            }
-                        }
-                        spec["voltage_differences"] = serde_json::Value::Array(pairs);
                     }
                 }
                 if self.data.meta.is_null() {

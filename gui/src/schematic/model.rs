@@ -47,6 +47,7 @@ pub(super) struct Sheet {
 pub(super) struct Drawing {
     pub sheets: Vec<Sheet>,
     pub source: PathBuf,
+    pub ltspice: Option<Vec<String>>,
     files: BTreeMap<PathBuf, SystemTime>,
 }
 /// The imported physical circuit before package expansion and the compiled channel list.
@@ -87,9 +88,34 @@ impl Bindings<'_> {
 }
 
 impl Drawing {
+    /// A generated drawing has no external files or geometry to persist.
+    pub fn generated(job: &Job, channels: &Channels) -> Self {
+        Self {
+            source: job.circuit_file.clone(),
+            sheets: vec![super::automatic::generate(job, channels)],
+            ltspice: None,
+            files: BTreeMap::new(),
+        }
+    }
+    /// Only KiCad source sheets need file monitoring.
+    pub fn generated_layout(&self) -> bool {
+        self.files.is_empty() && self.ltspice.is_none()
+    }
     /// Recover a link saved with the circuit rather than a particular run or job copy.
     pub fn load(job: &Job, channels: &Channels) -> Result<Option<Self>> {
         let dir = job.circuit_file.parent().context("missing_folder")?;
+        let snapshot = dir.join(yacs::spice::ltspice::VIEW);
+        if job.circuit_file.ends_with("circuit.json") && snapshot.is_file() {
+            let mut layout: yacs::spice::ltspice::Layout =
+                serde_json::from_slice(&fs::read(&snapshot)?)?;
+            let mappings = std::mem::take(&mut layout.mappings);
+            return Ok(Some(Self {
+                sheets: vec![super::automatic::ltspice::restore(job, channels, layout)?],
+                source: snapshot,
+                ltspice: Some(mappings),
+                files: BTreeMap::new(),
+            }));
+        }
         let file = dir.join("kicad-view.json");
         if !job.circuit_file.ends_with("circuit.json") || !file.is_file() {
             return Ok(None);
@@ -119,6 +145,7 @@ impl Drawing {
         let mut model = Self {
             source: source.into(),
             sheets: vec![],
+            ltspice: None,
             files: BTreeMap::new(),
         };
         let root = model.source.clone();
@@ -253,7 +280,7 @@ pub(super) fn distance(p: Pos2, [a, b]: [Pos2; 2]) -> f32 {
 }
 impl Sheet {
     /// Start a sheet with no artificial page border.
-    fn new(name: String) -> Self {
+    pub(super) fn new(name: String) -> Self {
         Self {
             name,
             parts: vec![],

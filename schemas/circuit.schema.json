@@ -119,6 +119,20 @@
                 {
                   "type": "object",
                   "properties": {
+                    "kind": {"const":"sine"},
+                    "offset": {"type":"string","pattern":"^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"},
+                    "amplitude": {"type":"string","pattern":"^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"},
+                    "frequency_hz": {"type":"number","exclusiveMinimum":0},
+                    "delay": {"type":"string","pattern":"^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"},
+                    "damping": {"type":"number","minimum":0},
+                    "phase_deg": {"type":"number"}
+                  },
+                  "required": ["kind","offset","amplitude","frequency_hz","delay","damping","phase_deg"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
                     "kind": {"const":"pulse"},
                     "low": {
                       "type": "string",
@@ -211,6 +225,20 @@
                     }
                   },
                   "required": ["kind","units","points"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"sine"},
+                    "offset": {"type":"string","pattern":"^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"},
+                    "amplitude": {"type":"string","pattern":"^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"},
+                    "frequency_hz": {"type":"number","exclusiveMinimum":0},
+                    "delay": {"type":"string","pattern":"^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"},
+                    "damping": {"type":"number","minimum":0},
+                    "phase_deg": {"type":"number"}
+                  },
+                  "required": ["kind","offset","amplitude","frequency_hz","delay","damping","phase_deg"],
                   "additionalProperties": false
                 },
                 {

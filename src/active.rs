@@ -21,6 +21,7 @@ pub enum Active {
         curve: Curve,
         forward: f64,
         reverse: f64,
+        cbe: Option<(usize, f64)>,
     },
     Amplifier {
         pins: [usize; 5],
@@ -66,6 +67,14 @@ impl Active {
                 curve: Curve::parse(&m["junction"], "A", true, true)?,
                 forward: val("alpha_f")?,
                 reverse: val("alpha_r")?,
+                cbe: if let Some(cap) = m.get("base_emitter_capacitance") {
+                    Some((
+                        net.node(&format!("I({}.BE)", text(&c["id"]))),
+                        positive(cap, "F")?,
+                    ))
+                } else {
+                    None
+                },
             },
             _ => Self::Amplifier {
                 pins: ["P", "N", "Y", "VCC", "GND"].map(|k| pin(net, k)),
@@ -114,6 +123,7 @@ impl Active {
                 curve,
                 forward,
                 reverse,
+                ..
             } => {
                 let (f, df) = curve.at(x[*b] - x[*e]);
                 let (r, dr) = curve.at(x[*b] - x[*c]);
@@ -178,6 +188,22 @@ impl Active {
             m.0[*k][*n] += gain;
             m.0[*k][x.len()] = -tau * step.prior(|v| v[*k]);
         }
+        // An optional linear base-emitter capacitance makes switching in
+        // regenerative stages dynamic. Its current also enters terminal probes.
+        if let Self::Npn {
+            pins: [_, b, e],
+            cbe: Some((k, cap)),
+            ..
+        } = self
+        {
+            let g = cap * step.weights().0;
+            m.0[*k][*k] = 1.;
+            m.0[*k][*b] -= g;
+            m.0[*k][*e] += g;
+            m.0[*k][x.len()] = cap * step.prior(|v| v[*b] - v[*e]);
+            m.0[*b][*k] += 1.;
+            m.0[*e][*k] -= 1.;
+        }
         for flow in self.flows(x) {
             flow.stamp(m, x)
         }
@@ -191,11 +217,14 @@ impl Active {
                 "D" => f[0].current,
                 _ => -f[0].current,
             },
-            Self::Npn { .. } => match pin {
-                "C" => f[0].current,
-                "E" => f[1].current,
-                _ => -f[0].current - f[1].current,
-            },
+            Self::Npn { cbe, .. } => {
+                let emitter = f[1].current - cbe.map_or(0., |(k, _)| x[k]);
+                match pin {
+                    "C" => f[0].current,
+                    "E" => emitter,
+                    _ => -f[0].current - emitter,
+                }
+            }
             Self::Amplifier { .. } => match pin {
                 "Y" => f[0].current,
                 "VCC" => -f[0].current.min(0.),

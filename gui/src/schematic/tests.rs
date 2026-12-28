@@ -16,13 +16,18 @@ fn fixture(name: &str) -> (tempfile::TempDir, Job, Channels, Viewer) {
     kicad::import_project(&xml, &dir).unwrap();
     let job = Job::load(&dir.join("simulation.json")).unwrap();
     let channels = Channels::discover(job.clone()).unwrap();
-    assert!(Viewer::load(&job, &channels).unwrap().is_none());
+    assert!(
+        Viewer::load(&job, &channels)
+            .unwrap()
+            .drawing
+            .generated_layout()
+    );
     let mut link = json!({"source":temp.path().join(format!("{name}.kicad_sch"))});
     for part in ["R1", "R2", "V1"] {
         link["pins"][part] = json!({"1":"p","2":"n"})
     }
     fs::write(dir.join("kicad-view.json"), link.to_string()).unwrap();
-    let viewer = Viewer::load(&job, &channels).unwrap().unwrap();
+    let viewer = Viewer::load(&job, &channels).unwrap();
     (temp, job, channels, viewer)
 }
 
@@ -77,7 +82,7 @@ fn divider_probes_and_results() {
     invalid["voltage_differences"] = json!([["V(in)", "V(missing)"]]);
     assert!(Job::from_spec(job.file.clone(), invalid).is_err());
     let job = Job::from_spec(job.file, job.spec).unwrap();
-    let mut viewer = Viewer::load(&job, &channels).unwrap().unwrap();
+    let mut viewer = Viewer::load(&job, &channels).unwrap();
     assert_eq!(viewer.differences.len(), 1);
     let dir = temp.path().join("results");
     yacs::run(&job, &dir, &AtomicBool::new(false)).unwrap();
@@ -179,6 +184,10 @@ fn sheets_logic_and_changes() {
     assert!(!viewer.drawing.changed());
     fs::remove_file(tmp.path().join("Left.kicad_sch")).unwrap();
     assert!(viewer.drawing.changed());
+    let mut run = crate::run::Run::default();
+    run.load(&job.file).unwrap();
+    assert!(!run.drawing_issue.is_empty());
+    assert!(run.drawing.as_ref().unwrap().drawing.generated_layout());
 }
 
 /// A crossing without a junction must not short two wires in the picker.
@@ -261,15 +270,324 @@ fn live_import_and_attach() {
     valid["output"]["analog"] = json!(["I(R1.p)"]);
     preview.apply(Some(&valid)).unwrap();
     assert!(
-        Viewer::load(&run.job().unwrap(), &run.channels)
+        !Viewer::load(&run.job().unwrap(), &run.channels)
             .unwrap()
-            .is_some()
+            .drawing
+            .generated_layout()
     );
     kicad::refresh(&source.with_extension("xml"), dir).unwrap();
     run.load(&path).unwrap();
-    assert!(run.drawing.is_none());
+    assert!(run.drawing.as_ref().unwrap().drawing.generated_layout());
     assert!(kicad::attach(Path::new("../examples/kicad/hierarchy.kicad_sch"), dir).is_err());
     kicad::attach(source, dir).unwrap();
     run.load(&path).unwrap();
-    assert!(run.drawing.is_some());
+    assert!(!run.drawing.as_ref().unwrap().drawing.generated_layout());
+}
+
+/// Every example must expose all its compiled terminals, including expanded packages,
+/// without loading KiCad or changing the request.
+#[test]
+fn automatic_example_sheets() {
+    for name in [
+        "counter", "digital", "divider", "mixed", "quad", "shift", "rc", "diode-rc",
+    ] {
+        let job = Job::load(&Path::new("../examples").join(name).join("simulation.json")).unwrap();
+        let channels = Channels::discover(job.clone()).unwrap();
+        let mut viewer = Viewer::load(&job, &channels).unwrap();
+        assert!(viewer.drawing.generated_layout());
+        let sheet = &viewer.drawing.sheets[0];
+        let parts = &sheet.parts;
+        assert_eq!(
+            parts.len(),
+            list(&job.circuit["components"]).count(),
+            "{name}"
+        );
+        for (i, (part, raw)) in parts
+            .iter()
+            .zip(list(&job.circuit["components"]))
+            .enumerate()
+        {
+            assert_eq!(raw["id"], part.name);
+            let mut expected: Vec<_> = raw["pins"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(yacs::input::text)
+                .collect();
+            let mut actual: Vec<_> = part.pins.iter().map(|p| p.net.as_str()).collect();
+            expected.sort();
+            actual.sort();
+            assert_eq!(actual, expected, "{name} {}", part.name);
+            for pin in &part.pins {
+                assert!(
+                    sheet
+                        .wires
+                        .iter()
+                        .any(|w| w.net.as_deref() == Some(&pin.net) && w.ends.contains(&pin.start)),
+                    "{} {name}",
+                    part.name
+                );
+            }
+            for other in &parts[..i] {
+                assert!(
+                    !part.bounds.intersects(other.bounds),
+                    "{name} {} {}",
+                    part.name,
+                    other.name
+                );
+            }
+        }
+        for w in &sheet.wires {
+            let [a, b] = w.ends;
+            assert!(a != b && (a.x == b.x || a.y == b.y), "{name}");
+            assert!(
+                parts
+                    .iter()
+                    .all(|p| !p.bounds.intersects(Rect::from_two_pos(a, b))),
+                "{name} {a:?} {b:?}"
+            );
+            for other in &sheet.wires {
+                if other.net != w.net {
+                    for point in w.ends {
+                        assert!(
+                            model::distance(point, other.ends) > 0.01,
+                            "{name} {:?} {:?} {:?}",
+                            w.net,
+                            other.net,
+                            point
+                        );
+                    }
+                }
+            }
+        }
+        let ctx = Context::default();
+        let mut out = job.spec["output"].clone();
+        let frame = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 570.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    viewer.show(
+                        ui,
+                        Language::German,
+                        &channels,
+                        &mut out,
+                        &mut Data::default(),
+                        &mut View::default(),
+                    );
+                });
+            },
+        );
+        assert!(frame.shapes.len() > 12);
+        assert_eq!(out, job.spec["output"]);
+        assert!(viewer.update_source(&ctx).is_none());
+    }
+}
+
+/// Check the counter as a user would probe it. The RC tap and output stages
+/// are inferred from the model connectivity, independently of saved coordinates.
+#[test]
+fn generated_counter_probes() {
+    let job = Job::load(Path::new("../examples/counter/simulation.json")).unwrap();
+    let channels = Channels::discover(job.clone()).unwrap();
+    let viewer = Viewer::load(&job, &channels).unwrap();
+    let sheet = &viewer.drawing.sheets[0];
+    let find = |id: &str| sheet.parts.iter().find(|p| p.name == id).unwrap();
+    let x = |id: &str| find(id).bounds.center().x;
+    let y = |id: &str| find(id).bounds.center().y;
+    assert!(x("V2") < x("U1") && x("U1") < x("RB") && x("RB") < x("Q1"));
+    assert!(y("RL") < y("D1") && y("D1") < y("Q1"));
+    assert_eq!(x("C1"), x("R1"));
+    let reset = sheet
+        .dots
+        .iter()
+        .find(|p| p.x == x("R1") && p.y > y("R1") && p.y < y("C1"))
+        .unwrap();
+    let output = find("U1").pins.iter().find(|p| p.net == "bit0").unwrap();
+    let data = Data::default();
+    let view = View::default();
+    let signals = Signals {
+        view: &view,
+        data: &data,
+        channels: &channels,
+        out: &job.spec["output"],
+    };
+    let map = canvas::Map {
+        center: sheet.bounds.center(),
+        offset: pos2(640., 360.),
+        scale: 7.,
+    };
+    let _ = Context::default().run(Default::default(), |ctx| {
+        let pick =
+            |p, mode| canvas::pick(sheet, &map, &ctx.debug_painter(), map.at(p), mode, &signals);
+        assert_eq!(
+            pick(*reset, Mode::Auto),
+            Some(Hit::Signal("V(reset)".into()))
+        );
+        assert_eq!(
+            pick(find("D1").bounds.center(), Mode::Auto),
+            Some(Hit::Signal("I(D1.A)".into()))
+        );
+        assert_eq!(
+            pick(output.start.lerp(output.end, 0.5), Mode::Logic),
+            Some(Hit::Signal("U1.Q0".into()))
+        );
+        assert_eq!(
+            pick(output.start + vec2(3., 0.), Mode::Auto),
+            Some(Hit::Signal("V(bit0)".into()))
+        );
+    });
+}
+
+/// The native SPICE import path opens a generated sheet with the requested probes.
+#[test]
+fn spice_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::App::default();
+    let project = yacs::spice::Project::read(Path::new("../examples/spice/rc.cir")).unwrap();
+    app.open_spice(&project, dir.path()).unwrap();
+    assert!(app.page == crate::Page::Work);
+    let viewer = app.run.drawing.as_ref().unwrap();
+    assert!(viewer.drawing.generated_layout());
+    let sheet = &viewer.drawing.sheets[0];
+    assert_eq!(sheet.parts.len(), 3);
+    assert!(sheet.wires.iter().any(|w| w.net.as_deref() == Some("out")));
+    assert_eq!(
+        app.run.job().unwrap().analog,
+        ["V(in)", "V(out)", "I(R1.p)"]
+    );
+    let ctx = Context::default();
+    let frame = ctx.run(Default::default(), |ctx| app.show(ctx));
+    assert!(app.message.is_empty() && frame.shapes.len() > 20);
+    app.action(crate::Action::Drop(dir.path().join("missing.SPICE")));
+    assert!(app.message.contains("missing.SPICE"));
+    assert_eq!(app.run.job().unwrap().analog.len(), 3);
+}
+
+/// The LTspice sheet is an independent snapshot with physical probe targets.
+#[test]
+fn ltspice_placement_and_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::App::default();
+    let project = yacs::spice::Project::read(Path::new("../examples/ltspice/divider.asc")).unwrap();
+    app.open_spice(&project, dir.path()).unwrap();
+    let file = dir.path().join("simulation.json");
+    app.load_job(&file).unwrap();
+    let viewer = app.run.drawing.as_ref().unwrap();
+    assert!(viewer.drawing.ltspice.is_some());
+    assert!(!viewer.drawing.generated_layout());
+    let sheet = &viewer.drawing.sheets[0];
+    let r1 = &sheet.parts[1];
+    assert_eq!(r1.name, "R1");
+    assert!(r1.pins[0].start.distance(pos2(28.8, 12.8)) < 0.001);
+    assert!(r1.pins[1].start.distance(pos2(44.8, 12.8)) < 0.001);
+    assert_eq!(r1.pins[1].net, "out");
+    let map = canvas::Map {
+        center: Pos2::ZERO,
+        offset: pos2(40., 40.),
+        scale: 10.,
+    };
+    let signals = Signals {
+        view: &app.view,
+        data: &app.data,
+        out: &app.run.spec["output"],
+        channels: &app.run.channels,
+    };
+    let _ = Context::default().run(Default::default(), |ctx| {
+        let pick = |p| {
+            canvas::pick(
+                sheet,
+                &map,
+                &ctx.debug_painter(),
+                map.at(p),
+                Mode::Auto,
+                &signals,
+            )
+        };
+        assert_eq!(
+            pick(r1.bounds.center()),
+            Some(Hit::Signal("I(R1.p)".into()))
+        );
+        assert_eq!(pick(pos2(53., 12.8)), Some(Hit::Signal("V(out)".into())));
+    });
+    let path = dir.path().join("circuit.json");
+    let mut raw: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    raw["components"][1]["pins"]["n"] = json!("0");
+    fs::write(path, raw.to_string()).unwrap();
+    app.load_job(&file).unwrap();
+    assert_eq!(app.run.drawing_issue, "drawing_mismatch");
+    assert!(app.run.drawing.as_ref().unwrap().drawing.generated_layout());
+}
+
+#[test]
+fn ltspice_model_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::App::default();
+    let project = yacs::spice::Project::read(Path::new("../examples/ltspice/led.asc")).unwrap();
+    app.open_spice(&project, dir.path()).unwrap();
+    assert_eq!(app.message, "lt_hint");
+    let drawing = &app.run.drawing.as_ref().unwrap().drawing;
+    assert!(
+        drawing
+            .ltspice
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("20 pF"))
+    );
+    let q = &drawing.sheets[0].parts[3];
+    assert_eq!(q.name, "Q1");
+    assert_eq!(q.pins.len(), 3);
+    assert!(
+        q.pins
+            .iter()
+            .any(|p| p.net == "out" && p.current.as_deref() == Some("I(Q1.C)"))
+    );
+    let frame = Context::default().run(Default::default(), |ctx| app.show(ctx));
+    assert!(frame.shapes.len() > 20);
+}
+
+#[test]
+fn ltspice_nmos_bulk_and_saved_sheet() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("mos.asc");
+    let raw = "Version 4
+SHEET 1 800 600
+SYMBOL nmos4 0 0 M0
+SYMATTR InstName M1
+SYMATTR Value NMOS
+FLAG -48 0 D
+FLAG 0 80 G
+FLAG -48 96 0
+FLAG -48 48 0
+SYMBOL voltage 80 0 R0
+SYMATTR InstName V1
+SYMATTR Value 3
+FLAG 80 16 G
+FLAG 80 96 0
+SYMBOL voltage 160 0 R0
+SYMATTR InstName V2
+SYMATTR Value 2
+FLAG 160 16 D
+FLAG 160 96 0";
+    fs::write(&source, raw).unwrap();
+    let output = dir.path().join("job");
+    yacs::spice::Project::read(&source)
+        .unwrap()
+        .save(&output)
+        .unwrap();
+    fs::write(&source, raw.replace("FLAG -48 48 0", "FLAG -48 48 G")).unwrap();
+    let err = yacs::spice::Project::read(&source).err().unwrap();
+    assert!(format!("{err:#}").contains("bulk"));
+    let job = Job::load(&output.join("simulation.json")).unwrap();
+    let channels = Channels::discover(job.clone()).unwrap();
+    let viewer = Viewer::load(&job, &channels).unwrap();
+    let m = &viewer.drawing.sheets[0].parts[0];
+    assert_eq!(m.pins[0].net, "G");
+    assert_eq!(m.pins[0].start, pos2(0., 16.));
+    assert_eq!(m.pins[0].end.y, 16.);
+    assert_eq!(m.pins[1].net, "D");
+    assert_eq!(m.pins[2].net, "0");
 }
