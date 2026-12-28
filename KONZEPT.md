@@ -36,7 +36,7 @@ Der erste vollständige Demonstrator ist ein **TTL-Zähler mit RC-Reset und eine
 
 **Dauerhafte Architekturentscheidung.** Digitale ICs werden direkt aus Datenblattfunktionen, Zustandsregeln und wiederverwendbaren Funktionsblöcken beschrieben. Der eigene Modellcompiler verarbeitet diese Beschreibungen. Alle für die digitale Simulation benötigten Funktionen laufen im Rust-Kern.
 
-**Schaltplaneingabe mit KiCad.** Der Anwender erstellt und pflegt die zu simulierende Schaltung in KiCad. YetAnotherCircuitSim übernimmt die Schaltung aus dem gespeicherten Schaltplan oder einer exportierten KiCad-Netzliste. Eine manuelle Zweiteingabe der Verdrahtung entfällt.
+**Schaltplaneingabe mit KiCad 10 oder 11.** Der Anwender erstellt und pflegt die zu simulierende Schaltung in einer dieser beiden Hauptversionen. YetAnotherCircuitSim übernimmt die Schaltung aus dem gespeicherten Schaltplan oder einer exportierten KiCad-Netzliste. Eine manuelle Zweiteingabe der Verdrahtung entfällt. Andere KiCad-Versionen liegen außerhalb des vorgesehenen Kompatibilitätsumfangs.
 
 Die erste Version des Rechenkerns läuft eigenständig über die CLI. Die Desktop-Oberfläche entsteht in drei eigenen Meilensteinen. Vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene bleiben außerhalb des ersten Umfangs.
 
@@ -751,6 +751,8 @@ Die Reihenfolge priorisiert die größten technischen Risiken. Die Abnahmekriter
 ### K1 – KiCad-Import
 
 K1 beginnt nach M0 mit der Eingabe über die CLI. Die linearen Referenztests setzen M1 voraus, der Gehäusetest die Pinzuordnung aus M5. Die GUI nutzt denselben Importer in G2.
+
+Die folgenden Abnahmetests werden für KiCad 10 und KiCad 11 getrennt durchgeführt. Für jede Hauptversion verwenden wir einen darin gespeicherten Schaltplan und den zugehörigen Netzlistenexport. Das Prüfprotokoll nennt die genaue KiCad-Version und den verwendeten Importweg.
 
 | Abnahmetest | Erwartetes Ergebnis |
 |---|---|
