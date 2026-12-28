@@ -203,3 +203,43 @@ fn pin_profiles() {
     let z = samples(&execute(&job, true))[0][2];
     assert!(z.abs() < 1e-9);
 }
+/// Exercise the entire RC reset, binary counter, base drive and LED circuit.
+#[test]
+fn counter_led() {
+    let path = execute(&project("counter"), true);
+    let rows = samples(&path);
+    assert_eq!(rows.last().unwrap()[0], 1e-6);
+    let peak = rows.iter().map(|r| r[5]).fold(0., f64::max);
+    assert!((0.005..0.008).contains(&peak));
+    assert!(rows.last().unwrap()[5] < 1e-6);
+    let digital = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert!(digital.lines().last().unwrap().ends_with("U1.Q2,1"));
+    assert_eq!(
+        digital.lines().filter(|l| l.ends_with("U1.Q0,1")).count(),
+        2
+    );
+}
+/// Independent gates share power pins but not input state.
+#[test]
+fn quad() {
+    let path = execute(&project("quad"), true);
+    let rows = samples(&path);
+    assert!(rows[0][1] > 4.9 && rows.iter().any(|r| r[1] < 0.1));
+    assert!(rows.iter().all(|r| r[2] < 0.01 && r[3] > 4.9 && r[4] > 4.9));
+}
+/// A positive differential input should drive a finite load towards VCC.
+#[test]
+fn comparator() {
+    let mut job = project("counter");
+    let parts = job.circuit["components"].as_array_mut().unwrap();
+    parts.truncate(1);
+    parts.push(
+        json!({"id":"U","model":"CMP_demo","pins":{"P":"v5","N":"0","VCC":"v5","GND":"0","Y":"y"}}),
+    );
+    parts.push(json!({"id":"R","kind":"resistor","pins":{"p":"y","n":"0"},"value":"1 kOhm"}));
+    job.digital.clear();
+    job.analog = vec!["V(y)".to_string()];
+    job.stop = 1e-8;
+    let path = execute(&job, true);
+    assert!((4.4..4.6).contains(&samples(&path)[0][1]));
+}

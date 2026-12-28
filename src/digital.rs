@@ -91,7 +91,11 @@ impl Digital {
                 continue;
             }
             let pins = c["pins"].as_object().context("missing pins")?;
-            let names: Vec<_> = pins.keys().cloned().collect();
+            let names: Vec<_> = pins
+                .keys()
+                .filter(|x| !electrical || !matches!(x.as_str(), "GND" | "VCC"))
+                .cloned()
+                .collect();
             let f = if electrical { &m["logic"] } else { m };
             let function = if let Some(name) = f["function"].as_str() {
                 &job.lib["functions"][name]

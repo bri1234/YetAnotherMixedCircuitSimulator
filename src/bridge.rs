@@ -2,7 +2,7 @@
 use crate::{
     analog::{Analog, Branch, Law},
     digital::Digital,
-    input::{Job, list, positive, si, text},
+    input::{Job, positive, si, text},
     spline::Curve,
 };
 use anyhow::{Context, Result, ensure};
@@ -44,7 +44,15 @@ impl Ramp {
     }
     /// Limit steps during a transition and land on the endpoint.
     pub fn boundary(&self, t: f64) -> Option<f64> {
-        (t < self.end).then(|| self.end.min(t + (self.end - self.start) / 8.))
+        // Avoid a final sub-ulp interval after eight rounded ramp increments.
+        (t < self.end).then(|| {
+            let next = t + (self.end - self.start) / 8.;
+            if self.end - next <= 16. * f64::EPSILON * self.end {
+                self.end
+            } else {
+                next
+            }
+        })
     }
     /// Begin a new transition, or apply the DC value immediately.
     pub fn update(&mut self, t: f64, logic: &Digital) -> Result<bool> {
@@ -106,21 +114,15 @@ impl Analog {
         } else {
             logic
         };
-        let inputs: Vec<String> = if f["kind"] == "counter" {
-            pins.as_object()
-                .unwrap()
-                .keys()
-                .filter(|pin| {
-                    !matches!(pin.as_str(), "GND" | "VCC")
-                        && **pin != text(&f["output"])
-                        && **pin != text(&f["carry"]["pin"])
-                })
-                .cloned()
-                .collect()
-        } else {
-            list(&f["inputs"]).map(|v| text(v).into()).collect()
-        };
-        for pin in inputs {
+        let names: Vec<_> = pins
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|x| !matches!(x.as_str(), "VCC" | "GND"))
+            .cloned()
+            .collect();
+        let def = crate::logic::Function::compile(f, &names)?;
+        for pin in def.inputs {
             let key = format!("{id}.{pin}");
             let p = self.node(text(&pins[&pin]));
             let th = &input["threshold"];
@@ -156,14 +158,8 @@ impl Analog {
                 },
             });
         }
-        let mut outputs: Vec<_> = list(&f["outputs"]).map(text).collect();
-        if let Some(pin) = f["output"].as_str() {
-            outputs.push(pin)
-        }
-        if let Some(pin) = f["carry"]["pin"].as_str() {
-            outputs.push(pin)
-        }
-        for pin in outputs {
+        for port in def.outputs {
+            let pin = port.as_str();
             let y = self.node(text(&pins[pin]));
             for (high, k, p, n) in [(true, "pull_up", vcc, y), (false, "pull_down", y, gnd)] {
                 if profile[k].is_null() {

@@ -200,7 +200,7 @@ impl Job {
         };
         let analog = list(&o["analog"]).map(|x| text(x).to_string()).collect();
         let digital = list(&o["digital"]).map(|x| text(x).to_string()).collect();
-        let job = Self {
+        let mut job = Self {
             file,
             circuit_file,
             spec,
@@ -212,6 +212,7 @@ impl Job {
             analog,
             digital,
         };
+        crate::package::expand(&mut job)?;
         job.check()
             .with_context(|| job.circuit_file.display().to_string())?;
         Ok(job)

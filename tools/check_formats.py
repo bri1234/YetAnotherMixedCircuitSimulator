@@ -57,10 +57,11 @@ def check_references(circuit_path, circuit, output, validators):
     models = {}
     functions = {}
     families = {}
+    packages = {}
     for filename in circuit.get("libraries", []):
         path = circuit_path.parent / filename
         library = validate_file(path, validators["model"])
-        for name, entries in (("models", models), ("functions", functions), ("families", families)):
+        for name, entries in (("models", models), ("functions", functions), ("families", families), ("packages", packages)):
             for key, definition in library.get(name, {}).items():
                 require(key not in entries, f"Duplicate {name} entry: {key}")
                 entries[key] = definition
@@ -74,7 +75,15 @@ def check_references(circuit_path, circuit, output, validators):
         nets.update(pins[name].values())
         if "model" in part:
             model = models[part["model"]]
-            require(set(model["pins"]) == set(pins[name]), f"Pin mismatch: {name}")
+            if "package" in model:
+                package = packages[model["package"]]
+                expected = {str(n) for n in range(1, package["pins"] + 1)}
+                for index, unit in enumerate(package["units"]):
+                    alias = name + chr(ord("A") + index)
+                    pins[alias] = dict(zip(package["pin_order"], unit, strict=True))
+            else:
+                expected = set(model["pins"])
+            require(expected == set(pins[name]), f"Pin mismatch: {name}")
             if "family" in model:
                 require(model["family"] in families, f"Unknown family: {name}")
             if "function" in model:

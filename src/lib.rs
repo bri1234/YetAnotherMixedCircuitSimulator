@@ -1,5 +1,6 @@
 //! Safe mixed-signal simulation and versioned file formats.
 #![forbid(unsafe_code)]
+pub mod active;
 pub mod analog;
 pub mod bridge;
 pub mod digital;
@@ -7,6 +8,7 @@ pub mod input;
 pub mod logic;
 pub mod matrix;
 pub mod output;
+pub mod package;
 pub mod spline;
 use anyhow::Result;
 pub mod transient;

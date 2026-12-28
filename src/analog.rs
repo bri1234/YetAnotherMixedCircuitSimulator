@@ -10,6 +10,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 /// The extra current for a capacitor also enforces its initial voltage when specified.
 pub enum Law {
+    Active(Box<crate::active::Active>),
     Driver {
         ramp: crate::bridge::Ramp,
         current: Curve,
@@ -73,6 +74,16 @@ impl Analog {
             }
             if let Some(name) = c["model"].as_str() {
                 let model = &job.lib["models"][name];
+                if matches!(text(&model["kind"]), "npn" | "comparator" | "opamp") {
+                    let device = crate::active::Active::compile(&mut net, c, model)?;
+                    net.parts.push(Branch {
+                        id: id.into(),
+                        p: 0,
+                        n: 0,
+                        law: Law::Active(Box::new(device)),
+                    });
+                    continue;
+                }
                 if model["kind"] == "digital" {
                     continue;
                 }
@@ -142,6 +153,10 @@ impl Analog {
         for branch in &self.parts {
             let (p, n) = (branch.p, branch.n);
             let (g, offset, index) = match &branch.law {
+                Law::Active(a) => {
+                    a.stamp(&mut m, x, step);
+                    continue;
+                }
                 Law::Diode {
                     current,
                     charge,
@@ -227,28 +242,28 @@ impl Analog {
             .map(|(i, row)| {
                 let rhs = row[x.len()];
                 let mut sum = -rhs;
-                let mut scale = rhs.abs();
+
                 for (a, v) in row.iter().zip(x) {
                     sum += a * v;
-                    scale += (a * v).abs();
                 }
                 let abs = if i == 0 || self.names[i].starts_with("I(") && row[i] == 0. {
                     lim.volts
                 } else {
                     lim.amps
                 };
-                (sum.abs() / (abs + lim.rtol * scale), i)
+                (sum.abs() / abs, i)
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
             .unwrap()
     }
     /// Solve with backtracking and independent residual and correction tests.
     pub fn implicit(&self, step: Step, lim: &Limits, stats: &mut Stats) -> Result<Vec<f64>> {
-        if !self
-            .parts
-            .iter()
-            .any(|b| matches!(b.law, Law::Diode { .. } | Law::Driver { .. }))
-        {
+        if !self.parts.iter().any(|b| {
+            matches!(
+                b.law,
+                Law::Diode { .. } | Law::Driver { .. } | Law::Active(_)
+            )
+        }) {
             return self.solve(step);
         }
         let mut x = step.prev.to_vec();
@@ -329,6 +344,7 @@ impl Analog {
                     .find(|b| b.id == id)
                     .context("unknown branch")?;
                 let current = match &b.law {
+                    Law::Active(a) => return Ok(a.probe(x, pin)),
                     Law::Driver { index: k, .. }
                     | Law::Diode { index: k, .. }
                     | Law::Voltage(_, k)

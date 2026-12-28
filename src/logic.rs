@@ -181,6 +181,7 @@ pub struct Function {
     action: Action,
     previous: Words,
     state: Vec<String>,
+    split: bool,
 }
 /// Collect named ports in the declared order.
 fn ports(v: &Value) -> Vec<String> {
@@ -189,6 +190,7 @@ fn ports(v: &Value) -> Vec<String> {
 impl Function {
     /// Convert inline gates or a named function to a validated primitive.
     pub fn compile(f: &Value, pins: &[String]) -> Result<Self> {
+        let mut split = false;
         let mut inputs = ports(&f["inputs"]);
         let mut outputs = ports(&f["outputs"]);
         let mut state = ports(&f["initial"]);
@@ -263,6 +265,11 @@ impl Function {
                 );
                 outputs.push(text(&f["output"]).into());
                 ensure!(width(&outputs[0]) == bits, "counter output width");
+                if !pins.contains(&outputs[0]) {
+                    split = true;
+                    outputs = (0..bits).map(|i| format!("Q{i}")).collect();
+                    state = vec!["X".repeat(bits), "X".into()];
+                }
                 let carry = if let Some(c) = f.get("carry") {
                     outputs.push(text(&c["pin"]).into());
                     Some(Expr::parse(text(&c["expression"]))?)
@@ -326,6 +333,7 @@ impl Function {
             state = outputs.iter().map(|p| get(&Words::new(), p)).collect()
         }
         Ok(Self {
+            split,
             inputs,
             outputs,
             action,
@@ -412,6 +420,13 @@ impl Function {
             }
         }
         self.previous = values;
+        if self.split {
+            let mut bits: Vec<_> = self.state[0].chars().rev().map(|x| x.to_string()).collect();
+            if self.outputs.len() > bits.len() {
+                bits.push(self.state[1].clone())
+            }
+            return bits;
+        }
         self.state.clone()
     }
 }

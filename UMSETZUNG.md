@@ -23,3 +23,7 @@ Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstab
 ## M4 – Kopplung
 
 Die beiden 5-V-Profile unter §examples/models/families.json§ sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
+
+## M5 – Demonstrator
+
+Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eines Gehäuses erzeugt Instanzen U1A bis U1D, deren Signalnamen auch zur Messung dienen. Der erste TTL-Zähler ist ein generischer vierstelliger Binärzähler. Die vereinfachten Transistor- und LED-Kennlinien dienen der Funktionsprüfung. Bei 1 µs ergibt sich Zählerstand 4. Die Referenzschaltung enthält keine Bauteiltoleranzen oder Temperaturabhängigkeit. Bei Treiberflanken vermeidet die Zusammenfassung numerisch identischer Grenzen extrem kleine Restschritte.

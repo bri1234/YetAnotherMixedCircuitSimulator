@@ -44,6 +44,58 @@
         {
           "type": "object",
           "properties": {
+            "kind": {"const":"npn"},
+            "pins": {"const":["C","B","E"]},
+            "source": {"type":"string","minLength":1},
+            "junction": {"$ref":"#/$defs/iv"},
+            "alpha_f": {"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1},
+            "alpha_r": {"type":"number","exclusiveMinimum":0,"exclusiveMaximum":1}
+          },
+          "required": ["kind","pins","source","junction","alpha_f","alpha_r"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"enum":["comparator","opamp"]},
+            "pins": {"const":["P","N","Y","VCC","GND"]},
+            "source": {"type":"string","minLength":1},
+            "gain": {"type":"number","exclusiveMinimum":0},
+            "resistance": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?Ohm$"
+            },
+            "current_limit": {
+              "type": "string",
+              "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+            },
+            "tau": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+            }
+          },
+          "required": ["kind","pins","source","gain","resistance","current_limit"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {"const":"nmos"},
+            "pins": {"const":["D","G","S"]},
+            "source": {"type":"string","minLength":1},
+            "threshold": {
+              "type": "string",
+              "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+            },
+            "beta": {"type":"number","exclusiveMinimum":0},
+            "body": {"$ref":"#/$defs/iv"}
+          },
+          "required": ["kind","pins","source","threshold","beta","body"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": {"const":"diode"},
             "pins": {"const":["A","K"]},
             "source": {"type":"string","minLength":1},

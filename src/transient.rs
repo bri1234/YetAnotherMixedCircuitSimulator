@@ -170,10 +170,12 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &AtomicBo
             out.stats.accepted + out.stats.rejected < lim.budget,
             "BUDGET_EXCEEDED: maximum attempts"
         );
-        let end = (t + h)
-            .min(job.stop)
-            .min(net.boundary(t))
-            .min(digital.next_time());
+        let boundary = job.stop.min(net.boundary(t)).min(digital.next_time());
+        let end = if boundary - (t + h) <= 16. * f64::EPSILON * boundary {
+            boundary
+        } else {
+            t + h
+        };
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
         let mut solve =
