@@ -124,6 +124,10 @@ Eine eigene Desktop-Anwendung im Cargo-Workspace verwendet **Rust und egui**. Si
 └───────────────────────────────────────────────────────────────┘
 ~~~
 
+#### Sprache der Oberfläche
+
+Die GUI unterstützt Deutsch und Englisch. Sie erkennt die Systemsprache beim Start und erlaubt den Wechsel unter **Einstellungen → Sprache** auch ohne geöffneten Auftrag. Eine manuelle Auswahl gilt sofort und bleibt pro Benutzer gespeichert. Die Übersetzungen liegen in [de.toml](gui/locales/de.toml) und [en.toml](gui/locales/en.toml) und werden beim Kompilieren in die Anwendung eingebunden. Fehlende Übersetzungen und unbekannte Systemsprachen fallen auf Englisch zurück. Der Rechenkern, die Modell- und Dateiformate und die technischen Meldungscodes bleiben sprachunabhängig.
+
 #### G1 – Signalansicht (Waveform Viewer)
 
 Der Anwender öffnet einen [Ergebnisordner](OUTPUT_FORMAT.md), wählt links Signale aus und ordnet sie als Kurven oder digitale Spuren an. Ein gemeinsamer Zeitbereich hält alle Spuren beim Zoomen und Verschieben synchron. Beim [belasteten CMOS-Inverter](examples/mixed/simulation.json) lässt sich so die interne Umschaltung von `U1A.Y` mit dem Spannungsverlauf an `V(out_n)` vergleichen.

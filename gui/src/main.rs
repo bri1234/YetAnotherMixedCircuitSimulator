@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod data;
 mod editor;
+mod i18n;
 mod run;
 mod view;
 mod worker;
@@ -13,6 +14,7 @@ use yacs::input::text;
 /// State belonging to the active desktop window.
 #[derive(Default)]
 struct App {
+    preferences: i18n::Preferences,
     editor: editor::Editor,
     run: run::Run,
     data: Data,
@@ -36,8 +38,13 @@ impl App {
     }
     /// Display the navigation bar, status and signal workspace.
     fn show(&mut self, ctx: &Context) {
+        if self.run.settings {
+            self.run
+                .settings(ctx, &mut self.message, &mut self.preferences);
+        }
+        let lang = self.preferences.language();
         if self.editor.open {
-            self.editor.show(ctx);
+            self.editor.show(ctx, lang);
         }
         if let Err(e) = self.poll(ctx) {
             self.message = format!("{e:#}");
@@ -47,17 +54,17 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("YACS").color(Color32::from_rgb(91, 224, 182)));
                 ui.separator();
-                ui.toggle_value(&mut self.editor.open, "Modelle");
-                if let Err(e) = self.run.tools(ui) {
+                ui.toggle_value(&mut self.editor.open, lang.t("models"));
+                if let Err(e) = self.run.tools(ui, lang) {
                     self.message = format!("{e:#}");
                 }
                 if self.run.worker.is_none()
-                    && ui.button("Ergebnis öffnen…").clicked()
+                    && ui.button(lang.t("open_results")).clicked()
                     && let Some(path) = rfd::FileDialog::new().pick_folder()
                 {
                     self.open(&path);
                 }
-                if self.run.worker.is_none() && ui.button("Neu laden").clicked() {
+                if self.run.worker.is_none() && ui.button(lang.t("reload")).clicked() {
                     self.open(&self.data.dir.clone());
                 }
             });
@@ -65,7 +72,7 @@ impl App {
         });
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.strong(text(&self.data.meta["status"]));
+                ui.strong(lang.t(text(&self.data.meta["status"])));
                 ui.monospace(si(self.data.last(), "s"));
                 if let Some(stop) = self.data.meta["stop_s"].as_f64() {
                     ui.add(
@@ -86,19 +93,19 @@ impl App {
                 ui.label(self.data.dir.display().to_string());
             });
             if !self.message.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, &self.message);
+                ui.colored_label(Color32::LIGHT_RED, lang.t(&self.message));
             }
         });
         SidePanel::left("measurements")
             .default_width(228.)
             .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.view.side(ui, &mut self.data));
+                ScrollArea::vertical().show(ui, |ui| self.view.side(ui, &mut self.data, lang));
             });
         CentralPanel::default().show(ctx, |ui| {
             if self.run.diagnostics {
-                self.view.attempts(ui, &self.run.attempts);
+                self.view.attempts(ui, &self.run.attempts, lang);
             }
-            self.view.show(ui, &self.data)
+            self.view.show(ui, &self.data, lang)
         });
     }
 }

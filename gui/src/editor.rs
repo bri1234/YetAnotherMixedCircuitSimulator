@@ -1,5 +1,5 @@
 //! Transactional library editing with curve and derivative preview.
-use crate::view::si;
+use crate::{i18n::Language, view::si};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -63,10 +63,10 @@ impl Editor {
         input::parse_document(&self.raw, "model", self.toml())?;
         ensure!(
             fs::read_to_string(&self.file)? == self.original,
-            "Die Datei wurde außerhalb des Editors geändert."
+            "external_edit"
         );
         let mut temp =
-            tempfile::NamedTempFile::new_in(self.file.parent().context("missing folder")?)?;
+            tempfile::NamedTempFile::new_in(self.file.parent().context("missing_folder")?)?;
         temp.write_all(self.raw.as_bytes())?;
         temp.as_file_mut().sync_all()?;
         temp.persist(&self.file)?;
@@ -101,7 +101,7 @@ impl Editor {
     }
     /// Apply a table edit, retaining the draft if a constraint fails.
     fn edit(&mut self, path: &str, row: usize, pair: [f64; 2]) -> Result<()> {
-        let table = self.doc.pointer_mut(path).context("missing table")?;
+        let table = self.doc.pointer_mut(path).context("missing_table")?;
         table["points"][row] = json!(pair);
         let raw = if self.toml() {
             toml::to_string_pretty(&self.doc)?
@@ -113,8 +113,13 @@ impl Editor {
         Ok(())
     }
     /// Draw both curves and return a dragged knot in the original table units.
-    fn plot(&mut self, ui: &mut Ui, path: &str) -> Result<Option<(usize, [f64; 2])>> {
-        let table = self.doc.pointer(path).context("missing curve")?;
+    fn plot(
+        &mut self,
+        ui: &mut Ui,
+        path: &str,
+        lang: Language,
+    ) -> Result<Option<(usize, [f64; 2])>> {
+        let table = self.doc.pointer(path).context("missing_curve")?;
         let (unit, slope) = if path.ends_with("/charge") {
             ("C", "F")
         } else {
@@ -122,7 +127,7 @@ impl Editor {
         };
         let points = wave::points(table, "V", unit)?;
         let curve = library::curve(&self.doc, path)?;
-        let (left, right) = (points[0].0, points.last().context("empty curve")?.0);
+        let (left, right) = (points[0].0, points.last().context("empty_curve")?.0);
         let samples: Vec<_> = (0..=512)
             .map(|i| {
                 let x = left + (right - left) * i as f64 / 512.;
@@ -141,7 +146,11 @@ impl Editor {
                 .map(|p| p.1[index])
                 .fold(f64::NEG_INFINITY, f64::max);
             let range = (high - low).max(1e-24);
-            let label = if index == 0 { "Kennlinie" } else { "Ableitung" };
+            let label = if index == 0 {
+                lang.t("curve")
+            } else {
+                lang.t("derivative")
+            };
             ui.monospace(format!(
                 "{label}    {} … {}     {} … {}",
                 si(left, "V"),
@@ -214,10 +223,10 @@ impl Editor {
         Ok(change)
     }
     /// Present a table with precise numerical input alongside the graphical controls.
-    fn table(&mut self, ui: &mut Ui) -> Result<()> {
+    fn table(&mut self, ui: &mut Ui, lang: Language) -> Result<()> {
         let paths = library::paths(&self.doc);
         if paths.is_empty() {
-            ui.label("Keine Kennlinien. Quelltext öffnen, um die Bibliothek zu bearbeiten.");
+            ui.label(lang.t("no_curves"));
             return Ok(());
         }
         self.selected = self.selected.min(paths.len() - 1);
@@ -230,14 +239,14 @@ impl Editor {
                 }
             });
         let path = &paths[self.selected];
-        let mut change = match self.plot(ui, path) {
+        let mut change = match self.plot(ui, path, lang) {
             Ok(c) => c,
             Err(e) => {
-                ui.colored_label(Color32::LIGHT_RED, format!("{e:#}"));
+                ui.colored_label(Color32::LIGHT_RED, lang.t(&format!("{e:#}")));
                 None
             }
         };
-        let table = self.doc.pointer(path).context("missing table")?;
+        let table = self.doc.pointer(path).context("missing_table")?;
         Grid::new("points").striped(true).show(ui, |ui| {
             ui.strong("Index");
             ui.strong(text(&table["units"][0]));
@@ -268,32 +277,33 @@ impl Editor {
         Ok(())
     }
     /// Offer file operations and both text and table editing in one window.
-    pub fn show(&mut self, ctx: &Context) {
+    pub fn show(&mut self, ctx: &Context, lang: Language) {
         let mut open = self.open;
-        Window::new("Modellbibliothek")
+        Window::new(lang.t("library"))
+            .id(Id::new("model_editor"))
             .open(&mut open)
             .default_width(650.)
             .resizable(true)
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Bibliothek öffnen…").clicked()
+                    if ui.button(lang.t("open_library")).clicked()
                         && (self.raw == self.original
                             || rfd::MessageDialog::new()
-                                .set_title("Arbeitskopie")
-                                .set_description("Ungespeicherte Änderungen verwerfen?")
+                                .set_title(lang.t("draft"))
+                                .set_description(lang.t("discard"))
                                 .set_buttons(rfd::MessageButtons::OkCancel)
                                 .show()
                                 == rfd::MessageDialogResult::Ok)
                         && let Some(file) = rfd::FileDialog::new()
-                            .add_filter("Modelle", &["json", "toml"])
+                            .add_filter(lang.t("models"), &["json", "toml"])
                             .pick_file()
                         && let Err(e) = self.load(&file)
                     {
                         self.error = format!("{e:#}");
                     }
                     if ui
-                        .add_enabled(!self.undo.is_empty(), Button::new("Rückgängig"))
+                        .add_enabled(!self.undo.is_empty(), Button::new(lang.t("undo")))
                         .clicked()
                     {
                         self.undo();
@@ -301,26 +311,24 @@ impl Editor {
                     if ui
                         .add_enabled(
                             self.raw != self.original && self.error.is_empty(),
-                            Button::new("Speichern"),
+                            Button::new(lang.t("save")),
                         )
                         .clicked()
                         && let Err(e) = self.save()
                     {
                         self.error = format!("{e:#}");
                     }
-                    ui.toggle_value(&mut self.source, "Quelltext");
+                    ui.toggle_value(&mut self.source, lang.t("source"));
                 });
                 ui.label(self.file.display().to_string());
                 if !self.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, &self.error);
+                    ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
                 }
                 if self.file.as_os_str().is_empty() {
                     return;
                 }
                 if self.changed_table {
-                    ui.label(
-                        "Tabellenänderungen formatieren die Datei neu. TOML-Kommentare entfallen.",
-                    );
+                    ui.label(lang.t("reformat"));
                 }
                 if self.source {
                     let mut draft = self.raw.clone();
@@ -335,7 +343,7 @@ impl Editor {
                     {
                         self.change(draft);
                     }
-                } else if let Err(e) = self.table(ui) {
+                } else if let Err(e) = self.table(ui, lang) {
                     self.error = format!("{e:#}");
                 }
             });
@@ -365,7 +373,7 @@ mod tests {
         e.load(&file).unwrap();
         assert_eq!(sample, library::curve(&e.doc, p).unwrap().at(0.52));
         let ctx = Context::default();
-        let output = ctx.run(RawInput::default(), |ctx| e.show(ctx));
+        let output = ctx.run(RawInput::default(), |ctx| e.show(ctx, Language::English));
         assert!(!output.shapes.is_empty());
     }
     /// Load each bundled model document through the editor.

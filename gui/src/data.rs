@@ -110,11 +110,11 @@ fn rows(
         }
         if *offset != 0 {
             let mut cells = line.trim_end().split(',');
-            let t = cells.next().context("missing time")?.parse::<f64>()?;
+            let t = cells.next().context("missing_time")?.parse::<f64>()?;
             if t > last {
                 break;
             }
-            ensure!(t.is_finite() && t >= 0., "invalid time");
+            ensure!(t.is_finite() && t >= 0., "invalid_time");
             append(t, &cells.collect::<Vec<_>>())?;
         }
         *offset += size as u64;
@@ -188,7 +188,7 @@ impl Data {
         let m = read("metadata.json")?;
         ensure!(
             m["schema_version"] == 1 && m["stop_s"].as_f64().is_some_and(|t| t > 0.),
-            "Unbekanntes Ergebnisformat"
+            "unknown_format"
         );
         if self.meta.is_null() {
             self.analog = list(&m["analog"])
@@ -221,12 +221,12 @@ impl Data {
             &mut self.offsets[0],
             last,
             |t, cells| {
-                ensure!(cells.len() == count, "invalid analog columns");
+                ensure!(cells.len() == count, "invalid_analog");
                 let values = cells
                     .iter()
                     .map(|v| v.parse::<f64>())
                     .collect::<Result<Vec<_>, _>>()?;
-                ensure!(values.iter().all(|v| v.is_finite()), "non-finite sample");
+                ensure!(values.iter().all(|v| v.is_finite()), "invalid_sample");
                 for (c, v) in self.analog.iter_mut().zip(values) {
                     c.points.push([t, v]);
                 }
@@ -239,12 +239,12 @@ impl Data {
             &mut self.offsets[1],
             last,
             |t, cells| {
-                ensure!(cells.len() == 3, "invalid digital columns");
+                ensure!(cells.len() == 3, "invalid_digital");
                 let c = self
                     .digital
                     .iter_mut()
                     .find(|c| c.name == cells[1])
-                    .context("unknown signal")?;
+                    .context("unknown_signal")?;
                 c.events.push((t, cells[0].parse()?, cells[2].into()));
                 Ok(())
             },

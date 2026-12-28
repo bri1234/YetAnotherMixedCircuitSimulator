@@ -1,5 +1,11 @@
 //! Simulation request editing and worker lifecycle.
-use crate::{App, data::Data, view::View, worker::Worker};
+use crate::{
+    App,
+    data::Data,
+    i18n::{Language, Preferences},
+    view::View,
+    worker::Worker,
+};
 use anyhow::{Context as _, Result};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -79,7 +85,7 @@ impl Run {
         Ok(())
     }
     /// Import a project or refresh the currently selected KiCad conversion.
-    fn import(&mut self, extension: &str, refresh: bool) -> Result<()> {
+    fn import(&mut self, extension: &str, refresh: bool, lang: Language) -> Result<()> {
         let Some(src) = rfd::FileDialog::new()
             .add_filter("KiCad", &[extension])
             .pick_file()
@@ -87,13 +93,13 @@ impl Run {
             return Ok(());
         };
         let dir = if refresh {
-            let target = self.file.parent().context("Kein Projekt geöffnet")?;
+            let target = self.file.parent().context("no_project")?;
             let old = input::read(&target.join("circuit.json"), "circuit")?;
             let changes = kicad::changes(&old, &kicad::import(&src)?);
-            let prompt = format!(
-                "Schaltung in {} ersetzen?\nGeänderte Bauteile: {changes:?}",
-                target.display()
-            );
+            let prompt = lang
+                .t("confirm_replace")
+                .replace("{changes}", &changes.join(", "))
+                .replace("{folder}", &target.display().to_string());
             if rfd::MessageDialog::new()
                 .set_title("KiCad")
                 .set_description(prompt)
@@ -107,7 +113,7 @@ impl Run {
             target.to_owned()
         } else {
             let Some(target) = rfd::FileDialog::new()
-                .set_title("Leeren Projektordner wählen")
+                .set_title(lang.t("project_folder"))
                 .pick_folder()
             else {
                 return Ok(());
@@ -127,34 +133,42 @@ impl Run {
         ui.end_row();
     }
     /// Show run settings independently of the active worker's immutable snapshot.
-    fn settings(&mut self, ctx: &Context, message: &mut String) {
+    pub fn settings(&mut self, ctx: &Context, message: &mut String, preferences: &mut Preferences) {
         let mut open = self.settings;
-        Window::new("Simulationsauftrag")
+        Window::new(preferences.language().t("settings"))
+            .id(Id::new("settings_window"))
             .open(&mut open)
             .default_width(470.)
             .show(ctx, |ui| {
+                preferences.picker(ui);
+                if self.spec.is_null() {
+                    return;
+                }
+                let lang = preferences.language();
+                ui.separator();
+                ui.heading(lang.t("job"));
                 ui.label(self.file.display().to_string());
                 let a = &mut self.spec["analysis"];
                 ui.horizontal(|ui| {
                     ui.selectable_value(
                         &mut a["method"],
                         json!("backward_euler"),
-                        "Impliziter Euler",
+                        lang.t("backward_euler"),
                     );
                     ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2");
                 });
                 Grid::new("params").striped(true).show(ui, |ui| {
-                    Self::field(ui, "Endzeit", a, "stop", "");
-                    Self::field(ui, "Max. Schritt", a, "max_step", "");
+                    Self::field(ui, lang.t("stop_time"), a, "stop", "");
+                    Self::field(ui, lang.t("max_step"), a, "max_step", "");
                     if a["solver"].is_null() {
                         a["solver"] = json!({});
                     }
                     let s = &mut a["solver"];
-                    Self::field(ui, "Min. Schritt", s, "min_step", "1 fs");
-                    Self::field(ui, "Spannungstoleranz", s, "atol_v", "1 uV");
-                    Self::field(ui, "Stromtoleranz", s, "atol_i", "1 nA");
+                    Self::field(ui, lang.t("min_step"), s, "min_step", "1 fs");
+                    Self::field(ui, lang.t("voltage_tol"), s, "atol_v", "1 uV");
+                    Self::field(ui, lang.t("current_tol"), s, "atol_i", "1 nA");
                     let mut tol = s["rtol"].as_f64().unwrap_or(4e-5);
-                    ui.label("Relative Toleranz");
+                    ui.label(lang.t("relative_tol"));
                     if ui
                         .add(DragValue::new(&mut tol).speed(1e-6).range(1e-15..=1.))
                         .changed()
@@ -162,18 +176,18 @@ impl Run {
                         s["rtol"] = json!(tol);
                     }
                     ui.end_row();
-                    ui.label("Analog");
+                    ui.label(lang.t("analog"));
                     ui.text_edit_singleline(&mut self.analog);
                     ui.end_row();
-                    ui.label("Digital");
+                    ui.label(lang.t("digital"));
                     ui.text_edit_singleline(&mut self.digital);
                     ui.end_row();
                 });
-                ui.small("Kanäle mit Komma trennen. Änderungen gelten ab dem nächsten Start.");
-                ui.checkbox(&mut self.paused_start, "Pausiert starten");
-                if ui.button("Auftrag prüfen").clicked() {
+                ui.small(lang.t("channels_help"));
+                ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
+                if ui.button(lang.t("validate_job")).clicked() {
                     *message = match self.job() {
-                        Ok(_) => "Auftrag gültig".into(),
+                        Ok(_) => "valid_job".into(),
                         Err(e) => format!("{e:#}"),
                     };
                 }
@@ -181,8 +195,8 @@ impl Run {
         self.settings = open;
     }
     /// Process toolbar commands and report validation failures in the status bar.
-    pub fn tools(&mut self, ui: &mut Ui) -> Result<()> {
-        if ui.button("Auftrag…").clicked()
+    pub fn tools(&mut self, ui: &mut Ui, lang: Language) -> Result<()> {
+        if ui.button(lang.t("open_job")).clicked()
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Simulation", &["json"])
                 .pick_file()
@@ -192,14 +206,14 @@ impl Run {
         if let Some(result) = ui
             .menu_button("KiCad", |ui| -> Result<()> {
                 for (label, ext, refresh) in [
-                    ("Schaltplan öffnen…", "kicad_sch", false),
-                    ("Netzliste importieren…", "xml", false),
-                    ("Schaltung aktualisieren…", "kicad_sch", true),
-                    ("Aus XML aktualisieren…", "xml", true),
+                    (lang.t("open_schematic"), "kicad_sch", false),
+                    (lang.t("import_netlist"), "xml", false),
+                    (lang.t("refresh_circuit"), "kicad_sch", true),
+                    (lang.t("refresh_xml"), "xml", true),
                 ] {
                     if ui.button(label).clicked() {
                         ui.close_menu();
-                        self.import(ext, refresh)?;
+                        self.import(ext, refresh, lang)?;
                     }
                 }
                 Ok(())
@@ -208,31 +222,33 @@ impl Run {
         {
             result?
         }
-        if !self.spec.is_null() {
-            ui.toggle_value(&mut self.settings, "Einstellungen");
-        }
+        ui.toggle_value(&mut self.settings, lang.t("settings"));
         if let Some(worker) = &self.worker {
             let s = &worker.session;
             let pause = s.pause.load(SeqCst);
             if ui
-                .button(if pause { "Fortsetzen" } else { "Pause" })
+                .button(if pause {
+                    lang.t("resume")
+                } else {
+                    lang.t("pause")
+                })
                 .clicked()
             {
                 s.pause.store(!pause, SeqCst);
             }
             if s.paused.load(SeqCst) {
-                ui.label("Pausiert");
+                ui.label(lang.t("paused"));
             }
-            if ui.button("Abbrechen").clicked() {
+            if ui.button(lang.t("cancel")).clicked() {
                 s.stop.store(true, SeqCst);
             }
         } else if ui
-            .add_enabled(!self.spec.is_null(), Button::new("▶ Start"))
+            .add_enabled(!self.spec.is_null(), Button::new(lang.t("start")))
             .clicked()
         {
             self.launch()?;
         }
-        ui.toggle_value(&mut self.diagnostics, "Diagnose");
+        ui.toggle_value(&mut self.diagnostics, lang.t("diagnostics"));
         Ok(())
     }
 }
@@ -248,9 +264,6 @@ impl Drop for Run {
 impl App {
     /// Poll the worker and append only newly committed samples.
     pub fn poll(&mut self, ctx: &Context) -> Result<()> {
-        if self.run.settings {
-            self.run.settings(ctx, &mut self.message);
-        }
         let Some(w) = &self.run.worker else {
             return Ok(());
         };
@@ -272,7 +285,7 @@ impl App {
         if done && let Some(w) = self.run.worker.take() {
             w.handle
                 .join()
-                .map_err(|_| anyhow::anyhow!("Worker beendet"))??;
+                .map_err(|_| anyhow::anyhow!("worker_failed"))??;
         }
         update
     }

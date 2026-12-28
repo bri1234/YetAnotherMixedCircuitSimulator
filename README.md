@@ -1,6 +1,6 @@
 # YetAnotherCircuitSim
 
-Rust-Simulator für analoge und digitale Transienten mit CLI und deutschsprachiger Desktop-Oberfläche. Der erste Demonstrator ist ein TTL-Zähler mit RC-Reset, Transistor und LED.
+Rust-Simulator für analoge und digitale Transienten mit CLI und Desktop-Oberfläche auf Deutsch und Englisch. Der erste Demonstrator ist ein TTL-Zähler mit RC-Reset, Transistor und LED.
 
 ## Quick start (English)
 
@@ -9,9 +9,9 @@ On Linux, run [`./start.sh`](start.sh) in a desktop session. If the executable b
 
 Both launchers use the existing release build. If it is missing, they build the GUI with Cargo. Building requires a Rust toolchain and a native linker. After changing the source, run `cargo build --release --locked -p yacs-gui` to update the executable.
 
-1. The launcher opens the TTL counter and LED example. The GUI is in German.
-2. Click **Start** to run the simulation. Select signals on the left and use **Diagnose** to inspect solver steps.
-3. Find the results in `results/run-…/output`. Use **Ergebnis öffnen…** to reopen a result folder.
+1. The launcher opens the TTL counter and LED example. The GUI follows the system language and defaults to English for unsupported languages. To switch from German, choose **Einstellungen → Sprache → English**. The change takes effect immediately and is saved for your user account. Choose **Settings → Language → Automatic** to follow the system again.
+2. Click **Start** to run the simulation. Select signals on the left and use **Diagnostics** to inspect solver steps.
+3. Find the results in `results/run-…/output`. Use **Open results…** to reopen a result folder.
 
 To open a different job or a result folder, pass its path to the launcher. Relative paths start at the project root.
 
@@ -26,6 +26,8 @@ To open a different job or a result folder, pass its path to the launcher. Relat
 ## Schnellstart unter Windows und Linux
 
 Unter Windows [start.bat](start.bat) doppelt anklicken, unter Linux `./start.sh` ausführen. Beide Skripte öffnen den TTL-Zähler. Fehlt die Programmdatei, erstellt Cargo sie beim ersten Start.
+
+Die Oberfläche übernimmt beim Start die Systemsprache. Unter **Einstellungen → Sprache** stehen **Automatisch**, **Deutsch** und **English** zur Wahl. In der englischen Oberfläche führt **Settings → Language → Deutsch** zurück. Die Auswahl gilt sofort und bleibt für das Benutzerkonto gespeichert. Bei nicht unterstützten Systemsprachen und fehlenden Übersetzungen verwendet die Oberfläche Englisch.
 
 ### Manueller Start unter Windows
 

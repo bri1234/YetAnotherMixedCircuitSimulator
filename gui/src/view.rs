@@ -1,5 +1,6 @@
 //! Synchronized analog and digital waveform display.
 use crate::data::{Data, display, reduce};
+use crate::i18n::Language;
 use eframe::egui::{self, Color32 as Color, *};
 use yacs::input::{list, text};
 const BLUE: Color = Color::from_rgb(99, 200, 248);
@@ -59,8 +60,8 @@ impl View {
         self.span = span;
     }
     /// Present channel selection, measurements and diagnostic messages.
-    pub fn side(&mut self, ui: &mut Ui, d: &mut Data) {
-        ui.heading("Messkanäle");
+    pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language) {
+        ui.heading(lang.t("channels"));
         ui.add_space(6.);
         for c in &mut d.analog {
             ui.checkbox(&mut c.visible, &c.name);
@@ -78,7 +79,7 @@ impl View {
             }
         }
         if d.analog.len() > 1 {
-            ui.collapsing("Differenz bilden", |ui| {
+            ui.collapsing(lang.t("difference"), |ui| {
                 for (i, p) in self.pair.iter_mut().enumerate() {
                     egui::ComboBox::from_id_salt(i)
                         .selected_text(&d.analog[*p].name)
@@ -92,7 +93,7 @@ impl View {
                 if ui
                     .add_enabled(
                         d.analog[a].unit == d.analog[b].unit && a != b,
-                        Button::new("Differenz hinzufügen"),
+                        Button::new(lang.t("add_difference")),
                     )
                     .clicked()
                 {
@@ -103,13 +104,13 @@ impl View {
         if !d.digital.is_empty() {
             ui.separator();
             ui.horizontal(|ui| {
-                for (base, label) in [(2, "Bin"), (16, "Hex"), (10, "Dez")] {
+                for (base, label) in [(2, "Bin"), (16, "Hex"), (10, lang.t("decimal"))] {
                     ui.selectable_value(&mut self.base, base, label);
                 }
             });
-            ui.checkbox(&mut self.all_rounds, "Letzte Ereignisrunde");
+            ui.checkbox(&mut self.all_rounds, lang.t("last_round"));
             if !self.all_rounds {
-                ui.add(DragValue::new(&mut self.delta).prefix("Runde "));
+                ui.add(DragValue::new(&mut self.delta).prefix(format!("{} ", lang.t("round"))));
             }
         }
         let last = d.last();
@@ -136,12 +137,12 @@ impl View {
         }
         ui.separator();
         if !d.stats.is_null() {
-            ui.collapsing("Statistik", |ui| {
+            ui.collapsing(lang.t("statistics"), |ui| {
                 for (field, title) in [
-                    ("accepted_steps", "Akzeptiert"),
-                    ("rejected_steps", "Verworfen"),
+                    ("accepted_steps", lang.t("accepted")),
+                    ("rejected_steps", lang.t("rejected")),
                     ("newton_iterations", "Newton"),
-                    ("digital_events", "Ereignisse"),
+                    ("digital_events", lang.t("events")),
                 ] {
                     ui.label(format!("{title}   {}", d.stats[field]));
                 }
@@ -150,7 +151,7 @@ impl View {
         for item in list(&d.diagnostics["entries"]) {
             let label = format!(
                 "{}  {}\n{}  {}",
-                text(&item["code"]),
+                lang.t(text(&item["code"])),
                 text(&item["message"]),
                 item["components"],
                 item["nodes"]
@@ -168,9 +169,9 @@ impl View {
         self.start = (t - self.span * 0.5).max(0.);
     }
     /// Draw the common time controls and stacked traces.
-    pub fn show(&mut self, ui: &mut Ui, d: &Data) {
+    pub fn show(&mut self, ui: &mut Ui, d: &Data, lang: Language) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Gesamt").clicked() {
+            if ui.button(lang.t("fit")).clicked() {
                 self.fit(d)
             }
             if ui.button("−").clicked() {
@@ -188,14 +189,14 @@ impl View {
                     RichText::new(label).color([GOLD, BLUE][i]),
                 );
             }
-            ui.checkbox(&mut self.snap, "Einrasten");
+            ui.checkbox(&mut self.snap, lang.t("snap"));
             let dt = self.cursor[1] - self.cursor[0];
             ui.monospace(format!("Δt  {}", si(dt, "s")));
             if dt != 0. {
                 ui.monospace(si(1. / dt.abs(), "Hz"));
             }
         });
-        ui.small("Klick oder Ziehen setzt den Cursor. Mausrad zoomt, rechte Maustaste verschiebt. ≈ markiert Zwischenwerte.");
+        ui.small(lang.t("cursor_help"));
         ui.add_space(8.);
         let w = ui.available_width().max(20.);
         let count = d.analog.iter().filter(|c| c.visible).count()
@@ -398,7 +399,7 @@ impl View {
 
 impl View {
     /// Plot attempted steps and iteration counts on the waveform axis.
-    pub fn attempts(&mut self, ui: &mut Ui, trials: &[yacs::control::Attempt]) {
+    pub fn attempts(&mut self, ui: &mut Ui, trials: &[yacs::control::Attempt], lang: Language) {
         let (r, response) =
             ui.allocate_exact_size(vec2(ui.available_width().max(1.), 100.), Sense::click());
         let p = ui.painter_at(r);
@@ -448,16 +449,14 @@ impl View {
                 si(a.target, "s"),
                 si(a.target - a.start, "s"),
                 a.iterations,
-                a.rejection.unwrap_or("OK")
+                lang.t(a.rejection.unwrap_or("OK"))
             )
         } else if trials.is_empty() {
-            "Versuchsdaten sind während und nach einem analogen Lauf in dieser Sitzung verfügbar."
-                .into()
+            lang.t("no_attempts").into()
         } else {
-            format!(
-                "Grün  h bis {}    Blau  Newton bis {max_n}    Orange  verworfen    Klick setzt Cursor",
-                si(max_h, "s")
-            )
+            lang.t("legend")
+                .replace("{step}", &si(max_h, "s"))
+                .replace("{count}", &max_n.to_string())
         };
         p.text(
             r.left_top() + vec2(8., 5.),
