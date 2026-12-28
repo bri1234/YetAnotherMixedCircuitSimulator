@@ -7,6 +7,7 @@ pub mod control;
 pub mod digital;
 pub mod input;
 pub mod kicad;
+pub mod library;
 pub mod logic;
 pub mod matrix;
 pub mod output;

@@ -84,15 +84,26 @@ pub fn validate_schema(kind: &str, v: &Value) -> Result<()> {
 pub fn read(path: &Path, kind: &str) -> Result<Value> {
     let result = || -> Result<Value> {
         let raw = fs::read_to_string(path)?;
-        let v = if path.extension().is_some_and(|x| x == "toml") && kind == "model" {
-            toml::from_str(&raw)?
-        } else {
-            serde_json::from_str::<Unique>(&raw)?.0
-        };
-        validate_schema(kind, &v)?;
-        Ok(v)
+        parse_document(
+            &raw,
+            kind,
+            path.extension().is_some_and(|x| x == "toml") && kind == "model",
+        )
     };
     result().with_context(|| path.display().to_string())
+}
+/// Validate editor text with the same duplicate-key and schema rules as files.
+pub fn parse_document(raw: &str, kind: &str, is_toml: bool) -> Result<Value> {
+    let v = if is_toml {
+        toml::from_str(raw)?
+    } else {
+        serde_json::from_str::<Unique>(raw)?.0
+    };
+    validate_schema(kind, &v)?;
+    if kind == "model" {
+        crate::library::validate(&v)?
+    }
+    Ok(v)
 }
 /// Read a string from a schema-checked value.
 pub fn text(v: &Value) -> &str {

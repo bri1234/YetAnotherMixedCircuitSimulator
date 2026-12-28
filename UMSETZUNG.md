@@ -22,7 +22,7 @@ Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstab
 
 ## M4 – Kopplung
 
-Die beiden 5-V-Profile unter §examples/models/families.json§ sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
+Die beiden 5-V-Profile unter `examples/models/families.json` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
 
 ## M5 – Demonstrator
 
@@ -60,3 +60,9 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - Pausen werden an einer sicheren Grenze bestätigt. Bei langsamer Anzeige können bis zu 256 akzeptierte Schritte bis zur nächsten Dateifreigabe vergehen. Der Test mit dem gemischten Inverter bestätigt identische CSV-Dateien nach der Pause sowie lesbare Daten nach Abbruch.
 - Das Diagnosefeld zeigt pro analogem Versuch Schrittweite, gesamte Newton-Iterationen und verworfene Versuche mit Grund. Diese Daten bleiben nur in der Sitzung im Speicher. Große Läufe können dafür zusätzlichen Speicher benötigen. Meldungen ohne zugeordnete Knoten oder Bauteile können nur zeitlich markiert werden.
 - Die KiCad-Schaltflächen verwenden denselben Import wie die CLI. Bei Aktualisierung zeigt die GUI eine Änderungsliste vor dem Ersetzen an.
+
+## G3 – Modelleditor
+
+- JSON und TOML können als Text bearbeitet werden. Kennlinien lassen sich per Tabellenwert oder Ziehen der Punkte mit Übernahme beim Loslassen ändern. Die Vorschau zeigt Strom bzw. Ladung und Ableitung in SI-Einheiten. Tabellenindizes zählen ab null.
+- Getestet sind alle Beispielbibliotheken, die Ablehnung einer doppelten Spannung mit `points[3]`, Rückgängig, atomisches Speichern und unveränderte Kennlinie samt Ableitung nach erneutem Laden. Eine externe Dateiänderung blockiert das Ersetzen.
+- Die Quelltextansicht erhält Kommentare. Die Tabellenansicht serialisiert neu und verwirft dabei TOML-Kommentare. Die lokale Prüfung kann Verweise auf separate Bibliotheken erst beim Laden eines Auftrags vollständig auflösen.

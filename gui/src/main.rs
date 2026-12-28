@@ -1,6 +1,7 @@
 //! Desktop front end.
 #![forbid(unsafe_code)]
 mod data;
+mod editor;
 mod run;
 mod view;
 mod worker;
@@ -12,6 +13,7 @@ use yacs::input::text;
 /// State belonging to the active desktop window.
 #[derive(Default)]
 struct App {
+    editor: editor::Editor,
     run: run::Run,
     data: Data,
     view: View,
@@ -33,6 +35,9 @@ impl App {
     }
     /// Display the navigation bar, status and signal workspace.
     fn show(&mut self, ctx: &Context) {
+        if self.editor.open {
+            self.editor.show(ctx);
+        }
         if let Err(e) = self.poll(ctx) {
             self.message = format!("{e:#}");
         }
@@ -41,6 +46,7 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.heading(RichText::new("YACS").color(Color32::from_rgb(91, 224, 182)));
                 ui.separator();
+                ui.toggle_value(&mut self.editor.open, "Modelle");
                 if let Err(e) = self.run.tools(ui) {
                     self.message = format!("{e:#}");
                 }

@@ -1,0 +1,378 @@
+//! Transactional library editing with curve and derivative preview.
+use crate::view::si;
+use anyhow::{Context as _, Result, ensure};
+use eframe::egui::*;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+use yacs::{
+    input::{self, text},
+    library, wave,
+};
+
+/// A working copy with an undo stack, separate from the loaded simulation.
+#[derive(Default)]
+pub struct Editor {
+    pub open: bool,
+    file: PathBuf,
+    original: String,
+    raw: String,
+    doc: Value,
+    undo: Vec<String>,
+    error: String,
+    selected: usize,
+    source: bool,
+    dragging: Option<usize>,
+    changed_table: bool,
+}
+impl Editor {
+    /// Read a library, preserving the original text until a table edit.
+    fn load(&mut self, file: &Path) -> Result<()> {
+        let raw = fs::read_to_string(file)?;
+        let doc = input::read(file, "model")?;
+        *self = Self {
+            open: true,
+            file: file.to_owned(),
+            original: raw.clone(),
+            raw,
+            source: library::paths(&doc).is_empty(),
+            doc,
+            ..Self::default()
+        };
+        Ok(())
+    }
+    /// Decide how the library is serialized.
+    fn toml(&self) -> bool {
+        self.file.extension().is_some_and(|x| x == "toml")
+    }
+    /// Revalidate the exact serialized text, keeping invalid table values editable.
+    fn validate(&mut self) {
+        match input::parse_document(&self.raw, "model", self.toml()) {
+            Ok(doc) => {
+                self.doc = doc;
+                self.error.clear();
+            }
+            Err(e) => self.error = format!("{e:#}"),
+        }
+    }
+    /// Replace the file atomically, rejecting concurrent edits and invalid documents.
+    fn save(&mut self) -> Result<()> {
+        input::parse_document(&self.raw, "model", self.toml())?;
+        ensure!(
+            fs::read_to_string(&self.file)? == self.original,
+            "Die Datei wurde außerhalb des Editors geändert."
+        );
+        let mut temp =
+            tempfile::NamedTempFile::new_in(self.file.parent().context("missing folder")?)?;
+        temp.write_all(self.raw.as_bytes())?;
+        temp.as_file_mut().sync_all()?;
+        temp.persist(&self.file)?;
+        self.original = self.raw.clone();
+        self.changed_table = false;
+        Ok(())
+    }
+    /// Record a complete undo point for one edit.
+    fn change(&mut self, new: String) {
+        if new == self.raw {
+            return;
+        }
+        self.undo.push(std::mem::replace(&mut self.raw, new));
+        if self.undo.len() > 100 {
+            self.undo.remove(0);
+        }
+        self.validate();
+    }
+    /// Restore the previous textual representation, including comments.
+    fn undo(&mut self) {
+        if let Some(s) = self.undo.pop() {
+            self.raw = s;
+            if let Ok(doc) = if self.toml() {
+                toml::from_str::<Value>(&self.raw).ok().ok_or(())
+            } else {
+                serde_json::from_str::<Value>(&self.raw).map_err(|_| ())
+            } {
+                self.doc = doc;
+            }
+            self.validate();
+        }
+    }
+    /// Apply a table edit, retaining the draft if a constraint fails.
+    fn edit(&mut self, path: &str, row: usize, pair: [f64; 2]) -> Result<()> {
+        let table = self.doc.pointer_mut(path).context("missing table")?;
+        table["points"][row] = json!(pair);
+        let raw = if self.toml() {
+            toml::to_string_pretty(&self.doc)?
+        } else {
+            serde_json::to_string_pretty(&self.doc)?
+        };
+        self.change(raw);
+        self.changed_table = true;
+        Ok(())
+    }
+    /// Draw both curves and return a dragged knot in the original table units.
+    fn plot(&mut self, ui: &mut Ui, path: &str) -> Result<Option<(usize, [f64; 2])>> {
+        let table = self.doc.pointer(path).context("missing curve")?;
+        let (unit, slope) = if path.ends_with("/charge") {
+            ("C", "F")
+        } else {
+            ("A", "S")
+        };
+        let points = wave::points(table, "V", unit)?;
+        let curve = library::curve(&self.doc, path)?;
+        let (left, right) = (points[0].0, points.last().context("empty curve")?.0);
+        let samples: Vec<_> = (0..=512)
+            .map(|i| {
+                let x = left + (right - left) * i as f64 / 512.;
+                let (y, dy) = curve.at(x);
+                (x, [y, dy])
+            })
+            .collect();
+        let mut change = None;
+        for (index, title) in [unit, slope].into_iter().enumerate() {
+            let low = samples
+                .iter()
+                .map(|p| p.1[index])
+                .fold(f64::INFINITY, f64::min);
+            let high = samples
+                .iter()
+                .map(|p| p.1[index])
+                .fold(f64::NEG_INFINITY, f64::max);
+            let range = (high - low).max(1e-24);
+            let label = if index == 0 { "Kennlinie" } else { "Ableitung" };
+            ui.monospace(format!(
+                "{label}    {} … {}     {} … {}",
+                si(left, "V"),
+                si(right, "V"),
+                si(low, title),
+                si(high, title)
+            ));
+            let (r, response) =
+                ui.allocate_exact_size(vec2(ui.available_width().max(80.), 142.), Sense::drag());
+            let p = ui.painter_at(r);
+            p.rect_filled(r, 5., Color32::from_rgb(15, 24, 35));
+            let r = r.shrink(10.);
+            let xy = |x: f64, y: f64| {
+                pos2(
+                    r.left() + r.width() * ((x - left) / (right - left)) as f32,
+                    r.bottom() - r.height() * ((y - low) / range) as f32,
+                )
+            };
+            let color = if index == 0 {
+                Color32::from_rgb(91, 224, 182)
+            } else {
+                Color32::LIGHT_BLUE
+            };
+            for j in 1..5 {
+                p.vline(
+                    r.left() + r.width() * j as f32 / 5.,
+                    r.y_range(),
+                    Stroke::new(1_f32, Color32::from_gray(50)),
+                );
+            }
+            p.add(Shape::line(
+                samples.iter().map(|(x, v)| xy(*x, v[index])).collect(),
+                Stroke::new(1.6_f32, color),
+            ));
+            if index != 0 {
+                continue;
+            }
+            for (i, &(x, y)) in points.iter().enumerate() {
+                let pos = xy(x, y);
+                p.circle_filled(pos, 4., Color32::GOLD);
+                if response.drag_started()
+                    && ui
+                        .input(|s| s.pointer.press_origin())
+                        .is_some_and(|q| q.distance(pos) < 12.)
+                {
+                    self.dragging = Some(i);
+                }
+            }
+            if let Some(i) = self.dragging
+                && let Some(pos) = response.interact_pointer_pos()
+            {
+                let pos = r.clamp(pos);
+                p.circle_stroke(pos, 7., Stroke::new(2_f32, Color32::WHITE));
+                if response.drag_stopped() {
+                    let x = left + (right - left) * ((pos.x - r.left()) / r.width()) as f64;
+                    let y = low + range * ((r.bottom() - pos.y) / r.height()) as f64;
+                    change = Some((
+                        i,
+                        [
+                            x / input::scale(text(&table["units"][0]), "V")?,
+                            y / input::scale(text(&table["units"][1]), unit)?,
+                        ],
+                    ));
+                }
+            }
+            if response.drag_stopped() {
+                self.dragging = None;
+            }
+        }
+        Ok(change)
+    }
+    /// Present a table with precise numerical input alongside the graphical controls.
+    fn table(&mut self, ui: &mut Ui) -> Result<()> {
+        let paths = library::paths(&self.doc);
+        if paths.is_empty() {
+            ui.label("Keine Kennlinien. Quelltext öffnen, um die Bibliothek zu bearbeiten.");
+            return Ok(());
+        }
+        self.selected = self.selected.min(paths.len() - 1);
+        ComboBox::from_id_salt("curve")
+            .width(420.)
+            .selected_text(&paths[self.selected])
+            .show_ui(ui, |ui| {
+                for (i, p) in paths.iter().enumerate() {
+                    ui.selectable_value(&mut self.selected, i, p);
+                }
+            });
+        let path = &paths[self.selected];
+        let mut change = match self.plot(ui, path) {
+            Ok(c) => c,
+            Err(e) => {
+                ui.colored_label(Color32::LIGHT_RED, format!("{e:#}"));
+                None
+            }
+        };
+        let table = self.doc.pointer(path).context("missing table")?;
+        Grid::new("points").striped(true).show(ui, |ui| {
+            ui.strong("Index");
+            ui.strong(text(&table["units"][0]));
+            ui.strong(text(&table["units"][1]));
+            ui.end_row();
+            for (i, pair) in input::list(&table["points"]).enumerate() {
+                ui.label(i.to_string());
+                let mut v = [
+                    pair[0].as_f64().unwrap_or_default(),
+                    pair[1].as_f64().unwrap_or_default(),
+                ];
+                let mut changed = false;
+                for x in &mut v {
+                    let speed = (x.abs() * 0.002).max(0.0001);
+                    changed |= ui
+                        .add(DragValue::new(x).speed(speed).max_decimals(12))
+                        .changed();
+                }
+                if changed {
+                    change = Some((i, v));
+                }
+                ui.end_row();
+            }
+        });
+        if let Some((i, v)) = change {
+            self.edit(path, i, v)?;
+        }
+        Ok(())
+    }
+    /// Offer file operations and both text and table editing in one window.
+    pub fn show(&mut self, ctx: &Context) {
+        let mut open = self.open;
+        Window::new("Modellbibliothek")
+            .open(&mut open)
+            .default_width(650.)
+            .resizable(true)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Bibliothek öffnen…").clicked()
+                        && (self.raw == self.original
+                            || rfd::MessageDialog::new()
+                                .set_title("Arbeitskopie")
+                                .set_description("Ungespeicherte Änderungen verwerfen?")
+                                .set_buttons(rfd::MessageButtons::OkCancel)
+                                .show()
+                                == rfd::MessageDialogResult::Ok)
+                        && let Some(file) = rfd::FileDialog::new()
+                            .add_filter("Modelle", &["json", "toml"])
+                            .pick_file()
+                        && let Err(e) = self.load(&file)
+                    {
+                        self.error = format!("{e:#}");
+                    }
+                    if ui
+                        .add_enabled(!self.undo.is_empty(), Button::new("Rückgängig"))
+                        .clicked()
+                    {
+                        self.undo();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.raw != self.original && self.error.is_empty(),
+                            Button::new("Speichern"),
+                        )
+                        .clicked()
+                        && let Err(e) = self.save()
+                    {
+                        self.error = format!("{e:#}");
+                    }
+                    ui.toggle_value(&mut self.source, "Quelltext");
+                });
+                ui.label(self.file.display().to_string());
+                if !self.error.is_empty() {
+                    ui.colored_label(Color32::LIGHT_RED, &self.error);
+                }
+                if self.file.as_os_str().is_empty() {
+                    return;
+                }
+                if self.changed_table {
+                    ui.label(
+                        "Tabellenänderungen formatieren die Datei neu. TOML-Kommentare entfallen.",
+                    );
+                }
+                if self.source {
+                    let mut draft = self.raw.clone();
+                    if ui
+                        .add(
+                            TextEdit::multiline(&mut draft)
+                                .code_editor()
+                                .desired_rows(25)
+                                .desired_width(f32::INFINITY),
+                        )
+                        .changed()
+                    {
+                        self.change(draft);
+                    }
+                } else if let Err(e) = self.table(ui) {
+                    self.error = format!("{e:#}");
+                }
+            });
+        self.open = open;
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Reject duplicate voltages, undo, save, reopen and compare the derivative.
+    #[test]
+    fn transactional() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("model.json");
+        fs::copy("../examples/models/analog.json", &file).unwrap();
+        let mut e = Editor::default();
+        e.load(&file).unwrap();
+        let p = "/models/D_demo/current";
+        e.edit(p, 3, [0.4, 10.]).unwrap();
+        assert!(e.error.contains("points[3]"), "{}", e.error);
+        assert!(e.save().is_err());
+        assert_eq!(e.original, fs::read_to_string(&file).unwrap());
+        e.undo();
+        e.edit(p, 3, [0.5, 12.]).unwrap();
+        let sample = library::curve(&e.doc, p).unwrap().at(0.52);
+        e.save().unwrap();
+        e.load(&file).unwrap();
+        assert_eq!(sample, library::curve(&e.doc, p).unwrap().at(0.52));
+        let ctx = Context::default();
+        let output = ctx.run(RawInput::default(), |ctx| e.show(ctx));
+        assert!(!output.shapes.is_empty());
+    }
+    /// Load each bundled model document through the editor.
+    #[test]
+    fn libraries() {
+        for file in fs::read_dir("../examples/models").unwrap() {
+            Editor::default().load(&file.unwrap().path()).unwrap();
+        }
+    }
+}
