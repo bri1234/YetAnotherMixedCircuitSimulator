@@ -97,6 +97,8 @@ Digitale Speicher folgen ihrem Modell. Bei null werden Eingangswerte und aktive 
 | `max_newton` | 30 | Korrekturen pro nichtlinearer Lösung |
 | `max_retries` | 12 | Weitere Versuche pro Zeitschritt |
 | `max_delta` | 256 | Ereignisrunden am selben Zeitpunkt |
+| `max_samples` | 10000000 | Maximale Zahl der Zeilen bei gleichmäßigem Ausgaberaster, vor dem Start geprüft |
+| `progress_window` | 4096 | Nach dieser Zahl akzeptierter Schritte muss die Zeit um mindestens 10⁻¹⁰ der am Fensteranfang verbleibenden Dauer fortgeschritten sein. Null deaktiviert diese zusätzliche Prüfung. |
 | `max_steps` | 1000000 | Obergrenze für akzeptierte und verworfene analoge Versuche zusammen |
 
 Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ initial_step ≤ max_step`. Eine kürzere Reststrecke bis zu einer Ereignisgrenze oder zum Ende ist zulässig, sofern die Zeit darstellbar fortschreitet. Bei erneutem Fehler unterhalb der Grenze wird mit Diagnose abgebrochen. Die obigen Werte sind Entwurfsparameter, ihre Eignung wird in M1 bis M6 gemessen.

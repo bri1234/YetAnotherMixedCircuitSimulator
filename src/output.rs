@@ -48,6 +48,11 @@ pub struct Output {
     pub time: Option<f64>,
     pub diagnostics: Vec<Value>,
     pending: usize,
+    staged_events: Vec<u8>,
+    last_sample: Option<f64>,
+    pub off_grid: Option<(f64, Vec<f64>)>,
+    pub attempt_time: Option<f64>,
+    components: Vec<(String, Vec<String>)>,
     compressor: Option<Compression>,
 }
 impl Output {
@@ -85,6 +90,23 @@ impl Output {
             time: None,
             diagnostics: vec![],
             pending: 0,
+            staged_events: Vec::new(),
+            last_sample: None,
+            off_grid: None,
+            attempt_time: None,
+            components: crate::input::list(&job.circuit["components"])
+                .map(|c| {
+                    (
+                        crate::input::text(&c["id"]).to_string(),
+                        c["pins"]
+                            .as_object()
+                            .into_iter()
+                            .flat_map(|m| m.values())
+                            .map(|v| crate::input::text(v).to_string())
+                            .collect(),
+                    )
+                })
+                .collect(),
             compressor: if o["sampling"] == "compressed" {
                 Some(Compression::new(job)?)
             } else {
@@ -133,6 +155,7 @@ impl Output {
             values.iter().all(|v| v.is_finite()),
             "NONFINITE: invalid sample"
         );
+        self.last_sample = Some(t);
         write!(self.analog, "{t}")?;
         for v in values {
             write!(self.analog, ",{v}")?
@@ -142,11 +165,13 @@ impl Output {
     }
     /// Serialize an initial logic value or change.
     pub fn event(&mut self, t: f64, delta: u64, name: &str, value: &str) -> Result<()> {
-        writeln!(self.digital, "{t},{delta},{name},{value}")?;
+        writeln!(self.staged_events, "{t},{delta},{name},{value}")?;
         Ok(())
     }
     /// Advance the watermark only after processing all signals at this time.
     pub fn commit(&mut self, t: f64) -> Result<()> {
+        self.digital.write_all(&self.staged_events)?;
+        self.staged_events.clear();
         self.time = Some(t);
         self.pending += 1;
         if self.pending >= 256 {
@@ -159,6 +184,12 @@ impl Output {
         let status = match result {
             Ok(()) => "completed",
             Err(err) => {
+                if let Some((t, values)) = self.off_grid.take()
+                    && self.time == Some(t)
+                    && self.last_sample != Some(t)
+                {
+                    self.write_row(t, &values)?;
+                }
                 let msg = format!("{err:#}");
                 let code = msg.split(':').next().unwrap_or("");
                 let code = if code.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
@@ -167,7 +198,29 @@ impl Output {
                     "SIMULATION_ERROR"
                 };
                 writeln!(self.log, "{msg}")?;
-                self.diagnostics.push(json!({"severity":"error","code":code,"time_s":self.time,"message":msg,"action":"abort","components":[],"nodes":[]}));
+                let tokens: std::collections::BTreeSet<_> = msg
+                    .split(|c: char| !c.is_ascii_alphanumeric() && !"_-[]".contains(c))
+                    .collect();
+                let mut components = Vec::new();
+                let mut nodes = std::collections::BTreeSet::new();
+                for (id, pins) in &self.components {
+                    let mut relevant = tokens.contains(id.as_str());
+                    for pin in pins {
+                        if pin != "0" && tokens.contains(pin.as_str()) {
+                            nodes.insert(pin);
+                            relevant = true;
+                        }
+                    }
+                    if relevant {
+                        components.push(id);
+                    }
+                }
+                let when = if matches!(code, "CANCELLED" | "BUDGET_EXCEEDED") {
+                    self.time
+                } else {
+                    self.attempt_time.or(self.time)
+                };
+                self.diagnostics.push(json!({"severity":"error","code":code,"time_s":when,"message":msg,"action":"abort","components":components,"nodes":nodes}));
                 if code == "CANCELLED" {
                     "cancelled"
                 } else {

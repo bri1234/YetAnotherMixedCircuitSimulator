@@ -150,6 +150,7 @@ impl Digital {
         job: &Job,
         out: &mut Output,
     ) -> Result<()> {
+        out.attempt_time = Some(t);
         for delta in 0..limit {
             let mut values = self.sensors.clone();
             for d in &mut self.drivers {
@@ -235,7 +236,19 @@ impl Digital {
                 return Ok(());
             }
         }
-        bail!("DELTA_LIMIT: logic failed to settle at {t} s")
+        let switching = self
+            .drivers
+            .iter()
+            .filter(|d| d.queue.front().is_some_and(|e| due(e.0, t)))
+            .map(|d| &d.net)
+            .collect::<Vec<_>>();
+        let involved = self
+            .aliases
+            .iter()
+            .filter(|(_, net)| switching.contains(net))
+            .map(|(pin, _)| pin)
+            .collect::<Vec<_>>();
+        bail!("DELTA_LIMIT: logic failed to settle at {t} s near {involved:?}")
     }
     /// Advance a pure digital circuit directly from event to event.
     pub fn run(

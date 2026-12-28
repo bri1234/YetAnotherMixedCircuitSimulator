@@ -122,6 +122,14 @@ fn logic_timing() {
     job.lib["models"]["NAND_ideal"]["delay"] = json!({"low_to_high":"0 ns","high_to_low":"0 ns"});
     job.spec["analysis"]["solver"] = json!({"max_delta":10});
     let path = execute(&job, false);
+    let last = report(&path, "metadata")["last_time_s"].as_f64().unwrap();
+    let changes = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert!(
+        changes
+            .lines()
+            .skip(1)
+            .all(|s| s.split(',').next().unwrap().parse::<f64>().unwrap() <= last)
+    );
     assert_eq!(
         report(&path, "diagnostics")["entries"][0]["code"],
         "DELTA_LIMIT"
@@ -337,4 +345,109 @@ fn cascade() {
     job.digital.push("out[7:0]".into());
     let trace = fs::read_to_string(execute(&job, true).join("digital.csv")).unwrap();
     assert!(trace.lines().any(|s| s.ends_with(",out[7:0],00000001")));
+}
+
+/// Preserve the actual last state when cancellation falls between output times.
+#[test]
+fn off_grid_abort() {
+    let mut job = project("rc");
+    job.spec["analysis"]["solver"]["max_steps"] = json!(12);
+    let path = execute(&job, false);
+    let last = report(&path, "metadata")["last_time_s"].as_f64().unwrap();
+    assert!(last > 0.);
+    assert!((samples(&path).last().unwrap()[0] - last).abs() < 1e-18);
+    job.spec["analysis"]["solver"]["max_samples"] = json!(100);
+    assert!(yacs::check(&job).is_err());
+}
+/// Detect a long series of negligible advances even before the total budget expires.
+#[test]
+fn progress_guard() {
+    let mut job = project("divider");
+    job.max_step = 1e-15;
+    job.spec["analysis"]["solver"] = json!({"progress_window":10});
+    let path = execute(&job, false);
+    assert_eq!(
+        report(&path, "diagnostics")["entries"][0]["code"],
+        "NO_PROGRESS"
+    );
+    assert_eq!(report(&path, "statistics")["accepted_steps"], 10);
+}
+/// Verify first-order Euler and second-order BDF convergence at a fixed time.
+#[test]
+fn decay_orders() {
+    use yacs::analog::{Analog, Step};
+    let mut job = project("rc");
+    job.circuit["components"][0]["waveform"]["value"] = json!("0 V");
+    let net = Analog::compile(&job).unwrap();
+    let node = net.names.iter().position(|v| v == "out").unwrap();
+    let solve = |steps: usize, bdf: bool| {
+        let h = 0.001 / steps as f64;
+        let mut x = vec![0.; net.names.len()];
+        x[node] = 1.;
+        let mut older = None;
+        for i in 1..=steps {
+            let next = net
+                .solve(Step {
+                    time: h * i as f64,
+                    h,
+                    prev: &x,
+                    history: older.as_deref().map(|x| (h, x)),
+                })
+                .unwrap();
+            if bdf {
+                older = Some(x);
+            }
+            x = next;
+        }
+        x[node]
+    };
+    assert!((solve(1, false) - 0.5).abs() < 1e-12);
+    let mut x = vec![0.; net.names.len()];
+    x[node] = 1.;
+    let coarse = net
+        .solve(Step {
+            time: 0.01,
+            h: 0.01,
+            prev: &x,
+            history: None,
+        })
+        .unwrap();
+    assert!((coarse[node] - 1. / 11.).abs() < 1e-12);
+    for (bdf, target) in [(false, 2.), (true, 4.)] {
+        let error = |n| (solve(n, bdf) - (-1f64).exp()).abs();
+        assert!((error(100) / error(200) - target).abs() < 0.1);
+    }
+}
+/// Detect a single analog threshold crossing after an RC charge despite rejected attempts.
+#[test]
+fn charge_threshold() {
+    let mut job = project("mixed");
+    job.stop = 0.001;
+    job.max_step = 0.00005;
+    job.spec["analysis"]["initial"] = json!("specified");
+    job.spec["analysis"]["solver"]["rtol"] = json!(1e-5);
+    job.circuit["components"][1] =
+        json!({"id":"R1","kind":"resistor","pins":{"p":"v5","n":"clk"},"value":"1 kOhm"});
+    job.circuit["components"][3] = json!({"id":"C1","kind":"capacitor","pins":{"p":"clk","n":"0"},"value":"1 uF","initial_voltage":"0 V"});
+    job.digital = vec!["U1A.A".into()];
+    let path = execute(&job, true);
+    let csv = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 3, "{csv}");
+    let t = csv
+        .lines()
+        .last()
+        .unwrap()
+        .split(',')
+        .next()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    println!("Threshold {} us", t * 1e6);
+    assert!((t - 0.001 * 2f64.ln()).abs() < 2e-6);
+    assert!(
+        report(&path, "statistics")["rejected_steps"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
 }

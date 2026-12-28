@@ -66,3 +66,9 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - JSON und TOML können als Text bearbeitet werden. Kennlinien lassen sich per Tabellenwert oder Ziehen der Punkte mit Übernahme beim Loslassen ändern. Die Vorschau zeigt Strom bzw. Ladung und Ableitung in SI-Einheiten. Tabellenindizes zählen ab null.
 - Getestet sind alle Beispielbibliotheken, die Ablehnung einer doppelten Spannung mit `points[3]`, Rückgängig, atomisches Speichern und unveränderte Kennlinie samt Ableitung nach erneutem Laden. Eine externe Dateiänderung blockiert das Ersetzen.
 - Die Quelltextansicht erhält Kommentare. Die Tabellenansicht serialisiert neu und verwirft dabei TOML-Kommentare. Die lokale Prüfung kann Verweise auf separate Bibliotheken erst beim Laden eines Auftrags vollständig auflösen.
+
+## Zusätzliche Abnahme der Stabilität
+
+- Die Entladung liefert mit einem großen Euler-Schritt 1/11 V. Bei halbierter fester Schrittweite passen die Fehlerquotienten zu 2 für Euler und 4 für BDF2. Das belastete RC-Glied mit Schwellwert bei 2,5 V meldet genau eine Flanke bei 693,784 µs. Die Abweichung vom idealen Zeitpunkt liegt unter 2 µs.
+- Ein Fortschrittswächter unterbricht bei 4096 nahezu wirkungslosen Schritten. Das ist eine Heuristik und bei großen Zeitskalenunterschieden über `progress_window` anpassbar. `max_samples` begrenzt ein unbeabsichtigt extrem dichtes Ausgaberaster. Die Vorgaben sind Annahmen.
+- Fehlversuche werden vom letzten bestätigten Zustand getrennt. Digitale Ereignisse verbleiben bis zur Bestätigung im Puffer. Beim regulären Abbruch zwischen Rasterpunkten wird der letzte analoge Zustand zusätzlich geschrieben. Die Zuordnung von Fehlermeldungen zu Netz- und Bauteilnamen beruht teilweise auf der Meldung selbst.

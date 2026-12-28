@@ -29,8 +29,15 @@ impl Limits {
             &s["initial_step"],
             (job.stop / 100.).max(min).min(job.max_step),
         )?;
+        if let Some(dt) = job.interval {
+            let maximum = s["max_samples"].as_u64().unwrap_or(10_000_000);
+            ensure!(
+                (job.stop / dt).ceil() + 1. <= maximum as f64,
+                "uniform output exceeds max_samples ({maximum})"
+            );
+        }
         ensure!(
-            min <= first && first <= job.max_step,
+            min > 0. && min <= first && first <= job.max_step,
             "min_step <= initial_step <= max_step required"
         );
 
@@ -55,19 +62,25 @@ impl Limits {
     }
     /// Compare state corrections with separate absolute voltage and current tolerances.
     pub fn error(&self, net: &Analog, a: &[f64], b: &[f64]) -> f64 {
+        self.worst(net, a, b).0
+    }
+    /// Return the controlling error ratio and its physical unknown.
+    fn worst(&self, net: &Analog, a: &[f64], b: &[f64]) -> (f64, usize) {
         net.names
             .iter()
             .zip(a)
             .zip(b)
-            .map(|((name, x), y)| {
+            .enumerate()
+            .map(|(i, ((name, x), y))| {
                 let abs = if name.starts_with("I(") {
                     self.amps
                 } else {
                     self.volts
                 };
-                (x - y).abs() / (abs + self.rtol * x.abs().max(y.abs()))
+                ((x - y).abs() / (abs + self.rtol * x.abs().max(y.abs())), i)
             })
-            .fold(0., f64::max)
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((0., 0))
     }
 }
 /// Output resampler. Its grid does not participate in step control.
@@ -98,6 +111,7 @@ impl Grid {
                 out.sample(at, &row)?;
                 self.index += 1;
             }
+            out.off_grid = Some((t, values.clone()));
             if t == job.stop {
                 out.sample(t, &values)?
             }
@@ -115,6 +129,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
     let bdf = text(&job.spec["analysis"]["method"]) == "bdf2";
     let mut t = 0.;
     let mut h = lim.first;
+    out.attempt_time = Some(0.);
     let zero = vec![0.; net.names.len()];
     let mut x = net.implicit(
         Step {
@@ -161,6 +176,10 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
     };
     let mut history: Option<(f64, Vec<f64>)> = None;
     let mut retries = 0;
+    let mut window_start = 0.;
+    let window = job.spec["analysis"]["solver"]["progress_window"]
+        .as_u64()
+        .unwrap_or(4096);
     while t < job.stop {
         cancel.checkpoint(out)?;
         ensure!(
@@ -173,6 +192,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
         } else {
             t + h
         };
+        out.attempt_time = Some(end);
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
         let old = history
@@ -207,7 +227,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
             } else {
                 1.
             };
-            Ok((lim.error(net, &full, &fine), fine, fraction))
+            Ok((lim.worst(net, &full, &fine), fine, fraction))
         })();
         let iterations = out.stats.iterations - before;
         let record = |rejection| {
@@ -218,7 +238,7 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
                 rejection,
             })
         };
-        let (error, fine, fraction) = match trial {
+        let ((error, variable), fine, fraction) = match trial {
             Ok(a) => a,
             Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
                 record(Some("NEWTON_STAGNATION"));
@@ -254,11 +274,12 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
             retries += 1;
             ensure!(
                 retries <= lim.retries && h > lim.min,
-                "TIME_ERROR: t={t} h={h} error={error}"
+                "TIME_ERROR: {} at t={end} h={h} error={error}",
+                net.names[variable]
             );
         } else {
             retries = 0;
-            out.stats.accept(h);
+
             let old = std::mem::replace(&mut x, fine);
             t = end;
             net.sense(&mut digital, &x, Some(&old));
@@ -273,6 +294,15 @@ pub fn simulate(job: &Job, net: &mut Analog, out: &mut Output, cancel: &dyn Cont
                 out.corner()?
             }
             grid.push(job, out, t, net.sample(job, &x, t)?)?;
+            out.stats.accept(h);
+            if window > 0 && out.stats.accepted.is_multiple_of(window) {
+                ensure!(
+                    t == job.stop || t - window_start >= 1e-10 * (job.stop - window_start),
+                    "NO_PROGRESS: {window} steps from {window_start} to {t} s near {}",
+                    net.names[variable]
+                );
+                window_start = t;
+            }
         }
         h = (h * factor).clamp(lim.min, job.max_step);
     }

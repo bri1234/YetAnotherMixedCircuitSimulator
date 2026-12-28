@@ -1,6 +1,6 @@
 //! Explicit data/clock timing checks for a digital instance.
 use crate::{
-    input::{seconds, text},
+    input::{si, text},
     logic::Words,
     output::Output,
 };
@@ -29,6 +29,7 @@ impl Monitor {
         if c.is_null() {
             return Ok(None);
         }
+        let seconds = |v: &Value, default: f64| if v.is_null() { Ok(default) } else { si(v, "s") };
         let profile = &lib["timing"][text(&c["timing"])];
         let clock = text(&c["clock"]).to_owned();
         let data = text(&c["data"]).to_owned();
