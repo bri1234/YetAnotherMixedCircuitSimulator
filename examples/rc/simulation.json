@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "circuit": "circuit.json",
+  "analysis": {
+    "kind": "transient",
+    "initial": "specified",
+    "method": "backward_euler",
+    "stop": "5 ms",
+    "max_step": "50 us",
+    "solver": {"rtol":0.00001,"atol_v":"1 uV","atol_i":"1 nA"}
+  },
+  "output": {
+    "format": "csv",
+    "sampling": "uniform",
+    "analog": ["V(in)","V(out)","I(C1.p)"],
+    "digital": [],
+    "interval": "10 us"
+  }
+}

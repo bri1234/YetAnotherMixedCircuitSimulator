@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YetAnotherCircuitSim v1 – Metadaten",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const":1},
+    "simulator": {"type":"string","minLength":1},
+    "status": {"enum":["running","completed","failed","cancelled"]},
+    "simulation": {"type":"string","minLength":1},
+    "circuit": {"type":"string","minLength":1},
+    "method": {"enum":["backward_euler","bdf2"]},
+    "stop_s": {"type":"number","exclusiveMinimum":0},
+    "last_time_s": {"oneOf":[{"type":"number","minimum":0},{"const":null}]},
+    "sampling": {"enum":["adaptive","uniform","compressed"]},
+    "analog": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "signal": {
+            "type": "string",
+            "pattern": "^(?:V\\([A-Za-z0-9_-]+\\)|I\\([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\))$"
+          },
+          "unit": {"enum":["V","A"]}
+        },
+        "required": ["signal","unit"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "digital": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "signal": {
+            "type": "string",
+            "pattern": "^(?:[A-Za-z0-9_-]+\\.)?[A-Za-z0-9_-]+(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+          },
+          "width": {"type":"integer","minimum":1}
+        },
+        "required": ["signal","width"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "statistics": {"type":"boolean"},
+    "diagnostics": {"type":"boolean"}
+  },
+  "required": [
+    "schema_version",
+    "simulator",
+    "status",
+    "simulation",
+    "circuit",
+    "method",
+    "stop_s",
+    "last_time_s",
+    "sampling",
+    "analog",
+    "digital",
+    "statistics",
+    "diagnostics"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "status": "completed",
+  "simulated_time_s": 0.002,
+  "runtime_s": 0,
+  "accepted_steps": 2,
+  "rejected_steps": 0,
+  "newton_iterations": 0,
+  "minimum_step_s": 0.001,
+  "maximum_step_s": 0.001,
+  "digital_events": 0,
+  "convergence_failures": 0
+}

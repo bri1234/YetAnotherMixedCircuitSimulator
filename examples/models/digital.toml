@@ -1,0 +1,33 @@
+schema_version = 1
+
+[functions.NAND2]
+kind = "expression"
+inputs = ["A", "B"]
+outputs = ["Y"]
+assign = { Y = "!(A & B)" }
+
+[functions.NAND2_table]
+kind = "truth_table"
+inputs = ["A", "B"]
+outputs = ["Y"]
+rows = [
+  "0 - | 1",
+  "1 0 | 1",
+  "1 1 | 0"
+]
+
+[functions.TRI]
+kind = "truth_table"
+inputs = ["A", "OE_N"]
+outputs = ["Y"]
+rows = [
+  "- 1 | Z",
+  "0 0 | 0",
+  "1 0 | 1"
+]
+
+[models.NAND_ideal]
+kind = "digital"
+function = "NAND2"
+pins = ["A","B","Y"]
+delay = {low_to_high = "1 ns", high_to_low = "1 ns"}

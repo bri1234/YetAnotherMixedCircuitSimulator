@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YetAnotherCircuitSim v1 – Schaltung",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const":1},
+    "libraries": {"type":"array","items":{"type":"string","minLength":1},"minItems":0,"uniqueItems":true},
+    "ground": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+    "components": {"type":"array","items":{"$ref":"#/$defs/component"},"minItems":1}
+  },
+  "required": ["schema_version","ground","components"],
+  "additionalProperties": false,
+  "$defs": {
+    "component": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "pins": {
+              "type": "object",
+              "properties": {
+                "p": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+                "n": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"}
+              },
+              "required": ["p","n"],
+              "additionalProperties": false
+            },
+            "kind": {"const":"resistor"},
+            "value": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?Ohm$"
+            }
+          },
+          "required": ["id","pins","kind","value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "pins": {
+              "type": "object",
+              "properties": {
+                "p": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+                "n": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"}
+              },
+              "required": ["p","n"],
+              "additionalProperties": false
+            },
+            "kind": {"const":"capacitor"},
+            "value": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?F$"
+            },
+            "initial_voltage": {
+              "type": "string",
+              "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+            }
+          },
+          "required": ["id","pins","kind","value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "pins": {
+              "type": "object",
+              "properties": {
+                "p": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+                "n": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"}
+              },
+              "required": ["p","n"],
+              "additionalProperties": false
+            },
+            "kind": {"const":"voltage_source"},
+            "waveform": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"dc"},
+                    "value": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+                    }
+                  },
+                  "required": ["kind","value"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"pwl"},
+                    "units": {
+                      "type": "array",
+                      "prefixItems": [
+                        {"type":"string","pattern":"^(?:f|p|n|u|µ|m|k|M|G)?s$"},
+                        {"type":"string","pattern":"^(?:f|p|n|u|µ|m|k|M|G)?V$"}
+                      ],
+                      "minItems": 2,
+                      "items": false
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [{"type":"number"},{"type":"number"}],
+                        "minItems": 2,
+                        "items": false
+                      },
+                      "minItems": 2
+                    }
+                  },
+                  "required": ["kind","units","points"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"pulse"},
+                    "low": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+                    },
+                    "high": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+                    },
+                    "delay": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "rise": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "fall": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "width": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "period": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    }
+                  },
+                  "required": ["kind","low","high","delay","rise","fall","width","period"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["id","pins","kind","waveform"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "pins": {
+              "type": "object",
+              "properties": {
+                "p": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+                "n": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"}
+              },
+              "required": ["p","n"],
+              "additionalProperties": false
+            },
+            "kind": {"const":"current_source"},
+            "waveform": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"dc"},
+                    "value": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+                    }
+                  },
+                  "required": ["kind","value"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"pwl"},
+                    "units": {
+                      "type": "array",
+                      "prefixItems": [
+                        {"type":"string","pattern":"^(?:f|p|n|u|µ|m|k|M|G)?s$"},
+                        {"type":"string","pattern":"^(?:f|p|n|u|µ|m|k|M|G)?A$"}
+                      ],
+                      "minItems": 2,
+                      "items": false
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [{"type":"number"},{"type":"number"}],
+                        "minItems": 2,
+                        "items": false
+                      },
+                      "minItems": 2
+                    }
+                  },
+                  "required": ["kind","units","points"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {"const":"pulse"},
+                    "low": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+                    },
+                    "high": {
+                      "type": "string",
+                      "pattern": "^[+-]?(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+                    },
+                    "delay": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "rise": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "fall": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "width": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    },
+                    "period": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                    }
+                  },
+                  "required": ["kind","low","high","delay","rise","fall","width","period"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["id","pins","kind","waveform"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "kind": {"const":"logic_source"},
+            "pins": {
+              "type": "object",
+              "properties": {"y":{"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"}},
+              "required": ["y"],
+              "additionalProperties": false
+            },
+            "events": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+                  },
+                  {"enum":["0","1","X","Z"]}
+                ],
+                "minItems": 2,
+                "items": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": ["id","kind","pins","events"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "model": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
+            "pins": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_-]*(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_-]*(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+              }
+            }
+          },
+          "required": ["id","model","pins"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

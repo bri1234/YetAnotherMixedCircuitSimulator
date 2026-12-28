@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "simulator": "YACS format fixture v1",
+  "status": "completed",
+  "simulation": "../simulation.json",
+  "circuit": "../circuit.json",
+  "method": "backward_euler",
+  "stop_s": 1.5e-8,
+  "last_time_s": 1.5e-8,
+  "sampling": "adaptive",
+  "analog": [],
+  "digital": [{"signal":"a","width":1},{"signal":"b","width":1},{"signal":"y","width":1}],
+  "statistics": true,
+  "diagnostics": true
+}

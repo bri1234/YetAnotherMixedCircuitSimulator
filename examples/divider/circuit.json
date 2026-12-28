@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "libraries": [],
+  "ground": "0",
+  "components": [
+    {
+      "id": "V1",
+      "kind": "voltage_source",
+      "pins": {"p":"in","n":"0"},
+      "waveform": {"kind":"dc","value":"5 V"}
+    },
+    {"id":"R1","kind":"resistor","pins":{"p":"in","n":"out"},"value":"1 kOhm"},
+    {"id":"R2","kind":"resistor","pins":{"p":"out","n":"0"},"value":"1 kOhm"}
+  ]
+}

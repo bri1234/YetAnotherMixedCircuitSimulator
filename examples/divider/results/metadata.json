@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "simulator": "YACS format fixture v1",
+  "status": "completed",
+  "simulation": "../simulation.json",
+  "circuit": "../circuit.json",
+  "method": "backward_euler",
+  "stop_s": 0.002,
+  "last_time_s": 0.002,
+  "sampling": "uniform",
+  "analog": [{"signal":"V(out)","unit":"V"},{"signal":"I(R1.p)","unit":"A"}],
+  "digital": [],
+  "statistics": true,
+  "diagnostics": true
+}
