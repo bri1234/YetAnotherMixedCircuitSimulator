@@ -19,6 +19,7 @@ struct Driver {
 }
 /// A primitive connected to nets and indexes into the driver pool.
 struct Gate {
+    monitor: Option<crate::timing::Monitor>,
     logic: Function,
     inputs: Words,
     drivers: Vec<usize>,
@@ -126,6 +127,7 @@ impl Digital {
                 }
             }
             d.gates.push(Gate {
+                monitor: crate::timing::Monitor::new(id, &m["check"], &job.lib, &inputs)?,
                 logic,
                 inputs,
                 drivers,
@@ -176,6 +178,9 @@ impl Digital {
                     .iter()
                     .map(|(pin, net)| (pin.clone(), get(&values, net)))
                     .collect();
+                if let Some(m) = &mut gate.monitor {
+                    m.update(&inputs, t, init, out);
+                }
                 for (&index, want) in gate.drivers.iter().zip(gate.logic.evaluate(inputs, init)) {
                     let driver = &mut self.drivers[index];
                     if driver.queue.front().is_some_and(|(_, v)| v == &want) {
@@ -193,6 +198,17 @@ impl Digital {
                         gate.fall
                     } else {
                         gate.rise.max(gate.fall)
+                    };
+                    let delay = if !init && let Some(m) = &gate.monitor {
+                        if want.bytes().all(|v| v == b'Z') {
+                            m.disable.unwrap_or(delay)
+                        } else if driver.value.bytes().all(|v| v == b'Z') {
+                            m.enable.unwrap_or(delay)
+                        } else {
+                            delay
+                        }
+                    } else {
+                        delay
                     };
                     driver.queue.push_back((t + delay, want));
                 }

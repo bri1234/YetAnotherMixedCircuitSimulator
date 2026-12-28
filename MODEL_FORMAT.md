@@ -101,3 +101,7 @@ Die Dateien definieren die ersten direkt nutzbaren Modellarten und die geplanten
 ### Analoge Makromodelle
 
 In `examples/models/active.json` verwendet `nmos` die Anschlüsse D, G, S, die Schwellspannung `threshold`, den positiven Zahlenwert `beta` in A/V² und die passive Diodenkennlinie `body` von S nach D. Das Kanalmodell verwendet das quadratische Langkanalgesetz ohne Gate-Kapazitäten. `opamp` verwendet wie `comparator` die Anschlüsse P, N, Y, VCC, GND sowie Verstärkung, Ausgangswiderstand und Stromgrenze. Das optionale `tau` in Sekunden ergänzt einen dominanten Pol. Die Beispielparameter sind frei gewählt.
+
+### Register und Zeitfenster
+
+`examples/models/shift.toml` zeigt die Funktionsblöcke des 74HC595 mit gemeinsamem Register-Snapshot je Ereignisrunde. Interne Quellen sind Ports oder Registerausgänge mit absteigenden Bereichen bzw. Einzelbits. `check` verknüpft bei einem digitalen Modell die Felder `data`, `clock`, `edge` mit einem benannten `timing`-Profil. Verstöße gegen Setup, Hold und minimale Taktpulsdauer erzeugen Warnungen. Die Logik arbeitet deterministisch weiter. `enable` und `disable` überschreiben die Standardverzögerung bei Wechseln aus und nach Z.

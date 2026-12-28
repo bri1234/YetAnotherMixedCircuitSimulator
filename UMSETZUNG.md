@@ -42,3 +42,9 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
   - BDF2 mit Euler-Start, 138 adaptive Werte, 0,20094 mV. Kompression auf 65 Werte. Die Rekonstruktion aller gespeicherten Kanäle liegt an den ursprünglichen Zeitpunkten innerhalb 1 mV und 1 µA.
   - ngspice 46 aus KiCad 10.0.3, 114 Werte, 0,36061 mV. Aufruf unter Windows mit `python tools/compare_rc.py target/debug/yacs.exe "C:\Program Files\KiCad\10.0\bin\ngspice.dll"`. Die DLL meldete eine fehlende spinit-Datei. Der einfache RC-Lauf ohne externe Modelle war erfolgreich.
 - Die absichtlich schwebende Schaltung, das ausgeschöpfte Schrittbudget und die Nullzeitschleife enden kontrolliert mit Fehler. NMOS und OPV sind vereinfachte Makromodelle. Es fehlen Originalschaltungen des Anwenders, belastbare Laufzeitmessungen und ein Vergleich der gemischten Modelle mit XSPICE. Aus dem RC-Test folgt keine allgemeine Stabilitätsaussage.
+
+## M7 – Zusammengesetzte Logik
+
+- Testmodell HC595_demo mit idealen Digitalpins, bis 64 Bit, absteigenden Ausschnitten und zwei kaskadierten ICs. Der Speicher liest den alten Schiebeinhalt. Tests decken gemeinsamen Takt, Freigabe und Zeitverletzungen ab. Die Werte sind illustrativ. Es liegt kein abgeglichenes Herstellerdatenblatt vor.
+- Zeitprüfungen überwachen ein explizites Daten-/Taktpaar je digitalem Modell. Bei Verstößen gibt es eine Warnung. Keine statistische Metastabilität. Tristate-Blöcke dienen als letzte Stufe. Keine beliebig tiefe Rekursion von Teil-ICs.
+- `cargo run -- vectors examples/models/digital.toml NAND2` erzeugt kombinatorische CSV-Testvektoren für bis zu acht einbitige Eingänge. Sequenzielle Referenzfolgen sind eigenständige Tests. Die optionale Eingabehilfe für PDF-Datenblätter bleibt offen.

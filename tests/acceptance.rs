@@ -291,3 +291,50 @@ fn active_devices() {
     job.circuit["components"][2]["pins"] = json!({"p":"y","n":"0"});
     assert!((4.4..4.6).contains(&samples(&execute(&job, true))[0][1]));
 }
+
+/// Verify common clock sampling, output enable and setup/hold warnings.
+#[test]
+fn shared_clock() {
+    let mut job = project("shift");
+    let path = execute(&job, true);
+    let trace = fs::read_to_string(path.join("digital.csv")).unwrap();
+    let events: Vec<_> = trace
+        .lines()
+        .filter_map(|s| s.split_once(",q[7:0],").map(|(_, v)| v))
+        .collect();
+    assert_eq!(
+        events,
+        ["XXXXXXXX", "00000000", "00000001", "ZZZZZZZZ", "00000001"]
+    );
+    assert_eq!(report(&path, "diagnostics")["entries"], json!([]));
+    job.circuit["components"][0]["events"] =
+        json!([["0 ns", "1"], ["19 ns", "0"], ["20.5 ns", "1"]]);
+    let d = report(&execute(&job, true), "diagnostics");
+    assert_eq!(d["entries"][0]["code"], "SETUP");
+    assert_eq!(d["entries"][1]["code"], "HOLD");
+    job.lib["functions"]["SHIFT595"]["connections"]["Q7S"] = json!("missing.Q[7]");
+    assert!(yacs::check(&job).is_err());
+}
+/// Cascade two chips and verify that the ninth clock shifts the original bit into chip two.
+#[test]
+fn cascade() {
+    let mut job = project("shift");
+    let mut copy = job.circuit["components"][4].clone();
+    copy["id"] = json!("U2");
+    copy["pins"]["SER"] = json!("serial");
+    copy["pins"]["Q[7:0]"] = json!("out[7:0]");
+    copy["pins"]["Q7S"] = json!("end");
+    job.circuit["components"].as_array_mut().unwrap().push(copy);
+    let mut ticks = vec![json!(["0 ns", "0"])];
+    for i in 2..22 {
+        ticks.push(json!([
+            format!("{} ns", i * 5),
+            if i % 2 == 0 { "1" } else { "0" }
+        ]));
+    }
+    job.circuit["components"][1]["events"] = json!(ticks);
+    job.stop = 110e-9;
+    job.digital.push("out[7:0]".into());
+    let trace = fs::read_to_string(execute(&job, true).join("digital.csv")).unwrap();
+    assert!(trace.lines().any(|s| s.ends_with(",out[7:0],00000001")));
+}

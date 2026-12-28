@@ -12,16 +12,30 @@ pub mod output;
 pub mod package;
 pub mod spline;
 use anyhow::Result;
+mod timing;
 pub mod transient;
+/// Compile the netlist and numerical limits without opening result files.
+pub fn check(job: &Job) -> Result<()> {
+    transient::Limits::new(job)?;
+    digital::Digital::compile(job)?;
+    if !digital_only(job) {
+        analog::Analog::compile(job)?;
+    }
+    Ok(())
+}
+/// Determine whether the analog solver can be skipped entirely.
+fn digital_only(job: &Job) -> bool {
+    input::list(&job.circuit["components"]).all(|c| {
+        c["kind"] == "logic_source"
+            || job.lib["models"][input::text(&c["model"])]["kind"] == "digital"
+    })
+}
 pub mod wave;
 use input::Job;
 use std::path::Path;
 /// Simulate a compiled project and publish all requested samples.
 pub fn run(job: &Job, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
-    if input::list(&job.circuit["components"]).all(|c| {
-        c["kind"] == "logic_source"
-            || job.lib["models"][input::text(&c["model"])]["kind"] == "digital"
-    }) {
+    if digital_only(job) {
         let mut engine = digital::Digital::compile(job)?;
         let mut out = output::Output::create(job, dir)?;
         let result = engine.run(job, &mut out, cancel);

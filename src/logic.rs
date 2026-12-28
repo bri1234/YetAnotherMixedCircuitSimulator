@@ -1,4 +1,5 @@
 //! Pure logic functions and edge-sensitive state, independent of the scheduler.
+mod composite;
 use crate::input::{list, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
@@ -47,6 +48,24 @@ enum Expr {
     Select(Box<Expr>, Box<Expr>, Box<Expr>),
 }
 impl Expr {
+    /// Reject misspelled ports before simulation.
+    fn validate(&self, inputs: &[String]) -> Result<()> {
+        match self {
+            Self::Pin(p) => ensure!(inputs.contains(p), "unknown expression input {p}"),
+            Self::Not(x) => x.validate(inputs)?,
+            Self::Binary(_, a, b) => {
+                a.validate(inputs)?;
+                b.validate(inputs)?;
+            }
+            Self::Select(c, a, b) => {
+                c.validate(inputs)?;
+                a.validate(inputs)?;
+                b.validate(inputs)?;
+            }
+            Self::Constant(_) => {}
+        }
+        Ok(())
+    }
     /// Split at the lowest-precedence outer operator.
     fn parse(src: &str) -> Result<Self> {
         let s = src.trim();
@@ -166,6 +185,7 @@ struct Counter {
 /// Compiled behavior for one primitive.
 #[derive(Clone)]
 enum Action {
+    Network(composite::Composite),
     Assign(Vec<Expr>),
     Table {
         rows: Vec<(String, String)>,
@@ -195,6 +215,7 @@ impl Function {
         let mut outputs = ports(&f["outputs"]);
         let mut state = ports(&f["initial"]);
         let action = match text(&f["kind"]) {
+            "composite" => Action::Network(composite::Composite::compile(f, &inputs, &outputs)?),
             "expression" => Action::Assign(
                 outputs
                     .iter()
@@ -260,7 +281,7 @@ impl Function {
                 let bits = f["bits"].as_u64().unwrap_or(0) as usize;
                 let modulus = f["modulus"].as_u64().context("modulus")?;
                 ensure!(
-                    (1..=63).contains(&bits) && modulus <= 1 << bits,
+                    (1..=63).contains(&bits) && modulus > 0 && modulus <= 1 << bits,
                     "invalid modulus"
                 );
                 outputs.push(text(&f["output"]).into());
@@ -329,6 +350,17 @@ impl Function {
                 .all(|p| pins.contains(p) && width(p) <= 64),
             "function pin mismatch"
         );
+        if let Action::Assign(expr) = &action {
+            for e in expr {
+                e.validate(&inputs)?;
+            }
+        }
+        ensure!(
+            !inputs.is_empty()
+                && !outputs.is_empty()
+                && inputs.iter().all(|p| !outputs.contains(p)),
+            "invalid ports"
+        );
         if state.is_empty() {
             state = outputs.iter().map(|p| get(&Words::new(), p)).collect()
         }
@@ -344,7 +376,8 @@ impl Function {
     /// Update one primitive from the snapshot before this event round.
     pub fn evaluate(&mut self, mut values: Words, initial: bool) -> Vec<String> {
         let old = &self.previous;
-        match &self.action {
+        match &mut self.action {
+            Action::Network(c) => self.state = c.evaluate(&values, old, initial),
             Action::Assign(expr) => {
                 self.state = expr
                     .iter()
@@ -429,4 +462,33 @@ impl Function {
         }
         self.state.clone()
     }
+}
+
+/// Enumerate four-valued vectors for a small combinational function.
+pub fn vectors(f: &Value, writer: &mut impl std::io::Write) -> Result<()> {
+    let inputs = ports(&f["inputs"]);
+    let mut pins = inputs.clone();
+    pins.extend(ports(&f["outputs"]));
+    ensure!(
+        matches!(text(&f["kind"]), "expression" | "truth_table")
+            && inputs.len() <= 8
+            && inputs.iter().all(|p| width(p) == 1),
+        "expected at most eight scalar combinational inputs"
+    );
+    let mut logic = Function::compile(f, &pins)?;
+    writeln!(writer, "{}", pins.join(","))?;
+    for mut n in 0..4usize.pow(inputs.len() as u32) {
+        let mut row = Vec::new();
+        for _ in &inputs {
+            row.push(["0", "1", "X", "Z"][n % 4].to_string());
+            n /= 4;
+        }
+        let result = logic.evaluate(
+            inputs.iter().cloned().zip(row.iter().cloned()).collect(),
+            true,
+        );
+        row.extend(result);
+        writeln!(writer, "{}", row.join(","))?;
+    }
+    Ok(())
 }

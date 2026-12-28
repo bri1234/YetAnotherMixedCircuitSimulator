@@ -1,0 +1,49 @@
+schema_version = 1
+
+[functions.SHIFT595]
+kind = "composite"
+inputs = ["SER", "SRCLK", "SRCLR_N", "RCLK", "OE_N"]
+outputs = ["Q[7:0]", "Q7S"]
+
+[functions.SHIFT595.blocks.shift]
+kind = "shift_register"
+bits = 8
+clock = "SRCLK"
+edge = "rising"
+serial_in = "SER"
+insert_at = 0
+reset = { when = "!SRCLR_N", mode = "asynchronous", value = 0 }
+
+[functions.SHIFT595.blocks.storage]
+kind = "register"
+bits = 8
+clock = "RCLK"
+edge = "rising"
+data = "shift.Q[7:0]"
+
+[functions.SHIFT595.blocks.driver]
+kind = "tristate"
+bits = 8
+enable = "!OE_N"
+data = "storage.Q[7:0]"
+
+[functions.SHIFT595.connections]
+"Q[7:0]" = "driver.Y[7:0]"
+Q7S = "shift.Q[7]"
+
+[models.HC595_demo]
+kind = "digital"
+function = "SHIFT595"
+pins = ["SER", "SRCLK", "SRCLR_N", "RCLK", "OE_N", "Q[7:0]", "Q7S"]
+delay = {low_to_high = "1 ns", high_to_low = "1 ns"}
+check = {clock="SRCLK", data="SER", edge="rising", timing="HC595_demo"}
+
+[timing.HC595_demo]
+source = "illustrative"
+conditions = "digital test"
+delay = {low_to_high = "1 ns", high_to_low = "1 ns"}
+setup = "2 ns"
+hold = "1 ns"
+min_pulse = "2 ns"
+enable = "1 ns"
+disable = "1 ns"

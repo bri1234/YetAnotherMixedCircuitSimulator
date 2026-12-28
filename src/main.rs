@@ -14,6 +14,12 @@ fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let mut code = 2;
     let result = (|| -> anyhow::Result<()> {
+        if let [verb, lib, name] = args.as_slice()
+            && verb == "vectors"
+        {
+            let doc = yacs::input::read(Path::new(lib), "model")?;
+            return yacs::logic::vectors(&doc["functions"][name], &mut std::io::stdout().lock());
+        }
         if let [verb, source, dir] = args.as_slice()
             && verb == "refresh"
         {
@@ -35,6 +41,7 @@ fn main() -> ExitCode {
         );
         let job = Job::load(Path::new(&args[1]))?;
         if args[0] == "check" {
+            yacs::check(&job)?;
             println!("OK: {}", job.circuit_file.display());
             return Ok(());
         }

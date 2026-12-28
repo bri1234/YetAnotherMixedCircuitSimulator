@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "libraries": ["../models/shift.toml"],
+  "ground": "0",
+  "components": [
+    {"id":"D","kind":"logic_source","pins":{"y":"d"},"events":[["0 ns","1"],["18 ns","0"]]},
+    {"id":"C","kind":"logic_source","pins":{"y":"clk"},"events":[["0 ns","0"],["10 ns","1"],["15 ns","0"],["20 ns","1"],["25 ns","0"]]},
+    {"id":"R","kind":"logic_source","pins":{"y":"clr"},"events":[["0 ns","0"],["5 ns","1"]]},
+    {"id":"E","kind":"logic_source","pins":{"y":"oe"},"events":[["0 ns","0"],["30 ns","1"],["35 ns","0"]]},
+    {"id":"U1","model":"HC595_demo","pins":{"SER":"d","SRCLK":"clk","SRCLR_N":"clr","RCLK":"clk","OE_N":"oe","Q[7:0]":"q[7:0]","Q7S":"serial"}}
+  ]
+}

@@ -221,6 +221,15 @@
           "type": "object",
           "properties": {
             "kind": {"const":"digital"},
+            "check": {
+              "type":"object",
+              "properties":{
+                "clock":{"type":"string"}, "data":{"type":"string"},
+                "edge":{"enum":["rising","falling"]}, "timing":{"type":"string"}
+              },
+              "required":["clock","data","edge","timing"],
+              "additionalProperties":false
+            },
             "function": {"type":"string","pattern":"^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"},
             "pins": {
               "type": "array",
