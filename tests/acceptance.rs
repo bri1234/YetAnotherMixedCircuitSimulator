@@ -106,3 +106,24 @@ fn diode_and_rectifier() {
     assert!(rows.iter().any(|r| r[2] > 0.39));
     assert!(rows.last().unwrap()[2] > 0.1);
 }
+/// Check inertial pulse filtering and a forced oscillation without elapsed time.
+#[test]
+fn logic_timing() {
+    let mut job = project("digital");
+    let path = execute(&job, true);
+    let events = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert_eq!(events.lines().count(), 8);
+    assert_eq!(report(&path, "statistics")["digital_events"], 4);
+    job.circuit["components"][0]["events"][2][0] = json!("5.5 ns");
+    let path = execute(&job, true);
+    let events = fs::read_to_string(path.join("digital.csv")).unwrap();
+    assert_eq!(events.lines().filter(|l| l.contains(",y,")).count(), 1);
+    job.circuit["components"][2]["pins"]["B"] = json!("y");
+    job.lib["models"]["NAND_ideal"]["delay"] = json!({"low_to_high":"0 ns","high_to_low":"0 ns"});
+    job.spec["analysis"]["solver"] = json!({"max_delta":10});
+    let path = execute(&job, false);
+    assert_eq!(
+        report(&path, "diagnostics")["entries"][0]["code"],
+        "DELTA_LIMIT"
+    );
+}

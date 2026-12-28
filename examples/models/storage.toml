@@ -1,0 +1,31 @@
+schema_version = 1
+
+[functions.DFF74]
+kind = "state_table"
+inputs = ["PRE_N", "CLR_N", "CLK", "D"]
+outputs = ["Q", "QN"]
+initial = ["X", "X"]
+default = "hold"
+rows = [
+  # PRE_N CLR_N CLK D | Q QN
+  "0 1 - - | 1 0",
+  "1 0 - - | 0 1",
+  "0 0 - - | 1 1",
+  "1 1 R 0 | 0 1",
+  "1 1 R 1 | 1 0"
+]
+simultaneous_release = { pins = ["PRE_N", "CLR_N"], result = ["X", "X"] }
+
+
+[functions.COUNT161]
+kind = "counter"
+bits = 4
+modulus = 16
+direction = "up"
+clock = "CLK"
+edge = "rising"
+reset = { when = "!CLR_N", mode = "asynchronous", value = 0 }
+load = { when = "!LOAD_N", mode = "synchronous", data = "D[3:0]" }
+enable = "ENP & ENT"
+output = "Q[3:0]"
+carry = { pin = "RCO", expression = "ENT & (Q == 15)" }

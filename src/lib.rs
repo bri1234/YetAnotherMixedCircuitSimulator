@@ -1,7 +1,9 @@
 //! Safe mixed-signal simulation and versioned file formats.
 #![forbid(unsafe_code)]
 pub mod analog;
+pub mod digital;
 pub mod input;
+pub mod logic;
 pub mod matrix;
 pub mod output;
 pub mod spline;
@@ -12,6 +14,16 @@ use input::Job;
 use std::path::Path;
 /// Simulate a compiled project and publish all requested samples.
 pub fn run(job: &Job, dir: &Path, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+    if input::list(&job.circuit["components"]).all(|c| {
+        c["kind"] == "logic_source"
+            || job.lib["models"][input::text(&c["model"])]["kind"] == "digital"
+    }) {
+        let mut engine = digital::Digital::compile(job)?;
+        let mut out = output::Output::create(job, dir)?;
+        let result = engine.run(job, &mut out, cancel);
+        out.finish(&result)?;
+        return result;
+    }
     let net = analog::Analog::compile(job)?;
     let mut out = output::Output::create(job, dir)?;
     let result = transient::simulate(job, &net, &mut out, cancel);

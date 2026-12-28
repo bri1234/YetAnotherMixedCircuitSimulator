@@ -15,3 +15,7 @@ Implizites Euler mit Schrittverdopplung, DC-, Puls- und PWL-Quellen. Der Referen
 ## M2 – Kennlinien und nichtlineare Schritte
 
 PCHIP, lineare Kennlinien, Ladungstabellen und Endtangenten sind implementiert. Die Iteration prüft skalierte Residuen und Korrekturen und halbiert bei Bedarf die Dämpfung. Tests umfassen die Vierpunktkennlinie, den stationären Grenzwert 589,90 mV und einen gepulsten Einweggleichrichter. Noch offen sind die statistische Zusammenfassung der Extrapolation und eine ausführliche Historie der verworfenen Schritte.
+
+## M3 – Digitale Logik
+
+Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstabellen, Ausdrücke und Zähler. Die Warteschlange ist pro Treiber organisiert, die Suche nach dem nächsten Ereignis ist linear. Die erste Version optimiert für kleine Schaltungen. Noch offen sind vollständige Mehrdeutigkeitsregeln für unsichere Taktflanken, Konfliktdiagnosen für alle Treibertypen und eine vollständige Typprüfung freier Busausdrücke.

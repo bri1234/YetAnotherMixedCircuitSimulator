@@ -72,7 +72,7 @@ impl Output {
  "simulation":job.file,"circuit":job.circuit_file,"method":job.spec["analysis"]["method"],"stop_s":job.stop,
  "last_time_s":null,"sampling":o["sampling"],"statistics":o["statistics"]!=false,"diagnostics":o["diagnostics"]!=false,
  "analog":job.analog.iter().map(|s|json!({"signal":s,"unit":&s[..1].replace('I',"A")})).collect::<Vec<_>>(),
- "digital":job.digital.iter().map(|s|json!({"signal":s,"width":1})).collect::<Vec<_>>()});
+ "digital":job.digital.iter().map(|s|json!({"signal":s,"width":crate::logic::width(s)})).collect::<Vec<_>>()});
         let mut out = Self {
             dir: dir.into(),
             meta,
