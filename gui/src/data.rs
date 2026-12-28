@@ -1,0 +1,276 @@
+//! Incremental reader for versioned result directories.
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Seek, SeekFrom},
+    path::{Path, PathBuf},
+};
+use yacs::input::{list, text};
+
+/// Analog samples in seconds and SI units.
+#[derive(Default)]
+pub struct Curve {
+    pub name: String,
+    pub unit: String,
+    pub points: Vec<[f64; 2]>,
+    pub visible: bool,
+    pub difference: Option<(usize, usize)>,
+}
+impl Curve {
+    /// Look up the measured value or interpolate between adjacent distinct samples.
+    pub fn at(&self, t: f64) -> Option<(f64, bool)> {
+        let i = self.points.partition_point(|p| p[0] <= t);
+        let [a, x] = *self.points.get(i.checked_sub(1)?)?;
+        if a == t {
+            return Some((x, false));
+        }
+        let [b, y] = *self.points.get(i)?;
+        Some((x + (y - x) * (t - a) / (b - a), true))
+    }
+}
+/// One digital event stream, ordered by time and event round.
+#[derive(Default)]
+pub struct Lane {
+    pub name: String,
+    pub events: Vec<(f64, u64, String)>,
+    pub visible: bool,
+}
+impl Lane {
+    /// Hold the last resolved word, keeping X and Z visible in every radix.
+    pub fn at(&self, t: f64, delta: u64, base: u32) -> String {
+        let i = self.events.partition_point(|v| (v.0, v.1) <= (t, delta));
+        if i == 0 {
+            return "—".into();
+        }
+        display(&self.events[i - 1].2, base)
+    }
+}
+/// Format a known bus or return the original four-valued word.
+pub fn display(bits: &str, base: u32) -> String {
+    if bits.len() > 1
+        && let Ok(n) = u64::from_str_radix(bits, 2)
+    {
+        match base {
+            16 => return format!("0x{n:X}"),
+            10 => return n.to_string(),
+            _ => {}
+        }
+    }
+    bits.into()
+}
+/// Retain the four representative indices per pixel, in original time order.
+pub fn reduce(points: &[[f64; 2]], start: f64, span: f64, pixels: usize) -> Vec<[f64; 2]> {
+    let first = points.partition_point(|p| p[0] < start).saturating_sub(1);
+    let last = (points.partition_point(|p| p[0] <= start + span) + 1).min(points.len());
+    let p = &points[first..last];
+    if p.len() <= pixels * 4 {
+        return p.to_vec();
+    }
+    let column = |i: usize| ((p[i][0] - start) / span * pixels as f64).floor() as i64;
+    let mut result = Vec::new();
+    let mut i = 0;
+    while i < p.len() {
+        let (mut min, mut max, mut end) = (i, i, i + 1);
+        while end < p.len() && column(i) == column(end) {
+            if p[end][1] < p[min][1] {
+                min = end
+            }
+            if p[end][1] > p[max][1] {
+                max = end
+            }
+            end += 1;
+        }
+        let mut ids = [i, min, max, end - 1];
+        ids.sort_unstable();
+        for j in 0..4 {
+            if j == 0 || ids[j] != ids[j - 1] {
+                result.push(p[ids[j]])
+            }
+        }
+        i = end;
+    }
+    result
+}
+/// Append only newline-terminated rows up to the published watermark.
+fn rows(
+    path: PathBuf,
+    offset: &mut u64,
+    last: f64,
+    mut append: impl FnMut(f64, &[&str]) -> Result<()>,
+) -> Result<()> {
+    let mut input = BufReader::new(File::open(path)?);
+    input.seek(SeekFrom::Start(*offset))?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let size = input.read_line(&mut line)?;
+        if !line.ends_with('\n') {
+            break;
+        }
+        if *offset != 0 {
+            let mut cells = line.trim_end().split(',');
+            let t = cells.next().context("missing_time")?.parse::<f64>()?;
+            if t > last {
+                break;
+            }
+            ensure!(t.is_finite() && t >= 0., "invalid_time");
+            append(t, &cells.collect::<Vec<_>>())?;
+        }
+        *offset += size as u64;
+    }
+    Ok(())
+}
+/// Open result and the last consumed offsets in both streams.
+#[derive(Default)]
+pub struct Data {
+    pub dir: PathBuf,
+    pub meta: Value,
+    pub analog: Vec<Curve>,
+    pub digital: Vec<Lane>,
+    pub stats: Value,
+    pub diagnostics: Value,
+    offsets: [u64; 2],
+}
+impl Data {
+    /// Read channel descriptors before consuming the corresponding samples.
+    pub fn open(dir: &Path) -> Result<Self> {
+        let mut data = Self {
+            dir: dir.into(),
+            ..Default::default()
+        };
+        data.refresh()?;
+        Ok(data)
+    }
+    /// Return the last committed time or zero before initialization.
+    pub fn last(&self) -> f64 {
+        self.meta["last_time_s"].as_f64().unwrap_or(0.)
+    }
+    /// Add a difference trace without modifying the underlying files.
+    pub fn difference(&mut self, a: usize, b: usize) {
+        if a == b
+            || self.analog[a].unit != self.analog[b].unit
+            || self.analog.iter().any(|c| c.difference == Some((a, b)))
+        {
+            return;
+        }
+        let (x, y) = (&self.analog[a], &self.analog[b]);
+        self.analog.push(Curve {
+            name: format!("{} − {}", x.name, y.name),
+            unit: x.unit.clone(),
+            visible: true,
+            difference: Some((a, b)),
+            ..Default::default()
+        });
+        self.derive();
+    }
+    /// Populate additional rows of derived traces in dependency order.
+    fn derive(&mut self) {
+        for i in 0..self.analog.len() {
+            let (src, dst) = self.analog.split_at_mut(i);
+            let d = &mut dst[0];
+            if let Some((a, b)) = d.difference {
+                let from = d.points.len();
+                d.points.extend(
+                    src[a].points[from..]
+                        .iter()
+                        .zip(&src[b].points[from..])
+                        .map(|(x, y)| [x[0], x[1] - y[1]]),
+                );
+            }
+        }
+    }
+    /// Consume new rows once, preserving user selections across live updates.
+    pub fn refresh(&mut self) -> Result<()> {
+        let read = |name: &str| -> Result<Value> {
+            Ok(serde_json::from_slice(&fs::read(self.dir.join(name))?)?)
+        };
+        let m = read("metadata.json")?;
+        ensure!(
+            m["schema_version"] == 1 && m["stop_s"].as_f64().is_some_and(|t| t > 0.),
+            "unknown_format"
+        );
+        if self.meta.is_null() {
+            self.analog = list(&m["analog"])
+                .map(|c| Curve {
+                    name: text(&c["signal"]).into(),
+                    unit: text(&c["unit"]).into(),
+                    visible: true,
+                    ..Default::default()
+                })
+                .collect();
+            self.digital = list(&m["digital"])
+                .map(|c| Lane {
+                    name: text(&c["signal"]).into(),
+                    visible: true,
+                    ..Default::default()
+                })
+                .collect();
+        }
+        self.meta = m;
+        if self.meta["status"] != "running" {
+            self.stats = read("statistics.json").unwrap_or_default();
+            self.diagnostics = read("diagnostics.json").unwrap_or_default();
+        }
+        let Some(last) = self.meta["last_time_s"].as_f64() else {
+            return Ok(());
+        };
+        let count = list(&self.meta["analog"]).count();
+        rows(
+            self.dir.join("analog.csv"),
+            &mut self.offsets[0],
+            last,
+            |t, cells| {
+                ensure!(cells.len() == count, "invalid_analog");
+                let values = cells
+                    .iter()
+                    .map(|v| v.parse::<f64>())
+                    .collect::<Result<Vec<_>, _>>()?;
+                ensure!(values.iter().all(|v| v.is_finite()), "invalid_sample");
+                for (c, v) in self.analog.iter_mut().zip(values) {
+                    c.points.push([t, v]);
+                }
+                Ok(())
+            },
+        )?;
+        self.derive();
+        rows(
+            self.dir.join("digital.csv"),
+            &mut self.offsets[1],
+            last,
+            |t, cells| {
+                ensure!(cells.len() == 3, "invalid_digital");
+                let c = self
+                    .digital
+                    .iter_mut()
+                    .find(|c| c.name == cells[1])
+                    .context("unknown_signal")?;
+                c.events.push((t, cells[0].parse()?, cells[2].into()));
+                Ok(())
+            },
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Compare cursor readings with both published fixtures.
+    #[test]
+    fn cursor() {
+        let d = Data::open(Path::new("../examples/divider/results")).unwrap();
+        assert_eq!(d.analog[0].at(0.001), Some((2.5, false)));
+        assert!(d.analog[0].at(0.003).is_none());
+        let d = Data::open(Path::new("../examples/digital/results")).unwrap();
+        assert!((d.digital[2].events[1].0 - d.digital[0].events[1].0 - 1e-9).abs() < 1e-20);
+        assert_eq!(d.digital[2].at(6e-9, 0, 2), "0");
+        assert_eq!(display("01ZX", 16), "01ZX");
+    }
+    /// Ensure isolated spikes survive pixel aggregation.
+    #[test]
+    fn peak() {
+        let mut p: Vec<_> = (0..1_000_000).map(|i| [i as f64, 0.]).collect();
+        p[432123][1] = 100.;
+        let small = reduce(&p, 0., 1e6, 900);
+        assert!(small.len() <= 3600 && small.contains(&p[432123]));
+    }
+}

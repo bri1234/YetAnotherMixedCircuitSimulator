@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "YetAnotherCircuitSim v1 – Simulationsauftrag",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const":1},
+    "circuit": {"type":"string","minLength":1},
+    "analysis": {
+      "type": "object",
+      "properties": {
+        "kind": {"const":"transient"},
+        "initial": {"enum":["operating_point","specified"]},
+        "method": {"enum":["backward_euler","bdf2"]},
+        "stop": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+        },
+        "max_step": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+        },
+        "solver": {"$ref":"#/$defs/solver"}
+      },
+      "required": ["kind","initial","method","stop","max_step"],
+      "additionalProperties": false
+    },
+    "output": {"$ref":"#/$defs/output"}
+  },
+  "required": ["schema_version","circuit","analysis","output"],
+  "additionalProperties": false,
+  "$defs": {
+    "solver": {
+      "type": "object",
+      "properties": {
+        "min_step": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+        },
+        "initial_step": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+        },
+        "rtol": {"type":"number","exclusiveMinimum":0},
+        "atol_v": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+        },
+        "atol_i": {
+          "type": "string",
+          "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+        },
+        "max_newton": {"type":"integer","minimum":1},
+        "max_retries": {"type":"integer","minimum":0},
+        "max_delta": {"type":"integer","minimum":1},
+        "max_samples": {"type":"integer","minimum":2},
+        "progress_window": {"type":"integer","minimum":0},
+        "max_steps": {"type":"integer","minimum":1}
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "output": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "format": {"const":"csv"},
+            "analog": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:V\\([A-Za-z0-9_-]+\\)|I\\([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\))$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "digital": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]+\\.)?[A-Za-z0-9_-]+(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "statistics": {"type":"boolean"},
+            "diagnostics": {"type":"boolean"},
+            "sampling": {"const":"adaptive"}
+          },
+          "required": ["format","analog","digital","sampling"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "format": {"const":"csv"},
+            "analog": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:V\\([A-Za-z0-9_-]+\\)|I\\([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\))$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "digital": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]+\\.)?[A-Za-z0-9_-]+(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "statistics": {"type":"boolean"},
+            "diagnostics": {"type":"boolean"},
+            "sampling": {"const":"uniform"},
+            "interval": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?s$"
+            }
+          },
+          "required": ["format","analog","digital","sampling","interval"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "format": {"const":"csv"},
+            "analog": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:V\\([A-Za-z0-9_-]+\\)|I\\([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\))$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "digital": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:[A-Za-z0-9_-]+\\.)?[A-Za-z0-9_-]+(?:\\[[0-9]+(?::[0-9]+)?\\])?$"
+              },
+              "minItems": 0,
+              "uniqueItems": true
+            },
+            "statistics": {"type":"boolean"},
+            "diagnostics": {"type":"boolean"},
+            "sampling": {"const":"compressed"},
+            "voltage_error": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?V$"
+            },
+            "current_error": {
+              "type": "string",
+              "pattern": "^(?:[0-9]+(?:\\.[0-9]+)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)? (?:f|p|n|u|µ|m|k|M|G)?A$"
+            }
+          },
+          "required": ["format","analog","digital","sampling","voltage_error","current_error"],
+          "additionalProperties": false
+        }
+      ],
+      "anyOf": [{"properties":{"analog":{"minItems":1}}},{"properties":{"digital":{"minItems":1}}}]
+    }
+  }
+}

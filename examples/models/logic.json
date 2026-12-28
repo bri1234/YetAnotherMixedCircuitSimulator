@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "families": {
+    "CMOS_demo_5V": {
+      "source": "illustrative",
+      "supply": "5 V",
+      "input": {"capacitance": "4 pF", "threshold": "2.5 V"},
+      "output": {
+        "kind": "push_pull", "transition": "smoothstep",
+        "rise": "5 ns", "fall": "4 ns",
+        "pull_up": {"interpolation": "pchip", "units": ["V", "mA"],
+                    "points": [[0, 0], [1, 6], [3, 10], [5, 11]],
+                    "extrapolation": {"lower": "tangent", "upper": "tangent"}},
+        "pull_down": {"interpolation": "pchip", "units": ["V", "mA"],
+                      "points": [[0, 0], [1, 8], [3, 13], [5, 14]],
+                      "extrapolation": {"lower": "tangent", "upper": "tangent"}}
+      }
+    }
+  },
+  "models": {
+    "NAND2_demo": {
+      "kind": "gate", "family": "CMOS_demo_5V",
+      "pins": ["A", "B", "Y", "VCC", "GND"],
+      "logic": {"op": "nand", "inputs": ["A", "B"], "output": "Y"},
+      "delay": {"low_to_high": "6 ns", "high_to_low": "5 ns"}
+    }
+  }
+}

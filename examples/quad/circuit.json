@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "ground": "0",
+  "libraries": [
+    "../models/families.json",
+    "../models/digital.toml",
+    "../models/packages.toml"
+  ],
+  "components": [
+    {
+      "id": "V1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v5",
+        "n": "0"
+      },
+      "waveform": {
+        "kind": "dc",
+        "value": "5 V"
+      }
+    },
+    {
+      "id": "V2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "clk",
+        "n": "0"
+      },
+      "waveform": {
+        "kind": "pulse",
+        "delay": "10 ns",
+        "rise": "4 ns",
+        "fall": "4 ns",
+        "period": "200 ns",
+        "width": "80 ns",
+        "low": "0 V",
+        "high": "5 V"
+      }
+    },
+    {
+      "id": "U1",
+      "model": "74HC00",
+      "pins": {
+        "1": "clk",
+        "2": "v5",
+        "3": "yA",
+        "4": "v5",
+        "5": "v5",
+        "6": "yB",
+        "7": "0",
+        "8": "yC",
+        "9": "0",
+        "10": "v5",
+        "11": "yD",
+        "12": "v5",
+        "13": "0",
+        "14": "v5"
+      }
+    }
+  ]
+}

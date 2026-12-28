@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "circuit": "circuit.json",
+  "analysis": {"kind":"transient","initial":"operating_point","method":"backward_euler","stop":"40 ns","max_step":"5 ns"},
+  "output": {"format":"csv","sampling":"adaptive","analog":[],"digital":["clk","d","oe","q[7:0]","serial"]}
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "circuit": "circuit.json",
+  "analysis": {
+    "kind": "transient",
+    "initial": "operating_point",
+    "method": "backward_euler",
+    "stop": "160 ns",
+    "max_step": "1 ns"
+  },
+  "output": {
+    "format": "csv",
+    "sampling": "adaptive",
+    "analog": ["V(clk)","V(out_n)","I(U1A.VCC)"],
+    "digital": ["U1A.Y"]
+  }
+}

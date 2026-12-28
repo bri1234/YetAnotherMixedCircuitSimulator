@@ -1,0 +1,29 @@
+schema_version = 1
+
+[packages.QUAD_NAND_DIP14]
+pins = 14
+power = { VCC = 14, GND = 7 }
+function = "NAND2"
+pin_order = ["A", "B", "Y"]
+units = [[1, 2, 3], [4, 5, 6], [9, 10, 8], [12, 13, 11]]
+
+[models."74LS00"]
+kind = "device"
+package = "QUAD_NAND_DIP14"
+family = "74LS"
+timing = "74LS00"
+
+[models."74HC00"]
+kind = "device"
+package = "QUAD_NAND_DIP14"
+family = "74HC"
+timing = "74HC00"
+[timing."74LS00"]
+source = "illustrative"
+conditions = "5 V"
+delay = {low_to_high="9 ns",high_to_low="10 ns"}
+
+[timing."74HC00"]
+source = "illustrative"
+conditions = "5 V"
+delay = {low_to_high="7 ns",high_to_low="7 ns"}

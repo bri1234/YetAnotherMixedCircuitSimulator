@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "functions": {
+    "TTL_COUNT": {
+      "kind": "counter",
+      "bits": 4,
+      "modulus": 16,
+      "direction": "up",
+      "clock": "CLK",
+      "edge": "rising",
+      "reset": {
+        "when": "!CLR_N",
+        "mode": "asynchronous",
+        "value": 0
+      },
+      "enable": "1",
+      "output": "Q[3:0]"
+    }
+  },
+  "models": {
+    "NPN_demo": {
+      "kind": "npn",
+      "source": "illustrative",
+      "pins": [
+        "C",
+        "B",
+        "E"
+      ],
+      "junction": {
+        "interpolation": "pchip",
+        "units": [
+          "V",
+          "uA"
+        ],
+        "points": [
+          [
+            -5,
+            -0.01
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0.4,
+            1
+          ],
+          [
+            0.5,
+            10
+          ],
+          [
+            0.6,
+            500
+          ],
+          [
+            0.7,
+            10000
+          ],
+          [
+            0.8,
+            100000
+          ]
+        ],
+        "extrapolation": {
+          "lower": "tangent",
+          "upper": "tangent"
+        },
+        "constraints": [
+          "nondecreasing",
+          "passive"
+        ]
+      },
+      "alpha_f": 0.99,
+      "alpha_r": 0.5
+    },
+    "LED_demo": {
+      "kind": "diode",
+      "source": "illustrative",
+      "pins": [
+        "A",
+        "K"
+      ],
+      "current": {
+        "interpolation": "pchip",
+        "units": [
+          "V",
+          "uA"
+        ],
+        "points": [
+          [
+            -5,
+            -0.01
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            1.4,
+            1
+          ],
+          [
+            1.7,
+            100
+          ],
+          [
+            1.85,
+            1000
+          ],
+          [
+            2,
+            10000
+          ],
+          [
+            2.2,
+            40000
+          ]
+        ],
+        "extrapolation": {
+          "lower": "tangent",
+          "upper": "tangent"
+        },
+        "constraints": [
+          "nondecreasing",
+          "passive"
+        ]
+      }
+    },
+    "TTL_demo": {
+      "kind": "gate",
+      "family": "74LS",
+      "logic": {
+        "function": "TTL_COUNT"
+      },
+      "pins": [
+        "CLK",
+        "CLR_N",
+        "Q0",
+        "Q1",
+        "Q2",
+        "Q3",
+        "VCC",
+        "GND"
+      ],
+      "delay": {
+        "low_to_high": "8 ns",
+        "high_to_low": "8 ns"
+      }
+    },
+    "CMP_demo": {
+      "kind": "comparator",
+      "source": "illustrative",
+      "pins": [
+        "P",
+        "N",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "gain": 100,
+      "resistance": "100 Ohm",
+      "current_limit": "25 mA"
+    },
+    "NMOS_demo": {
+      "kind": "nmos",
+      "pins": [
+        "D",
+        "G",
+        "S"
+      ],
+      "source": "illustrative",
+      "threshold": "1 V",
+      "beta": 0.02,
+      "body": {
+        "interpolation": "pchip",
+        "units": [
+          "V",
+          "uA"
+        ],
+        "points": [
+          [
+            -5,
+            -0.01
+          ],
+          [
+            0,
+            0
+          ],
+          [
+            0.4,
+            1
+          ],
+          [
+            0.5,
+            10
+          ],
+          [
+            0.6,
+            500
+          ],
+          [
+            0.7,
+            10000
+          ],
+          [
+            0.8,
+            100000
+          ]
+        ],
+        "extrapolation": {
+          "lower": "tangent",
+          "upper": "tangent"
+        },
+        "constraints": [
+          "nondecreasing",
+          "passive"
+        ]
+      }
+    },
+    "OP_demo": {
+      "kind": "opamp",
+      "source": "illustrative",
+      "pins": [
+        "P",
+        "N",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "gain": 100,
+      "resistance": "100 Ohm",
+      "current_limit": "25 mA",
+      "tau": "1 us"
+    }
+  }
+}

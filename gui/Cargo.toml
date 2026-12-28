@@ -1,0 +1,15 @@
+[package]
+name = "yacs-gui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+yacs = { path = ".." }
+eframe = { version = "0.31", default-features = false, features = ["glow","default_fonts","x11"] }
+rfd = "0.15"
+anyhow = "1"
+serde_json = "1"
+toml = "1"
+tempfile = "3"
+sys-locale = "0.3"
+dirs = "6"

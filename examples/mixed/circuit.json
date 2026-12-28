@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "libraries": ["../models/logic.json"],
+  "ground": "0",
+  "components": [
+    {
+      "id": "Vcc",
+      "kind": "voltage_source",
+      "pins": {"p":"v5","n":"0"},
+      "waveform": {"kind":"dc","value":"5 V"}
+    },
+    {
+      "id": "Vin",
+      "kind": "voltage_source",
+      "pins": {"p":"clk","n":"0"},
+      "waveform": {
+        "kind": "pulse",
+        "low": "0 V",
+        "high": "5 V",
+        "delay": "10 ns",
+        "rise": "2 ns",
+        "fall": "2 ns",
+        "width": "30 ns",
+        "period": "80 ns"
+      }
+    },
+    {"id":"U1A","model":"NAND2_demo","pins":{"A":"clk","B":"v5","Y":"out_n","VCC":"v5","GND":"0"}},
+    {"id":"C1","kind":"capacitor","pins":{"p":"out_n","n":"0"},"value":"20 pF"}
+  ]
+}

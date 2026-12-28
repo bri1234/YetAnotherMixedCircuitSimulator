@@ -1,0 +1,324 @@
+{
+  "schema_version": 1,
+  "families": {
+    "74LS": {
+      "source": "illustrative",
+      "supply": "5 V",
+      "input": {
+        "capacitance": "4 pF",
+        "threshold": "1.4 V",
+        "current": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "uA"
+          ],
+          "points": [
+            [
+              0,
+              -450
+            ],
+            [
+              0.4,
+              -400
+            ],
+            [
+              1.4,
+              -100
+            ],
+            [
+              2,
+              5
+            ],
+            [
+              5,
+              20
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        }
+      },
+      "output": {
+        "kind": "push_pull",
+        "transition": "smoothstep",
+        "rise": "5 ns",
+        "fall": "4 ns",
+        "pull_up": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              -0.01
+            ],
+            [
+              1.4,
+              0
+            ],
+            [
+              2,
+              0.5
+            ],
+            [
+              3,
+              2
+            ],
+            [
+              5,
+              5
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        },
+        "pull_down": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              0.4,
+              8
+            ],
+            [
+              2,
+              18
+            ],
+            [
+              5,
+              30
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        }
+      }
+    },
+    "74HC": {
+      "source": "illustrative",
+      "supply": "5 V",
+      "input": {
+        "capacitance": "4 pF",
+        "threshold": "2.5 V"
+      },
+      "output": {
+        "kind": "push_pull",
+        "transition": "smoothstep",
+        "rise": "5 ns",
+        "fall": "4 ns",
+        "pull_up": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              6
+            ],
+            [
+              3,
+              10
+            ],
+            [
+              5,
+              11
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        },
+        "pull_down": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              8
+            ],
+            [
+              3,
+              13
+            ],
+            [
+              5,
+              14
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        }
+      }
+    },
+    "TRI_demo": {
+      "source": "illustrative",
+      "supply": "5 V",
+      "input": {
+        "capacitance": "4 pF",
+        "threshold": "2.5 V"
+      },
+      "output": {
+        "kind": "tristate",
+        "transition": "smoothstep",
+        "rise": "5 ns",
+        "fall": "4 ns",
+        "pull_up": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              6
+            ],
+            [
+              3,
+              10
+            ],
+            [
+              5,
+              11
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        },
+        "pull_down": {
+          "interpolation": "pchip",
+          "units": [
+            "V",
+            "mA"
+          ],
+          "points": [
+            [
+              0,
+              0
+            ],
+            [
+              1,
+              8
+            ],
+            [
+              3,
+              13
+            ],
+            [
+              5,
+              14
+            ]
+          ],
+          "extrapolation": {
+            "lower": "tangent",
+            "upper": "tangent"
+          }
+        }
+      }
+    }
+  },
+  "models": {
+    "LS_NAND": {
+      "kind": "gate",
+      "family": "74LS",
+      "pins": [
+        "A",
+        "B",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "logic": {
+        "op": "nand",
+        "inputs": [
+          "A",
+          "B"
+        ],
+        "output": "Y"
+      },
+      "delay": {
+        "low_to_high": "9 ns",
+        "high_to_low": "10 ns"
+      }
+    },
+    "HC_NAND": {
+      "kind": "gate",
+      "family": "74HC",
+      "pins": [
+        "A",
+        "B",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "logic": {
+        "op": "nand",
+        "inputs": [
+          "A",
+          "B"
+        ],
+        "output": "Y"
+      },
+      "delay": {
+        "low_to_high": "9 ns",
+        "high_to_low": "10 ns"
+      }
+    },
+    "HC_TRI": {
+      "kind": "gate",
+      "family": "TRI_demo",
+      "pins": [
+        "A",
+        "OE_N",
+        "Y",
+        "VCC",
+        "GND"
+      ],
+      "logic": {
+        "function": "TRI"
+      },
+      "delay": {
+        "low_to_high": "9 ns",
+        "high_to_low": "10 ns"
+      }
+    }
+  }
+}

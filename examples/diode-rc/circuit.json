@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "libraries": ["../models/analog.json"],
+  "ground": "0",
+  "components": [
+    {
+      "id": "V1",
+      "kind": "voltage_source",
+      "pins": {"p":"in","n":"0"},
+      "waveform": {"kind":"pwl","units":["us","V"],"points":[[0,0],[1,1],[5000,1]]}
+    },
+    {"id":"R1","kind":"resistor","pins":{"p":"in","n":"out"},"value":"1 kOhm"},
+    {"id":"C1","kind":"capacitor","pins":{"p":"out","n":"0"},"value":"1 uF"},
+    {"id":"D1","model":"D_demo","pins":{"A":"out","K":"0"}}
+  ]
+}

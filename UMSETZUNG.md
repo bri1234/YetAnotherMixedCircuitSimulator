@@ -1,0 +1,85 @@
+# Umsetzung und Annahmen
+
+Dieses Protokoll trennt die getesteten Funktionen von den Zielen im [Konzept](KONZEPT.md). Die Reihenfolge folgt den Abhängigkeiten. Teilstände sind ausdrücklich gekennzeichnet.
+
+## M0 – Basis
+
+- Rust 2024, Bibliothek und CLI im selben Cargo-Paket. Die CLI versteht `cargo run -- check examples/divider/simulation.json` und `cargo run -- run examples/divider/simulation.json --out results/erster-lauf`. Für jeden Lauf einen leeren oder neuen Ordner verwenden.
+- Die Prüfung liest JSON und TOML mit eingebetteten Schemas, prüft Modell-, Pin- und Signalverweise. Der erste reale Lauf liefert am Spannungsteiler 2,5 V und 2,5 mA. Die Daten in `examples/*/results` bleiben unveränderte Sollwerte.
+- KiCad 10.0.3 ist lokal vorhanden. KiCad 11 und ngspice sind nicht im Suchpfad. Vergleiche mit diesen Werkzeugen werden nur bei tatsächlicher Ausführung als geprüft gewertet.
+
+## M1 – Lineare Transienten
+
+Implizites Euler mit Schrittverdopplung, DC-, Puls- und PWL-Quellen. Der Referenzsolver skaliert Zeilen und pivotiert. Kondensatorströme sind eigene Unbekannte. Getestet werden die gesamte RC-Kurve, unveränderte Schrittzahl bei Rasterwechsel, schwebende Schaltung und Budgetabbruch.
+
+## M2 – Kennlinien und nichtlineare Schritte
+
+PCHIP, lineare Kennlinien, Ladungstabellen und Endtangenten sind implementiert. Die Iteration prüft skalierte Residuen und Korrekturen und halbiert bei Bedarf die Dämpfung. Tests umfassen die Vierpunktkennlinie, den stationären Grenzwert 589,90 mV und einen gepulsten Einweggleichrichter. Extrapolationen an akzeptierten Punkten werden je Bauteil in den Diagnosen zusammengefasst. Die Historie der Rechenversuche steht in der GUI während der Sitzung zur Verfügung.
+
+## M3 – Digitale Logik
+
+Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstabellen, Ausdrücke und Zähler. Die Warteschlange ist pro Treiber organisiert, die Suche nach dem nächsten Ereignis ist linear. Die erste Version optimiert für kleine Schaltungen. Die Logik erkennt widersprüchliche Treiber und die gleichzeitige Freigabe am D-Flipflop. Zustandsregeln verbinden die Ergebnisse bei mehrdeutigen Flanken. Für Zähler und Register ist die Behandlung mehrdeutiger Flanken noch eingeschränkt. Absteigende Busbereiche werden geprüft. Die vollständige statische Breitenprüfung arithmetischer Ausdrücke bleibt offen.
+
+## M4 – Kopplung
+
+Die beiden 5-V-Profile unter `examples/models/families.json` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
+
+## M5 – Demonstrator
+
+Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eines Gehäuses erzeugt Instanzen U1A bis U1D, deren Signalnamen auch zur Messung dienen. Der erste TTL-Zähler ist ein generischer vierstelliger Binärzähler. Die vereinfachten Transistor- und LED-Kennlinien dienen der Funktionsprüfung. Bei 1 µs ergibt sich Zählerstand 4. Die Referenzschaltung enthält keine Bauteiltoleranzen oder Temperaturabhängigkeit. Bei Treiberflanken vermeidet die Zusammenfassung numerisch identischer Grenzen extrem kleine Restschritte.
+
+## K1 – KiCad-Import, Teilabnahme
+
+- CLI: `cargo run -- import examples/kicad/divider.kicad_sch --out results/import` oder dieselbe Eingabe mit `.xml`. Der Pfad zur KiCad-CLI lässt sich über `KICAD_CLI` setzen. Der automatisch erzeugte Auftrag misst alle Netze während 1 ms. Über `cargo run -- refresh examples/kicad/divider.xml results/import` wird die erzeugte circuit.json ersetzt. Änderungen an dieser Datei werden dabei überschrieben. simulation.json bleibt erhalten.
+- KiCad 10.0.3 wurde am mitgelieferten Schaltplan getestet. Die XML- und CLI-Varianten liefern dieselbe Verdrahtung, der simulierte Ausgang hat 2,5 V. Der Schaltplan `examples/kicad/hierarchy.kicad_sch` mit zwei Unterblättern wurde ebenfalls in KiCad 10.0.3 gespeichert und exportiert. Die beiden Vierfach-NANDs ergeben acht getrennte Ausgänge auf 5 V. KiCad 11 fehlt lokal, daher ist die Abnahme für diese Version offen.
+- Die [Zuordnung](INPUT_FORMAT.md#6-kicad-10-und-11) unterstützt R, C, V, I, zwei NAND-Gehäuse, Dioden, LED und explizite Pinfolgen für NPN, NMOS, Komparator und OPV. Änderungen werden gegen die letzte Importbasis geprüft. Bei Mehrdeutigkeiten bricht der Import ab. Für zusätzliche Bibliotheken ist bei Bedarf ein neuer Import in einen leeren Ordner erforderlich.
+
+## M6 – Skalierung und Vergleich
+
+- Unter 64 Unbekannten rechnet die dichte Matrix, ab 64 mit dünnbesetzten Zeilen. Der Leitertest vergleicht beide Wege. Die Grenze ist eine erste Annahme. Der Zeilensolver hat noch keine optimierte Füllungsreduktion.
+- RC-Vergleich (1 kΩ, 1 µF, 5 V, ungeladen, 5 ms). Maximale Abweichungen zur Exponentialfunktion auf dem jeweiligen Ausgaberaster, kein Geschwindigkeitsvergleich.
+  - Backward Euler mit Schrittverdopplung, 501 Rasterpunkte, 2,0832 mV.
+  - BDF2 mit Euler-Start, 138 adaptive Werte, 0,20094 mV. Kompression auf 65 Werte. Die Rekonstruktion aller gespeicherten Kanäle liegt an den ursprünglichen Zeitpunkten innerhalb 1 mV und 1 µA.
+  - ngspice 46 aus KiCad 10.0.3, 114 Werte, 0,36061 mV. Aufruf unter Windows mit `python tools/compare_rc.py target/debug/yacs.exe "C:\Program Files\KiCad\10.0\bin\ngspice.dll"`. Die DLL meldete eine fehlende spinit-Datei. Der einfache RC-Lauf ohne externe Modelle war erfolgreich.
+- Die absichtlich schwebende Schaltung, das ausgeschöpfte Schrittbudget und die Nullzeitschleife enden kontrolliert mit Fehler. NMOS und OPV sind vereinfachte Makromodelle. Der [Vergleichsbericht](VERGLEICH.md) ergänzt Laufzeit, Speicherbedarf und einen Vergleich des Inverters mit ngspice und XSPICE. Originalschaltungen des Anwenders fehlen. Aus dem RC-Test folgt keine allgemeine Stabilitätsaussage.
+
+## M7 – Zusammengesetzte Logik
+
+- Testmodell HC595_demo mit idealen Digitalpins, bis 64 Bit, absteigenden Ausschnitten und zwei kaskadierten ICs. Der Speicher liest den alten Schiebeinhalt. Tests decken gemeinsamen Takt, Freigabe und Zeitverletzungen ab. Die Werte sind illustrativ. Es liegt kein abgeglichenes Herstellerdatenblatt vor.
+- Zeitprüfungen überwachen ein explizites Daten-/Taktpaar je digitalem Modell. Bei Verstößen gibt es eine Warnung. Keine statistische Metastabilität. Tristate-Blöcke dienen als letzte Stufe. Keine beliebig tiefe Rekursion von Teil-ICs.
+- `cargo run -- vectors examples/models/digital.toml NAND2` erzeugt kombinatorische CSV-Testvektoren für bis zu acht einbitige Eingänge. Sequenzielle Referenzfolgen sind eigenständige Tests. Die optionale Eingabehilfe für PDF-Datenblätter bleibt offen.
+
+## G1 – Signalansicht
+
+- `cargo run -p yacs-gui` öffnet die NAND-Musterdaten. Alternativ einen Ergebnisordner als Argument angeben. Auswahl links, Cursor A/B per Klick oder Ziehen, Zoom per Mausrad, Verschieben per rechter Maustaste. Digitalwerte können nach Ereignisrunde und Basis gelesen werden.
+- Die Anzeige verdichtet nur sichtbare Werte. Die vollständigen Daten verbleiben im Arbeitsspeicher. Eine Million Stichproben mit Einzelspitze, die Beispielverzögerung 1 ns, die Teilerspannung und das Zeichnen im virtuellen egui-Kontext sind getestet. Analoge Zwischenwerte sind markiert. Nicht in den CSV-Daten erkennbare Sprünge lassen sich nicht rekonstruieren.
+
+## G2 – Steuerung und Live-Diagnose
+
+- Aufträge lassen sich als Dateiparameter oder über „Auftrag“ laden und für den nächsten Lauf ändern. Die GUI legt pro Start unter `results/run-…` eine Auftragskopie mit absolutem Schaltungspfad und den Ordner `output` an. Schaltung und Bibliotheken sind im laufenden Worker eingefroren. Für eine spätere Reproduktion müssen die referenzierten Quelldateien erhalten bleiben.
+- Pausen werden an einer sicheren Grenze bestätigt. Bei langsamer Anzeige können bis zu 256 akzeptierte Schritte bis zur nächsten Dateifreigabe vergehen. Der Test mit dem gemischten Inverter bestätigt identische CSV-Dateien nach der Pause sowie lesbare Daten nach Abbruch.
+- Das Diagnosefeld zeigt pro analogem Versuch Schrittweite, gesamte Newton-Iterationen und verworfene Versuche mit Grund. Diese Daten bleiben nur in der Sitzung im Speicher. Große Läufe können dafür zusätzlichen Speicher benötigen. Meldungen ohne zugeordnete Knoten oder Bauteile können nur zeitlich markiert werden.
+- Die KiCad-Schaltflächen verwenden denselben Import wie die CLI. Bei Aktualisierung zeigt die GUI eine Änderungsliste vor dem Ersetzen an.
+
+## G3 – Modelleditor
+
+- JSON und TOML können als Text bearbeitet werden. Kennlinien lassen sich per Tabellenwert oder Ziehen der Punkte mit Übernahme beim Loslassen ändern. Die Vorschau zeigt Strom bzw. Ladung und Ableitung in SI-Einheiten. Tabellenindizes zählen ab null.
+- Getestet sind alle Beispielbibliotheken, die Ablehnung einer doppelten Spannung mit `points[3]`, Rückgängig, atomisches Speichern und unveränderte Kennlinie samt Ableitung nach erneutem Laden. Eine externe Dateiänderung blockiert das Ersetzen.
+- Die Quelltextansicht erhält Kommentare. Die Tabellenansicht serialisiert neu und verwirft dabei TOML-Kommentare. Die lokale Prüfung kann Verweise auf separate Bibliotheken erst beim Laden eines Auftrags vollständig auflösen.
+
+## Zusätzliche Abnahme der Stabilität
+
+- Die Entladung liefert mit einem großen Euler-Schritt 1/11 V. Bei halbierter fester Schrittweite passen die Fehlerquotienten zu 2 für Euler und 4 für BDF2. Das belastete RC-Glied mit Schwellwert bei 2,5 V meldet genau eine Flanke bei 693,784 µs. Die Abweichung vom idealen Zeitpunkt liegt unter 2 µs.
+- Ein Fortschrittswächter unterbricht bei 4096 nahezu wirkungslosen Schritten. Das ist eine Heuristik und bei großen Zeitskalenunterschieden über `progress_window` anpassbar. `max_samples` begrenzt ein unbeabsichtigt extrem dichtes Ausgaberaster. Die Vorgaben sind Annahmen.
+- Fehlversuche werden vom letzten bestätigten Zustand getrennt. Digitale Ereignisse verbleiben bis zur Bestätigung im Puffer. Beim regulären Abbruch zwischen Rasterpunkten wird der letzte analoge Zustand zusätzlich geschrieben. Die Zuordnung von Fehlermeldungen zu Netz- und Bauteilnamen beruht teilweise auf der Meldung selbst.
+## Prüfung des Gesamtprojekts
+
+- 49 Rust-Tests einschließlich der zwei KiCad-Exporte. Hinzu kommen sechs Schemas, acht Aufträge, Negativtests und 18 vollständig durchgelaufene Messreihen. Die native Oberfläche wurde unter Windows mit einem automatisierten Start- und Schließtest und zusätzlich mit egui-Tests ohne Fenster geprüft. Ein manueller Bedienungstest aller Dialoge steht aus.
+- Die Messungen führten zur Anpassung der Standardwerte auf `rtol = 4e-5` und `max_delta = 512`. Vorher überschritt die RC-Ladung die 5-mV-Grenze und die 256-stufige Gatterkette erreichte das Rundenlimit. Details im [Vergleichsbericht](VERGLEICH.md).
+- Der Compiler ordnet die Netze nach Modellart zu und protokolliert die Zuordnung. Eine direkte Verbindung zwischen idealem Logiknetz und elektrischen Bauteilen ohne Pinprofil wird abgewiesen. Die Auswahl der Familie erfolgt über das Bauteilmodell. Eine automatische Optimierung ganzer Netze nach Pegelverträglichkeit steht aus.
+- Die Beispielkennlinien sind keine kalibrierten Herstellerdaten. Der Vergleich mit ngspice 46 und XSPICE zeigt die Wirkung verschiedener Ausgangsstufen. Er beantwortet die Stabilitätsfrage für die ursprünglichen Schaltungen noch nicht.
+## Sprachwahl der Desktop-Oberfläche
+
+- Die Auswahl wird in einer eigenen Datei gespeichert. Windows verwendet `%APPDATA%\YetAnotherCircuitSim\language`, Linux `$XDG_CONFIG_HOME/YetAnotherCircuitSim/language` oder standardmäßig `~/.config/YetAnotherCircuitSim/language`. Kann die Datei nicht geschrieben werden, bleibt der Wechsel für die Sitzung aktiv.
+- Die Oberfläche übersetzt die Bedienelemente, Statusangaben und Diagnoseüberschriften. Technische Details aus dem Rechenkern und externe Fehlermeldungen bleiben in der Originalsprache. Systemdialoge verwenden die Sprache des Betriebssystems.
+- Die Tests prüfen die Erkennung regionaler Sprachvarianten, englische Ersatztexte, gespeicherte Einstellungen, Platzhalter und einen Wechsel per Klick bei geöffnetem Simulationsauftrag. Für weitere Sprachen eine TOML-Datei in `gui/locales` anlegen und die Sprache in `gui/src/i18n.rs` registrieren. Danach die GUI neu bauen.

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "ground": "0",
+  "libraries": [
+    "../models/families.json",
+    "../models/active.json"
+  ],
+  "components": [
+    {
+      "id": "V1",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "v5",
+        "n": "0"
+      },
+      "waveform": {
+        "kind": "dc",
+        "value": "5 V"
+      }
+    },
+    {
+      "id": "V2",
+      "kind": "voltage_source",
+      "pins": {
+        "p": "clk",
+        "n": "0"
+      },
+      "waveform": {
+        "kind": "pulse",
+        "delay": "10 ns",
+        "rise": "4 ns",
+        "fall": "4 ns",
+        "period": "200 ns",
+        "width": "80 ns",
+        "low": "0 V",
+        "high": "5 V"
+      }
+    },
+    {
+      "id": "R1",
+      "kind": "resistor",
+      "pins": {
+        "p": "v5",
+        "n": "reset"
+      },
+      "value": "1 kOhm"
+    },
+    {
+      "id": "C1",
+      "kind": "capacitor",
+      "pins": {
+        "p": "reset",
+        "n": "0"
+      },
+      "value": "200 pF",
+      "initial_voltage": "0 V"
+    },
+    {
+      "id": "U1",
+      "model": "TTL_demo",
+      "pins": {
+        "CLK": "clk",
+        "CLR_N": "reset",
+        "Q0": "bit0",
+        "Q1": "bit1",
+        "Q2": "bit2",
+        "Q3": "bit3",
+        "VCC": "v5",
+        "GND": "0"
+      }
+    },
+    {
+      "id": "RB",
+      "kind": "resistor",
+      "pins": {
+        "p": "bit0",
+        "n": "base"
+      },
+      "value": "10 kOhm"
+    },
+    {
+      "id": "Q1",
+      "model": "NPN_demo",
+      "pins": {
+        "C": "collector",
+        "E": "0",
+        "B": "base"
+      }
+    },
+    {
+      "id": "RL",
+      "kind": "resistor",
+      "pins": {
+        "p": "v5",
+        "n": "anode"
+      },
+      "value": "470 Ohm"
+    },
+    {
+      "id": "D1",
+      "model": "LED_demo",
+      "pins": {
+        "A": "anode",
+        "K": "collector"
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "models": {
+    "D_demo": {
+      "kind": "diode",
+      "pins": ["A", "K"],
+      "source": "illustrative",
+      "current": {
+        "interpolation": "pchip",
+        "units": ["V", "uA"],
+        "points": [
+          [-5.0, -0.01], [0.0, 0.0], [0.4, 1.0], [0.5, 10.0],
+          [0.6, 500.0], [0.7, 10000.0], [0.8, 100000.0]
+        ],
+        "extrapolation": {"lower": "tangent", "upper": "tangent"},
+        "constraints": ["nondecreasing", "passive"]
+      },
+      "charge": {"kind": "linear", "capacitance": "4 pF"}
+    }
+  }
+}

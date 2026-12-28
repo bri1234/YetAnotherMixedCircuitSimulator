@@ -1,0 +1,337 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<export version="E">
+  <design>
+    <source>hierarchy.kicad_sch</source>
+    <date>2026-12-28T03:50:36</date>
+    <tool>Eeschema 10.0.3</tool>
+    <sheet number="1" name="/" tstamps="/">
+      <title_block>
+        <title/>
+        <company/>
+        <rev/>
+        <date/>
+        <source>hierarchy.kicad_sch</source>
+        <comment number="1" value=""/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="2" name="/Left/" tstamps="/03ef8700-7736-4611-a117-000000000050/">
+      <title_block>
+        <title/>
+        <company/>
+        <rev/>
+        <date/>
+        <source>Left.kicad_sch</source>
+        <comment number="1" value=""/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+    <sheet number="3" name="/Right/" tstamps="/03ef8700-7736-4611-a117-000000000085/">
+      <title_block>
+        <title/>
+        <company/>
+        <rev/>
+        <date/>
+        <source>Right.kicad_sch</source>
+        <comment number="1" value=""/>
+        <comment number="2" value=""/>
+        <comment number="3" value=""/>
+        <comment number="4" value=""/>
+        <comment number="5" value=""/>
+        <comment number="6" value=""/>
+        <comment number="7" value=""/>
+        <comment number="8" value=""/>
+        <comment number="9" value=""/>
+      </title_block>
+    </sheet>
+  </design>
+  <components>
+    <comp ref="R1">
+      <value>1k</value>
+      <fields>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="YACS" part="R" description=""/>
+      <property name="Sheetname" value=""/>
+      <property name="Sheetfile" value="examples/kicad/hierarchy.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>03ef8700-7736-4611-a117-000000000005</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="R2">
+      <value>1k</value>
+      <fields>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="YACS" part="R" description=""/>
+      <property name="Sheetname" value=""/>
+      <property name="Sheetfile" value="examples/kicad/hierarchy.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>03ef8700-7736-4611-a117-000000000008</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="V1">
+      <value>5 V</value>
+      <fields>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="YACS" part="V" description=""/>
+      <property name="Sheetname" value=""/>
+      <property name="Sheetfile" value="examples/kicad/hierarchy.kicad_sch"/>
+      <sheetpath names="/" tstamps="/"/>
+      <tstamps>03ef8700-7736-4611-a117-000000000002</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U1">
+      <value>74HC00</value>
+      <fields>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="YACS" part="74HC00" description=""/>
+      <property name="Sheetname" value="Left"/>
+      <property name="Sheetfile" value="Left.kicad_sch"/>
+      <sheetpath names="/Left/" tstamps="/03ef8700-7736-4611-a117-000000000050/"/>
+      <tstamps>03ef8700-7736-4611-a117-000000000071 03ef8700-7736-4611-a117-000000000064 03ef8700-7736-4611-a117-000000000078 03ef8700-7736-4611-a117-000000000083 03ef8700-7736-4611-a117-000000000057</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+        <unit name="B">
+          <pins>
+            <pin num="4"/>
+            <pin num="5"/>
+            <pin num="6"/>
+          </pins>
+        </unit>
+        <unit name="C">
+          <pins>
+            <pin num="9"/>
+            <pin num="10"/>
+            <pin num="8"/>
+          </pins>
+        </unit>
+        <unit name="D">
+          <pins>
+            <pin num="12"/>
+            <pin num="13"/>
+            <pin num="11"/>
+          </pins>
+        </unit>
+        <unit name="E">
+          <pins>
+            <pin num="14"/>
+            <pin num="7"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+    <comp ref="U2">
+      <value>74HC00</value>
+      <fields>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <libsource lib="YACS" part="74HC00" description=""/>
+      <property name="Sheetname" value="Right"/>
+      <property name="Sheetfile" value="Right.kicad_sch"/>
+      <sheetpath names="/Right/" tstamps="/03ef8700-7736-4611-a117-000000000085/"/>
+      <tstamps>03ef8700-7736-4611-a117-000000000106 03ef8700-7736-4611-a117-000000000099 03ef8700-7736-4611-a117-000000000113 03ef8700-7736-4611-a117-000000000118 03ef8700-7736-4611-a117-000000000092</tstamps>
+      <units>
+        <unit name="A">
+          <pins>
+            <pin num="1"/>
+            <pin num="2"/>
+            <pin num="3"/>
+          </pins>
+        </unit>
+        <unit name="B">
+          <pins>
+            <pin num="4"/>
+            <pin num="5"/>
+            <pin num="6"/>
+          </pins>
+        </unit>
+        <unit name="C">
+          <pins>
+            <pin num="9"/>
+            <pin num="10"/>
+            <pin num="8"/>
+          </pins>
+        </unit>
+        <unit name="D">
+          <pins>
+            <pin num="12"/>
+            <pin num="13"/>
+            <pin num="11"/>
+          </pins>
+        </unit>
+        <unit name="E">
+          <pins>
+            <pin num="14"/>
+            <pin num="7"/>
+          </pins>
+        </unit>
+      </units>
+    </comp>
+  </components>
+  <libparts>
+    <libpart lib="YACS" part="74HC00">
+      <fields>
+        <field name="Reference">U</field>
+        <field name="Value">74HC00</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="A" type="passive"/>
+        <pin num="2" name="B" type="passive"/>
+        <pin num="3" name="Y" type="passive"/>
+        <pin num="4" name="A" type="passive"/>
+        <pin num="5" name="B" type="passive"/>
+        <pin num="6" name="Y" type="passive"/>
+        <pin num="7" name="GND" type="passive"/>
+        <pin num="8" name="Y" type="passive"/>
+        <pin num="9" name="A" type="passive"/>
+        <pin num="10" name="B" type="passive"/>
+        <pin num="11" name="Y" type="passive"/>
+        <pin num="12" name="A" type="passive"/>
+        <pin num="13" name="B" type="passive"/>
+        <pin num="14" name="VCC" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="YACS" part="R">
+      <fields>
+        <field name="Reference">R</field>
+        <field name="Value">R</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="+" type="passive"/>
+        <pin num="2" name="-" type="passive"/>
+      </pins>
+    </libpart>
+    <libpart lib="YACS" part="V">
+      <fields>
+        <field name="Reference">V</field>
+        <field name="Value">V</field>
+        <field name="Footprint"/>
+        <field name="Datasheet"/>
+        <field name="Description"/>
+      </fields>
+      <pins>
+        <pin num="1" name="+" type="passive"/>
+        <pin num="2" name="-" type="passive"/>
+      </pins>
+    </libpart>
+  </libparts>
+  <libraries/>
+  <nets>
+    <net code="1" name="/Left/node1" class="Default">
+      <node ref="U1" pin="3" pinfunction="Y_3" pintype="passive"/>
+    </net>
+    <net code="2" name="/Left/node2" class="Default">
+      <node ref="U1" pin="6" pinfunction="Y_6" pintype="passive"/>
+    </net>
+    <net code="3" name="/Left/node3" class="Default">
+      <node ref="U1" pin="8" pinfunction="Y_8" pintype="passive"/>
+    </net>
+    <net code="4" name="/Left/node4" class="Default">
+      <node ref="U1" pin="11" pinfunction="Y_11" pintype="passive"/>
+    </net>
+    <net code="5" name="/Right/node1" class="Default">
+      <node ref="U2" pin="3" pinfunction="Y_3" pintype="passive"/>
+    </net>
+    <net code="6" name="/Right/node2" class="Default">
+      <node ref="U2" pin="6" pinfunction="Y_6" pintype="passive"/>
+    </net>
+    <net code="7" name="/Right/node3" class="Default">
+      <node ref="U2" pin="8" pinfunction="Y_8" pintype="passive"/>
+    </net>
+    <net code="8" name="/Right/node4" class="Default">
+      <node ref="U2" pin="11" pinfunction="Y_11" pintype="passive"/>
+    </net>
+    <net code="9" name="/out" class="Default">
+      <node ref="R1" pin="2" pinfunction="-_2" pintype="passive"/>
+      <node ref="R2" pin="1" pinfunction="+_1" pintype="passive"/>
+    </net>
+    <net code="10" name="GND" class="Default">
+      <node ref="R2" pin="2" pinfunction="-_2" pintype="passive"/>
+      <node ref="U1" pin="10" pinfunction="B_10" pintype="passive"/>
+      <node ref="U1" pin="13" pinfunction="B_13" pintype="passive"/>
+      <node ref="U1" pin="2" pinfunction="B_2" pintype="passive"/>
+      <node ref="U1" pin="5" pinfunction="B_5" pintype="passive"/>
+      <node ref="U1" pin="7" pinfunction="GND_7" pintype="passive"/>
+      <node ref="U2" pin="10" pinfunction="B_10" pintype="passive"/>
+      <node ref="U2" pin="13" pinfunction="B_13" pintype="passive"/>
+      <node ref="U2" pin="2" pinfunction="B_2" pintype="passive"/>
+      <node ref="U2" pin="5" pinfunction="B_5" pintype="passive"/>
+      <node ref="U2" pin="7" pinfunction="GND_7" pintype="passive"/>
+      <node ref="V1" pin="2" pinfunction="-_2" pintype="passive"/>
+    </net>
+    <net code="11" name="in" class="Default">
+      <node ref="R1" pin="1" pinfunction="+_1" pintype="passive"/>
+      <node ref="U1" pin="1" pinfunction="A_1" pintype="passive"/>
+      <node ref="U1" pin="12" pinfunction="A_12" pintype="passive"/>
+      <node ref="U1" pin="14" pinfunction="VCC_14" pintype="passive"/>
+      <node ref="U1" pin="4" pinfunction="A_4" pintype="passive"/>
+      <node ref="U1" pin="9" pinfunction="A_9" pintype="passive"/>
+      <node ref="U2" pin="1" pinfunction="A_1" pintype="passive"/>
+      <node ref="U2" pin="12" pinfunction="A_12" pintype="passive"/>
+      <node ref="U2" pin="14" pinfunction="VCC_14" pintype="passive"/>
+      <node ref="U2" pin="4" pinfunction="A_4" pintype="passive"/>
+      <node ref="U2" pin="9" pinfunction="A_9" pintype="passive"/>
+      <node ref="V1" pin="1" pinfunction="+_1" pintype="passive"/>
+    </net>
+  </nets>
+</export>

@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "circuit": "circuit.json",
+  "analysis": {
+    "kind": "transient",
+    "initial": "specified",
+    "method": "backward_euler",
+    "stop": "1 us",
+    "max_step": "10 ns"
+  },
+  "output": {
+    "format": "csv",
+    "sampling": "adaptive",
+    "analog": [
+      "V(reset)",
+      "V(clk)",
+      "V(bit0)",
+      "V(collector)",
+      "I(D1.A)"
+    ],
+    "digital": [
+      "U1.Q0",
+      "U1.Q1",
+      "U1.Q2",
+      "U1.Q3"
+    ]
+  }
+}

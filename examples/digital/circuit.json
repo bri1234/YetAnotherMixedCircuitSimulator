@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "libraries": ["../models/digital.toml"],
+  "ground": "0",
+  "components": [
+    {
+      "id": "A1",
+      "kind": "logic_source",
+      "pins": {"y":"a"},
+      "events": [["0 ns","0"],["5 ns","1"],["10 ns","0"]]
+    },
+    {"id":"B1","kind":"logic_source","pins":{"y":"b"},"events":[["0 ns","1"]]},
+    {"id":"U1","model":"NAND_ideal","pins":{"A":"a","B":"b","Y":"y"}}
+  ]
+}
