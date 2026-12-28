@@ -1,112 +1,349 @@
 //! Desktop front end.
 #![forbid(unsafe_code)]
+mod channels;
 mod data;
+mod design;
 mod editor;
+mod feedback;
+mod home;
 mod i18n;
 mod run;
+mod schematic;
 mod view;
 mod worker;
+mod workspace;
+use anyhow::{Result, ensure};
 use data::Data;
 use eframe::egui::*;
-use std::path::Path;
-use view::{View, si};
-use yacs::input::text;
-/// State belonging to the active desktop window.
+use std::path::{Path, PathBuf};
+use view::View;
+use yacs::input::{list, text};
+
+#[derive(Default, PartialEq)]
+enum Page {
+    #[default]
+    Home,
+    Gallery,
+    Work,
+}
+#[derive(Clone)]
+enum Action {
+    Home,
+    Gallery,
+    Tour,
+    Example(&'static str),
+    Open,
+    Job(PathBuf),
+    Save,
+    Import(bool),
+    EditorSource,
+    Attach,
+    ImportFile(PathBuf, bool),
+    Results,
+    ResultDir(PathBuf),
+    Reload,
+    Library(PathBuf),
+    Check,
+    Start,
+    Recommend,
+    Drop(PathBuf),
+}
 #[derive(Default)]
 struct App {
     preferences: i18n::Preferences,
+    desktop: home::Desktop,
     editor: editor::Editor,
     run: run::Run,
     data: Data,
     view: View,
+    page: Page,
+    step: Option<u8>,
+    hide_left: bool,
+    select_channels: bool,
+    help: bool,
+    console: Option<&'static str>,
+    log: String,
     message: String,
     smoke_test: bool,
+    results: PathBuf,
 }
 impl App {
-    /// Replace the current selection only after a successful read.
     fn open(&mut self, path: &Path) {
         match Data::open(path) {
             Ok(d) => {
-                self.run.attempts.clear();
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);
+                self.run.attempts.clear();
+                self.page = Page::Work;
+                self.select_channels = false;
                 self.message.clear();
+                self.console = None;
             }
             Err(e) => self.message = format!("{e:#}"),
         }
     }
-    /// Display the navigation bar, status and signal workspace.
-    fn show(&mut self, ctx: &Context) {
-        if self.run.settings {
-            self.run
-                .settings(ctx, &mut self.message, &mut self.preferences);
+    fn can_replace(&self) -> bool {
+        let l = self.preferences.language();
+        self.run.spec == self.run.original
+            || rfd::MessageDialog::new()
+                .set_title(l.t("job"))
+                .set_description(l.t("discard_job"))
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+    }
+    fn load_job(&mut self, p: &Path) -> Result<()> {
+        self.run.load(p)?;
+        self.desktop.remember(&self.run.file);
+        self.page = Page::Work;
+        self.data = Data::default();
+        self.view = View::default();
+        self.select_channels = true;
+        self.hide_left = false;
+        self.console = None;
+        self.message.clear();
+        if self.step.is_some() {
+            self.step = Some(2);
         }
-        let lang = self.preferences.language();
-        if self.editor.open {
-            self.editor.show(ctx, lang);
-        }
-        if let Err(e) = self.poll(ctx) {
+        Ok(())
+    }
+    fn action(&mut self, a: Action) {
+        if let Err(e) = self.perform(a) {
             self.message = format!("{e:#}");
         }
-        TopBottomPanel::top("tools").show(ctx, |ui| {
-            ui.add_space(6.);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading(RichText::new("YACS").color(Color32::from_rgb(91, 224, 182)));
-                ui.separator();
-                ui.toggle_value(&mut self.editor.open, lang.t("models"));
-                if let Err(e) = self.run.tools(ui, lang) {
-                    self.message = format!("{e:#}");
+    }
+    fn perform(&mut self, a: Action) -> Result<()> {
+        use Action::*;
+        let l = self.preferences.language();
+        let dialog = rfd::FileDialog::new;
+        ensure!(self.run.worker.is_none() || matches!(a, Library(_)), "busy");
+        match a {
+            Home => {
+                self.page = Page::Home;
+                self.step = None;
+                self.message.clear();
+            }
+            Gallery => self.page = Page::Gallery,
+            Tour => {
+                self.step = Some(1);
+                self.page = Page::Home;
+                self.help = false;
+            }
+            Example(id) => {
+                if self.can_replace() {
+                    self.load_job(&home::example_path(id))?;
+                    self.step = Some(2);
                 }
-                if self.run.worker.is_none()
-                    && ui.button(lang.t("open_results")).clicked()
-                    && let Some(path) = rfd::FileDialog::new().pick_folder()
+            }
+            Open => {
+                if let Some(p) = dialog().add_filter(l.t("job"), &["json"]).pick_file() {
+                    self.perform(Job(p))?;
+                }
+            }
+            Job(p) => {
+                if self.can_replace() {
+                    self.load_job(&p)?;
+                }
+            }
+            Save => {
+                if let Some(p) = dialog()
+                    .set_file_name("simulation.json")
+                    .add_filter("JSON", &["json"])
+                    .save_file()
                 {
-                    self.open(&path);
+                    self.run.save_as(&p)?;
+                    self.run.file = p.canonicalize()?;
+                    self.run.spec = yacs::input::read(&self.run.file, "simulation")?;
+                    self.run.original = self.run.spec.clone();
+                    self.desktop.remember(&self.run.file);
+                    self.message = "saved".into();
                 }
-                if self.run.worker.is_none() && ui.button(lang.t("reload")).clicked() {
-                    self.open(&self.data.dir.clone());
-                }
-            });
-            ui.add_space(6.);
-        });
-        TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.strong(lang.t(text(&self.data.meta["status"])));
-                ui.monospace(si(self.data.last(), "s"));
-                if let Some(stop) = self.data.meta["stop_s"].as_f64() {
-                    ui.add(
-                        ProgressBar::new((self.data.last() / stop) as f32)
-                            .desired_width(104.)
-                            .show_percentage(),
+            }
+            EditorSource => {
+                let src = schematic::editor_source()?;
+                self.perform(ImportFile(src, false))?;
+            }
+            Attach => {
+                if let Some(src) = dialog().add_filter("KiCad", &["kicad_sch"]).pick_file() {
+                    let job = self.run.job()?;
+                    let dir = job
+                        .circuit_file
+                        .parent()
+                        .ok_or_else(|| anyhow::anyhow!("no_project"))?;
+                    ensure!(
+                        job.circuit_file.ends_with("circuit.json")
+                            && dir.join("kicad-base.json").is_file(),
+                        "no_project"
                     );
+                    yacs::kicad::attach(&src, dir)?;
+                    self.run.drawing = schematic::Viewer::load(&job, &self.run.channels)?;
+                    self.run.drawing_issue.clear();
+                    self.run.settings = false;
+                    self.message.clear();
                 }
-                if let Some(a) = self
-                    .run
-                    .attempts
-                    .iter()
-                    .rev()
-                    .find(|a| a.rejection.is_none())
+            }
+            Import(refresh) => {
+                if let Some(path) = dialog()
+                    .add_filter("KiCad", &["kicad_sch", "xml"])
+                    .pick_file()
                 {
-                    ui.monospace(format!("h  {}", si(a.target - a.start, "s")));
+                    self.perform(ImportFile(path, refresh))?;
                 }
-                ui.label(self.data.dir.display().to_string());
-            });
-            if !self.message.is_empty() {
-                ui.colored_label(Color32::LIGHT_RED, lang.t(&self.message));
             }
-        });
-        SidePanel::left("measurements")
-            .default_width(228.)
-            .show(ctx, |ui| {
-                ScrollArea::vertical().show(ui, |ui| self.view.side(ui, &mut self.data, lang));
-            });
-        CentralPanel::default().show(ctx, |ui| {
-            if self.run.diagnostics {
-                self.view.attempts(ui, &self.run.attempts, lang);
+            ImportFile(path, refresh) => {
+                if (refresh || self.can_replace())
+                    && let Some(file) = self.run.import(&path, refresh, l)?
+                {
+                    if refresh {
+                        let pending = self.run.spec.clone();
+                        let previous = self.run.drawing.take();
+                        self.load_job(&file)?;
+                        if let (Some(new), Some(old)) = (&mut self.run.drawing, previous) {
+                            new.restore(old);
+                        }
+                        self.run.spec = pending;
+                    } else {
+                        self.load_job(&file)?;
+                    }
+                }
             }
-            self.view.show(ui, &self.data, lang)
-        });
+            Results => {
+                if let Some(dir) = dialog().set_title(l.t("results_hint")).pick_folder() {
+                    self.perform(ResultDir(dir))?;
+                }
+            }
+            ResultDir(dir) => {
+                if !self.can_replace() {
+                    return Ok(());
+                }
+                self.open(&dir);
+                if self.message.is_empty() {
+                    self.run = run::Run::default();
+                    if let Some(path) = self.data.meta["simulation"].as_str() {
+                        let _ = self.run.load(&dir.join(path));
+                    }
+                    self.run.settings = false;
+                    self.hide_left = false;
+                    self.step = self.step.map(|_| 6);
+                }
+            }
+            Reload => self.open(&self.data.dir.clone()),
+            Library(file) => self.editor.open_file(&file, l)?,
+            Check => {
+                self.run.job()?;
+                if self.step == Some(2) {
+                    self.set_step(3);
+                }
+                self.message = "valid_job".into();
+            }
+            Start => {
+                self.run.launch(&self.results).inspect_err(|_| {
+                    self.run.settings = true;
+                })?;
+                self.data = Data::default();
+                self.view = View::default();
+                self.select_channels = false;
+                self.hide_left = false;
+                self.message.clear();
+                self.console = None;
+                self.step = self.step.map(|_| 5);
+            }
+            Recommend => {
+                channels::restore(&mut self.run.spec["output"], &self.run.original["output"])
+            }
+            Drop(file) => {
+                if file.is_dir() {
+                    return self.perform(if file.join("metadata.json").is_file() {
+                        ResultDir(file)
+                    } else {
+                        Job(file.join("simulation.json"))
+                    });
+                }
+                let ext = file
+                    .extension()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase();
+                let action = match ext.as_str() {
+                    "xml" | "kicad_sch" => ImportFile(file, false),
+                    "toml" => Library(file),
+                    "json" if file.ends_with("metadata.json") => {
+                        ResultDir(file.parent().unwrap().into())
+                    }
+                    "json" => {
+                        let doc: serde_json::Value =
+                            serde_json::from_slice(&std::fs::read(&file)?)?;
+                        if doc.get("analysis").is_some() {
+                            Job(file)
+                        } else {
+                            Library(file)
+                        }
+                    }
+                    _ => anyhow::bail!("drop_hint"),
+                };
+                self.perform(action)?;
+            }
+        }
+        Ok(())
+    }
+    fn show(&mut self, ctx: &Context) {
+        let l = self.preferences.language();
+        let active = self.run.worker.is_some();
+        if let Err(e) = self.poll(ctx) {
+            self.message = if self.data.meta["status"] == "cancelled" {
+                String::new()
+            } else {
+                format!("{e:#}")
+            };
+        }
+        if active && self.run.worker.is_none() {
+            if self.data.meta["status"] == "completed" {
+                if self.step.is_some() {
+                    self.set_step(6);
+                }
+            } else if self.data.meta["status"] == "failed" {
+                self.console = Some("messages");
+            }
+        }
+        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        {
+            self.action(Action::Drop(path));
+        }
+        if self.editor.open {
+            self.editor.show(ctx, l);
+        }
+        self.toolbar(ctx, l);
+        if self.help {
+            self.help_window(ctx, l);
+        }
+        if self.step.is_some() {
+            self.guide(ctx, l);
+        }
+        if !self.message.is_empty() {
+            self.notice(ctx, l);
+        }
+        if self.page == Page::Work {
+            self.workspace(ctx, l);
+        } else {
+            CentralPanel::default().show(ctx, |ui| {
+                ScrollArea::vertical().show(ui, |ui| self.home(ui, l));
+            });
+        }
+        if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            let p = ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("drop")));
+            p.rect_filled(ctx.screen_rect(), 0, Color32::from_black_alpha(185));
+            p.text(
+                ctx.screen_rect().center(),
+                Align2::CENTER_CENTER,
+                l.t("drop_hint"),
+                FontId::proportional(20.),
+                Color32::WHITE,
+            );
+        }
+        if self.desktop.persist().is_err() {
+            self.message = "prefs_failed".into();
+        }
     }
 }
 impl eframe::App for App {
@@ -119,15 +356,17 @@ impl eframe::App for App {
         }
     }
 }
-/// Start a native window using a supplied result path or the NAND fixture.
+/// Start a native window using a supplied result path or the welcome page.
 fn main() -> eframe::Result {
     let smoke_test = std::env::args_os()
         .nth(1)
         .is_some_and(|s| s == "--smoke-test");
     let opts = eframe::NativeOptions {
+        centered: true,
         viewport: ViewportBuilder::default()
             .with_visible(!smoke_test)
-            .with_inner_size([1220., 780.])
+            .with_inner_size([1180., 650.])
+            .with_maximized(!smoke_test)
             .with_min_inner_size([760., 500.]),
         ..Default::default()
     };
@@ -135,32 +374,21 @@ fn main() -> eframe::Result {
         "YetAnotherCircuitSim",
         opts,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(Visuals::dark());
+            design::setup(&cc.egui_ctx);
+            let config = dirs::config_dir().map(|p| p.join("YetAnotherCircuitSim/desktop.json"));
             let mut app = App {
                 smoke_test,
+                results: home::results_dir(),
+                desktop: home::Desktop::load(config.filter(|_| !smoke_test)),
                 ..Default::default()
             };
-            let requested = std::env::args_os().nth(if smoke_test { 2 } else { 1 });
-            let path = requested
-                .as_deref()
-                .map(Path::new)
-                .unwrap_or_else(|| Path::new("examples/digital/results"));
-            let path = if requested.is_none() && !path.exists() {
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/digital/results")
-            } else {
-                path.to_owned()
-            };
-            let path = path.as_path();
-            if path.is_file() {
-                if let Err(e) = app.run.load(path) {
-                    app.message = format!("{e:#}");
-                }
-            } else {
-                app.open(path);
-                if let Some(p) = path.parent() {
-                    let _ = app.run.load(&p.join("simulation.json"));
-                    app.run.settings = false;
-                }
+            cc.egui_ctx.set_theme(app.desktop.theme);
+            if let Some(path) = std::env::args_os().nth(if smoke_test { 2 } else { 1 }) {
+                app.action(Action::Drop(path.into()));
+            } else if app.desktop.reopen
+                && let Some(file) = app.desktop.recent.first().cloned()
+            {
+                app.action(Action::Job(file));
             }
             Ok(Box::new(app))
         }),
@@ -175,5 +403,85 @@ fn render() {
         app.open(Path::new(&format!("../examples/{dir}/results")));
         let output = ctx.run(RawInput::default(), |ctx| app.show(ctx));
         assert!(app.message.is_empty() && output.shapes.len() > 20);
+    }
+}
+
+#[cfg(test)]
+mod workflow {
+    use super::*;
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    fn frame(app: &mut App, ctx: &Context, size: Vec2) {
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+        assert!(output.shapes.len() > 10);
+    }
+
+    #[test]
+    fn tour_runs_and_reopens_a_real_job() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        design::setup(&ctx);
+        let mut app = App {
+            results: dir.path().join("runs"),
+            ..Default::default()
+        };
+        app.perform(Action::Tour).unwrap();
+        assert_eq!(app.step, Some(1));
+        frame(&mut app, &ctx, vec2(760., 500.));
+        app.perform(Action::Example("counter")).unwrap();
+        assert_eq!(app.step, Some(2));
+        let original = app.run.spec.clone();
+        app.perform(Action::Check).unwrap();
+        assert_eq!(app.step, Some(3));
+        app.run.spec["output"]["analog"] = json!([]);
+        app.perform(Action::Recommend).unwrap();
+        assert_eq!(app.run.spec, original);
+        app.set_step(4);
+        for theme in [Theme::Light, Theme::Dark] {
+            ctx.set_theme(theme);
+            frame(&mut app, &ctx, vec2(1180., 650.));
+            assert_eq!(app.run.spec, original);
+        }
+        app.set_step(5);
+        app.perform(Action::Start).unwrap();
+        let start = Instant::now();
+        while app.run.worker.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(30));
+            frame(&mut app, &ctx, vec2(1180., 650.));
+        }
+        assert!(app.message.is_empty(), "{}", app.message);
+        assert_eq!(app.step, Some(6));
+        assert_eq!(app.data.meta["status"], "completed");
+        let results = app.data.dir.clone();
+        app.perform(Action::Drop(results)).unwrap();
+        assert!(!app.run.spec.is_null());
+        assert_eq!(app.data.digital.len(), 4);
+        assert_eq!(app.data.analog.len(), 5);
+    }
+    #[test]
+    fn recent_jobs_and_preferences_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Some(dir.path().join("desktop.json"));
+        let mut desktop = home::Desktop::load(config.clone());
+        desktop.reopen = true;
+        desktop.reverse = true;
+        desktop.theme = ThemePreference::Dark;
+        for id in ["rc", "digital", "rc"] {
+            desktop.remember(&home::example_path(id));
+        }
+        desktop.persist().unwrap();
+        let loaded = home::Desktop::load(config);
+        assert!(loaded.reopen && loaded.reverse);
+        assert_eq!(loaded.theme, ThemePreference::Dark);
+        assert_eq!(loaded.recent.len(), 2);
+        assert_eq!(loaded.recent[0], home::example_path("rc"));
     }
 }

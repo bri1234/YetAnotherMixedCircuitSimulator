@@ -24,6 +24,17 @@
       "required": ["kind","initial","method","stop","max_step"],
       "additionalProperties": false
     },
+    "voltage_differences": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "uniqueItems": true,
+        "items": {"type":"string","pattern":"^V\\([A-Za-z0-9_-]+\\)$"}
+      }
+    },
     "output": {"$ref":"#/$defs/output"}
   },
   "required": ["schema_version","circuit","analysis","output"],

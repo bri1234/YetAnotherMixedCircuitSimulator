@@ -105,7 +105,7 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 
 ## 4. Signale und Aufruf
 
-`output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
+`output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Das optionale Feld `voltage_differences` auf oberster Ebene speichert geordnete Paare für die Anzeige, etwa `[["V(in)", "V(out)"]]`. Beide Spannungen müssen in `output.analog` vorkommen. Die GUI subtrahiert jeweils den zweiten Wert vom ersten. Die CSV-Datei enthält die beiden Ausgangsgrößen. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
 
 Die CLI akzeptiert folgende Aufrufe.
 
@@ -140,3 +140,5 @@ Das Programm importiert eine XML-Netzliste oder ruft für `.kicad_sch` die KiCad
 D und LED mit den üblichen Symbolnamen erhalten die Beispielmodelle `D_demo` bzw. `LED_demo` mit K an 1 und A an 2. Die Reihenfolge ist über `YACS_Pins` änderbar. Für `NPN_demo`, `NMOS_demo`, `CMP_demo` und `OP_demo` ist die Reihenfolge explizit anzugeben. Die Zuordnung nach Symbolnamen ersetzt keine Prüfung des Bauteils.
 
 `kicad-base.json` enthält den letzten unveränderten Import. Bei `refresh` werden lokale Änderungen von Modell, Quellenverlauf, Anfangsspannung und Wert bei identischer Referenz übernommen, wenn der neue Schaltplan dem nicht widerspricht. Neue Verdrahtung kommt aus KiCad. Bei einem Konflikt bleibt die bisherige Schaltung erhalten. Der Analyseauftrag wird vor dem Ersetzen gegen die neue Schaltung geprüft.
+
+Beim Schaltplanimport speichert `kicad-view.json` im Projektordner den absoluten Quellpfad, den Lesezeitpunkt, ursprüngliche Netznamen und die Zuordnung physischer Pins zu Modellanschlüssen. Die GUI liest daraus die Verknüpfung. Bei einem XML-Import bleibt die Messliste auch ohne Schaltplan nutzbar. Eine Aktualisierung aus XML löst die bisherige Schaltplanverknüpfung. Über „Schaltplan verknüpfen…“ lässt sie sich bei übereinstimmender Importbasis wiederherstellen.

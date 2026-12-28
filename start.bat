@@ -11,11 +11,7 @@ if not exist "%gui%" (
     cargo build --release --locked -p yacs-gui --target-dir target || goto failed
 )
 
-if "%~1"=="" (
-    "%gui%" "examples\counter\simulation.json"
-) else (
-    "%gui%" %*
-)
+"%gui%" %*
 set "status=%errorlevel%"
 popd
 exit /b %status%

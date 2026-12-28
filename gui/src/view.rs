@@ -2,12 +2,24 @@
 use crate::data::{Data, display, reduce};
 use crate::i18n::Language;
 use eframe::egui::{self, Color32 as Color, *};
-use yacs::input::{list, text};
+
 const BLUE: Color = Color::from_rgb(99, 200, 248);
 const GOLD: Color = Color::from_rgb(255, 191, 99);
 const MINT: Color = Color::from_rgb(91, 224, 182);
 const GRID: Color = Color::from_rgb(43, 60, 78);
 const MUTED: Color = Color::from_rgb(159, 178, 199);
+/// Shared swatches for probes and their corresponding waveform traces.
+pub fn signal_color(index: usize) -> Color {
+    let palette = [
+        MINT,
+        BLUE,
+        GOLD,
+        Color::from_rgb(229, 161, 248),
+        Color::from_rgb(255, 132, 147),
+        Color::from_rgb(184, 226, 101),
+    ];
+    palette[index % palette.len()]
+}
 /// Format SI values in human-readable engineering units.
 pub fn si(v: f64, unit: &str) -> String {
     let e = if v == 0. {
@@ -23,7 +35,7 @@ pub struct View {
     pub start: f64,
     pub span: f64,
     pub cursor: [f64; 2],
-    active: usize,
+    pub active: usize,
     base: u32,
     delta: u64,
     all_rounds: bool,
@@ -59,12 +71,27 @@ impl View {
         self.start = (self.start + (self.span - span) * f).max(0.);
         self.span = span;
     }
+    /// Read a digital lane using the same delta round and radix as the trace panel.
+    pub fn logic(&self, c: &crate::data::Lane, t: f64) -> String {
+        c.at(
+            t,
+            if self.all_rounds {
+                u64::MAX
+            } else {
+                self.delta
+            },
+            self.base,
+        )
+    }
     /// Present channel selection, measurements and diagnostic messages.
     pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language) {
         ui.heading(lang.t("channels"));
         ui.add_space(6.);
-        for c in &mut d.analog {
-            ui.checkbox(&mut c.visible, &c.name);
+        for (i, c) in d.analog.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.colored_label(signal_color(i), "●");
+                ui.checkbox(&mut c.visible, &c.name);
+            });
             if c.visible {
                 let [a, b] = self.cursor.map(|t| c.at(t));
                 let label = |v: Option<(f64, bool)>| {
@@ -74,7 +101,10 @@ impl View {
                 };
                 ui.monospace(format!("A  {}\nB  {}", label(a), label(b)));
                 if let (Some((a, _)), Some((b, _))) = (a, b) {
-                    ui.colored_label(MINT, format!("Δ  {}", si(b - a, &c.unit)));
+                    ui.colored_label(
+                        crate::design::accent(ui),
+                        format!("Δ  {}", si(b - a, &c.unit)),
+                    );
                 }
             }
         }
@@ -148,20 +178,6 @@ impl View {
                 }
             });
         }
-        for item in list(&d.diagnostics["entries"]) {
-            let label = format!(
-                "{}  {}\n{}  {}",
-                lang.t(text(&item["code"])),
-                text(&item["message"]),
-                item["components"],
-                item["nodes"]
-            );
-            if ui.button(RichText::new(label).color(GOLD)).clicked()
-                && let Some(t) = item["time_s"].as_f64()
-            {
-                self.focus(t);
-            }
-        }
     }
     /// Jump to a known event or trial time.
     pub fn focus(&mut self, t: f64) {
@@ -186,7 +202,11 @@ impl View {
                 ui.selectable_value(
                     &mut self.active,
                     i,
-                    RichText::new(label).color([GOLD, BLUE][i]),
+                    RichText::new(label).color(if ui.visuals().dark_mode {
+                        [GOLD, BLUE][i]
+                    } else {
+                        [crate::design::warning(ui), Color::from_rgb(25, 92, 155)][i]
+                    }),
                 );
             }
             ui.checkbox(&mut self.snap, lang.t("snap"));
@@ -201,7 +221,9 @@ impl View {
         let w = ui.available_width().max(20.);
         let count = d.analog.iter().filter(|c| c.visible).count()
             + d.digital.iter().filter(|c| c.visible).count();
-        let height = ((ui.available_height() - 32.) / count.max(1) as f32).clamp(84., 240.);
+        let height = ((ui.available_height() - 32.) / count.max(1) as f32
+            - ui.spacing().item_spacing.y)
+            .clamp(64., 240.);
         let (axis, _) = ui.allocate_exact_size(vec2(w, 22.), Sense::hover());
         let ticks = (w / 130.).floor().max(2.) as usize;
         for i in 0..=ticks {
@@ -218,14 +240,14 @@ impl View {
                 },
                 si(self.start + f * self.span, "s"),
                 FontId::monospace(11.),
-                MUTED,
+                ui.visuals().text_color(),
             );
         }
         ScrollArea::vertical()
             .id_salt("scope")
             .drag_to_scroll(false)
             .show(ui, |ui| {
-                for (i, c) in d.analog.iter().filter(|c| c.visible).enumerate() {
+                for (i, c) in d.analog.iter().enumerate().filter(|(_, c)| c.visible) {
                     let (r, p) = self.row(ui, height, ticks, &c.name, d);
                     let samples =
                         reduce(&c.points, self.start, self.span, r.width().max(1.) as usize);
@@ -237,7 +259,7 @@ impl View {
                     if samples.is_empty() {
                         continue;
                     }
-                    let color = [MINT, BLUE, GOLD][i % 3];
+                    let color = signal_color(i);
                     p.text(
                         r.right_top() + vec2(-8., 6.),
                         Align2::RIGHT_TOP,
@@ -262,7 +284,7 @@ impl View {
                         p.add(Shape::line(data, Stroke::new(1.7_f32, color)));
                     }
                 }
-                for c in d.digital.iter().filter(|c| c.visible) {
+                for (lane, c) in d.digital.iter().enumerate().filter(|(_, c)| c.visible) {
                     let (r, p) = self.row(ui, height.min(108.), ticks, &c.name, d);
                     let first = c
                         .events
@@ -286,7 +308,7 @@ impl View {
                         } else if word.contains('Z') {
                             MUTED
                         } else {
-                            MINT
+                            signal_color(lane)
                         };
                         if let Some(prev) = previous {
                             p.line_segment(

@@ -38,7 +38,7 @@ Der erste vollständige Demonstrator ist ein **TTL-Zähler mit RC-Reset und eine
 
 **Schaltplaneingabe mit KiCad 10 oder 11.** Der Anwender erstellt und pflegt die zu simulierende Schaltung in einer dieser beiden Hauptversionen. YetAnotherCircuitSim übernimmt die Schaltung aus dem gespeicherten Schaltplan oder einer exportierten KiCad-Netzliste. Eine manuelle Zweiteingabe der Verdrahtung entfällt. Andere KiCad-Versionen liegen außerhalb des vorgesehenen Kompatibilitätsumfangs.
 
-Die erste Version des Rechenkerns läuft eigenständig über die CLI. Die Desktop-Oberfläche entsteht in drei eigenen Meilensteinen. Vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene bleiben außerhalb des ersten Umfangs.
+Die erste Version des Rechenkerns läuft eigenständig über die CLI. Die Desktop-Oberfläche entsteht in vier eigenen Meilensteinen. Vollständige SPICE-Kompatibilität und Transistoren auf Halbleiterprozessebene bleiben außerhalb des ersten Umfangs.
 
 ## 2. Aufbau des Simulators
 
@@ -76,7 +76,7 @@ Der gespeicherte KiCad-Schaltplan ist die maßgebliche Quelle für Bauteile und 
 4. **Prüfen und simulieren.** Der Import erzeugt eine Schaltungsbeschreibung gemäß [INPUT_FORMAT.md](INPUT_FORMAT.md). Der separate Auftrag `simulation.json` legt Analyse und Messsignale fest. Die vorhandenen JSON-Schaltungen bleiben als reproduzierbare Testfälle und für automatisierte Läufe nutzbar.
 5. **Änderungen übernehmen.** Nach einer Änderung in KiCad speichert der Anwender den Schaltplan und aktualisiert den Import. Bei einer extern exportierten Netzliste muss diese zuvor neu erzeugt werden. Der Simulator zeigt hinzugefügte, entfernte und geänderte Bauteile und Netze an. Eindeutige Zuordnungen bleiben erhalten. Ungültige Modell- oder Messverweise müssen vor dem nächsten Lauf geklärt werden.
 
-Ein eigener Leser für `.kicad_sch` ist eine mögliche Alternative zum automatischen Export. Voraussetzung für seinen Einsatz ist, dass er bei hierarchischen Schaltungen und mehrteiligen ICs dieselben elektrischen Verbindungen wie der KiCad-Netzlistenexport ermittelt.
+Für die interaktive Ansicht liest der Simulator die Geometrie und die eingebetteten Symbole direkt aus den `.kicad_sch`-Dateien. Die KiCad-Netzliste bleibt maßgeblich für die elektrischen Verbindungen. Blattinstanz, Symbolreferenz und Pinnummer verbinden die Zeichnung mit den Messgrößen. Bei einem reinen XML-Import bleibt die Messliste verfügbar. Für die grafische Ansicht kann der Anwender den zugehörigen Schaltplan öffnen.
 
 ### Aufteilung der Netze
 
@@ -154,6 +154,14 @@ Der Editor öffnet [JSON- und TOML-Bibliotheken](MODEL_FORMAT.md). Für eine Ken
 Änderungen bleiben bis zum Speichern in einer Arbeitskopie und können rückgängig gemacht werden. Fehler verweisen auf die betroffene Tabellenzeile oder den Pin. Erst ein gültiges Modell darf die aktive Bibliotheksdatei ersetzen. Ein laufender Auftrag behält seine bisherige Modellversion.
 
 Die Desktop-Anwendung bietet „KiCad-Schaltplan öffnen“, „Netzliste importieren“ und „Schaltung aktualisieren“ an. Änderungen an Symbolen und Verdrahtung erfolgen in KiCad. Ein eigener Schaltplaneditor ist nicht vorgesehen.
+
+#### G4 – Interaktive KiCad-Schaltplanansicht
+
+Ein **eigener Vektor-Renderer in Rust und egui** zeichnet den Schaltplan aus einem gemeinsamen Modell für Anzeige und Mausauswahl. Der SVG-Export von KiCad dient bei Bedarf als visuelle Referenz für Tests. Im Betrieb ist kein SVG-Export erforderlich.
+
+Die Standardansicht orientiert sich am hellen KiCad-Farbschema mit grünen Leitungen und Verbindungspunkten, dunkelroten Symbolkonturen und Anschlüssen, hellgelben Symbolfüllungen und gut lesbaren Beschriftungen. Entscheidend sind korrekte Anschlusspositionen, eindeutig erkennbare Verbindungen und lesbare Texte. Eine pixelgenaue Übereinstimmung mit KiCad ist kein Abnahmekriterium.
+
+Schaltplan und Zeitdiagramme erscheinen standardmäßig übereinander mit verschiebbarem Trenner. Beide Ansichten lassen sich einzeln vergrößern. Ein Klick auf eine Leitung wählt die Netzspannung oder das verfügbare Digitalsignal, ein Klick auf ein Bauteil oder einen Anschluss den zugehörigen Strom. Pfeile zeigen die positive Stromrichtung. Messspitzen und Kurven verwenden dieselbe Farbe und Beschriftung. Die optionale Einfärbung nach Messwerten lässt sich jederzeit auf die KiCad-Farben zurücksetzen.
 
 ### Verbindliche Entwicklungsregeln
 
@@ -774,6 +782,18 @@ Die G-Reihe kann unabhängig von der weiteren Solveroptimierung voranschreiten. 
 | **G2 – Simulationssteuerung** | G1, KiCad-Import über K1, analoge Läufe ab M1, Diagnose ab M2, gemischter Test ab M4 | Ein pausierter und fortgesetzter Lauf liefert dieselbe Ereignisfolge und dieselben Messwerte innerhalb der Toleranzen wie ein ununterbrochener Lauf. Bei erzwungenem Abbruch bleibt die letzte gültige Kurve sichtbar. Die Diagnose springt zum Fehlversuch. |
 | **G3 – Modelleditor** | Modellprüfung und Spline-Auswertung aus M2, Bibliothekseinleser aus M3 | Die Beispiel-Diode zeigt Strom und Steigung. Eine doppelte Stützspannung wird mit Zeilenangabe abgelehnt. Nach Korrektur, Speichern und erneutem Laden stimmen Kennlinie und Ableitung überein. |
 
+### G4 – Implementierungsplan für die Schaltplanansicht
+
+| Schritt | Geplante Arbeit und Abnahme |
+|---|---|
+| 1. Schaltplanmodell | Geometrie, Symboldefinitionen, Blattinstanzen und Pinzuordnungen einlesen. Den Dateizugriff für KiCad 10 und neuer vom Modell trennen, damit später auch die IPC-Anbindung für KiCad 11 dasselbe Modell beliefern kann. |
+| 2. Eigener Renderer | Symbole, Pins, Leitungen, Verbindungspunkte und Texte in KiCad-ähnlichen Farben zeichnen. Drehungen, Spiegelungen und Kreuzungen ohne Verbindung prüfen. Auch nach Zoom und Verschieben müssen sichtbare Anschlüsse und anklickbare Bereiche übereinstimmen. |
+| 3. Navigation | Blattwechsel, Bauteilsuche und geteilte Ansicht umsetzen. Im [hierarchischen Beispiel](examples/kicad/hierarchy.kicad_sch) müssen die gleichnamigen lokalen Netze beider Blätter getrennt bleiben. |
+| 4. Messungen | Messspitzen und Messliste synchronisieren. Am [Spannungsteiler](examples/kicad/divider.kicad_sch) müssen sich 2,5 V am Ausgang und 2,5 mA durch R1 in positiver Richtung auswählen lassen. Für Differenzspannungen zwei Netze in Messreihenfolge wählen. |
+| 5. Ergebnisse | Momentanwerte und digitale Zustände im Schaltplan mit Zeitcursor und Wiedergabe synchronisieren. Fehlende Messwerte eindeutig kennzeichnen. |
+| 6. Aktualisierung | Änderungen an Haupt- und Unterblättern erkennen. Beim Aktualisieren eindeutige Messpunkte und Modellzuordnungen erhalten und unklare Zuordnungen zur Prüfung anzeigen. |
+| 7. KiCad 11 | Verfügbare IPC-Funktionen des Schaltplaneditors prüfen und die direkte Verbindung optional ergänzen. Der dateibasierte Ablauf bleibt unabhängig davon nutzbar. |
+
 ### Prüfwerte für die ersten Meilensteine
 
 | Versuch | Referenz und vorgeschlagene Grenze |
@@ -828,6 +848,8 @@ Falls die Modelle die gewünschte Genauigkeit erreichen, der eigene Solver aber 
 - [x] M7 mit Registerblöcken, 74HC595, Zeitfenstern und kombinatorischen Testvektoren.
 - [x] K1 für KiCad 10.0.3 mit Spannungsteiler und hierarchischem Schaltplan.
 - [x] G1 bis G3 mit Signalansicht, Steuerung, Live-Diagnose und Modelleditor.
+- [x] G4, Schritte 1 bis 6 mit eigenem Vektor-Renderer, interaktiver Messauswahl und synchroner Ergebnisanzeige für die KiCad-10-Beispiele.
+- [ ] G4, Schritt 7 mit einem laufenden KiCad-11-Schaltplaneditor prüfen. Der optionale IPC-Zugriff ermittelt das gespeicherte Hauptblatt.
 - [ ] K1 zusätzlich mit KiCad 11 und einem damit gespeicherten Schaltplan abnehmen.
 - [ ] M6 mit den bisherigen Problemschaltungen und vergleichbaren ngspice-Modellen abnehmen.
 - [ ] M7 gegen reale Datenblätter und gemessene elektrische Lastfälle abgleichen.

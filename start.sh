@@ -12,7 +12,4 @@ if [[ ! -x "$gui" ]]; then
     cargo build --release --locked -p yacs-gui --target-dir target
 fi
 
-if (( $# == 0 )); then
-    set -- examples/counter/simulation.json
-fi
 exec "$gui" "$@"

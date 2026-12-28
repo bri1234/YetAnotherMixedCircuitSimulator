@@ -66,6 +66,12 @@ fn quantity(value: &str, unit: &str) -> Result<String> {
 }
 /// Convert the exported connectivity, refusing silently lost or shorted pins.
 pub fn from_xml(data: &str) -> Result<Value> {
+    Ok(convert(data)?.0)
+}
+
+/// Retain physical pin numbers and original net labels for graphical probes.
+fn convert(data: &str) -> Result<(Value, Value)> {
+    let mut drawing = json!({"pins":{},"labels":{}});
     let doc = roxmltree::Document::parse(data)?;
     let tool = doc
         .descendants()
@@ -86,6 +92,7 @@ pub fn from_xml(data: &str) -> Result<Value> {
             original.insert(name.clone(), raw).is_none_or(|v| v == raw),
             "ambiguous net name {raw}"
         );
+        drawing["labels"][raw] = json!(name);
         for node in net.children().filter(|n| n.has_tag_name("node")) {
             let id = node.attribute("ref").context("missing ref")?;
             let pin = node.attribute("pin").context("missing pin")?;
@@ -170,6 +177,7 @@ pub fn from_xml(data: &str) -> Result<Value> {
                     pins.get(key).is_none(),
                     "{sheet} {id}: duplicate terminal {key}"
                 );
+                drawing["pins"][id][(i + 1).to_string()] = json!(key);
                 pins[key] = json!(pin(&(i + 1).to_string())?);
             }
             ensure!(
@@ -194,6 +202,7 @@ pub fn from_xml(data: &str) -> Result<Value> {
                 _ => bail!("{sheet} {id}: missing model mapping for {value}"),
             };
             ensure!(count == 2, "{sheet} {id}: expected two pins");
+            drawing["pins"][id] = json!({"1":"p","2":"n"});
             let mut device = json!({"id":id,"kind":kind,"pins":{"p":pin("1")?,"n":pin("2")?}});
             let q = quantity(value, unit).with_context(|| format!("{sheet} {id}"))?;
             if kind.ends_with("source") {
@@ -213,17 +222,23 @@ pub fn from_xml(data: &str) -> Result<Value> {
     );
     let circuit = json!({"schema_version":1,"ground":"0","components":parts,"libraries":libraries});
     validate_schema("circuit", &circuit)?;
-    Ok(circuit)
+    Ok((circuit, drawing))
 }
 /// Read an XML export directly or convert a saved schematic in a private directory.
 pub fn import(path: &Path) -> Result<Value> {
+    Ok(read_source(path)?.0)
+}
+
+/// Load the electrical model and the corresponding optional drawing link together.
+fn read_source(path: &Path) -> Result<(Value, Value)> {
     if path.extension().is_some_and(|x| x == "xml") {
-        return from_xml(&fs::read_to_string(path)?);
+        return Ok((from_xml(&fs::read_to_string(path)?)?, Value::Null));
     }
     ensure!(
         path.extension().is_some_and(|x| x == "kicad_sch"),
         "expected .xml or .kicad_sch"
     );
+    let read_at = std::time::SystemTime::now();
     let tmp = tempfile::tempdir()?;
     let xml = tmp.path().join("net.xml");
     let output = Command::new(executable())
@@ -239,7 +254,36 @@ pub fn import(path: &Path) -> Result<Value> {
         "KiCad: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    from_xml(&fs::read_to_string(xml)?)
+    let (circuit, mut drawing) = convert(&fs::read_to_string(xml)?)?;
+    drawing["source"] = json!(path.canonicalize()?);
+    drawing["read_at"] = json!(read_at);
+    Ok((circuit, drawing))
+}
+
+/// Keep source information outside the simulator schemas and clear stale XML links.
+fn save_link(dir: &Path, drawing: &Value) -> Result<()> {
+    let path = dir.join("kicad-view.json");
+    if !drawing.is_null() || path.is_file() {
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(file.as_file_mut(), drawing)?;
+        file.persist(path)?;
+    }
+    Ok(())
+}
+
+/// Create a project whose drawing can be reopened without running KiCad again.
+pub fn import_project(source: &Path, dir: &Path) -> Result<()> {
+    let (circuit, drawing) = read_source(source)?;
+    write_project(dir, &circuit)?;
+    save_link(dir, &drawing)
+}
+
+/// Attach a schematic to an existing XML import only after checking its identity.
+pub fn attach(source: &Path, dir: &Path) -> Result<()> {
+    let (circuit, drawing) = read_source(source)?;
+    let base = crate::input::read(&dir.join("kicad-base.json"), "circuit")?;
+    ensure!(!drawing.is_null() && base == circuit, "drawing_mismatch");
+    save_link(dir, &drawing)
 }
 /// Identify changed component references and nets before a refresh.
 pub fn changes(old: &Value, new: &Value) -> Vec<String> {
@@ -307,56 +351,103 @@ pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
 }
 /// Refresh a generated circuit without overwriting the user's simulation job.
 pub fn refresh(source: &Path, project: &Path) -> Result<Vec<String>> {
-    let path = project.join("circuit.json");
-    let original = crate::input::read(&path, "circuit")?;
-    let mut new = import(source)?;
-    let base_path = project.join("kicad-base.json");
-    let base = if base_path.exists() {
-        crate::input::read(&base_path, "circuit")?
-    } else {
-        original.clone()
-    };
-    let raw = new.clone();
-    merge_settings(&base, &original, &mut new)?;
-    let changed = changes(&original, &new);
-    let mut libs = original["libraries"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    for lib in crate::input::list(&new["libraries"]) {
+    prepare_refresh(source, project)?.apply(None)
+}
+
+/// Hold the exact KiCad conversion shown in the confirmation dialog.
+pub struct Refresh {
+    project: PathBuf,
+    original: Value,
+    raw: Value,
+    drawing: Value,
+}
+
+/// Export once so the approved revision is the one used for the refresh.
+pub fn prepare_refresh(source: &Path, project: &Path) -> Result<Refresh> {
+    let original = crate::input::read(&project.join("circuit.json"), "circuit")?;
+    let (raw, drawing) = read_source(source)?;
+    Ok(Refresh {
+        project: project.into(),
+        original,
+        raw,
+        drawing,
+    })
+}
+
+impl Refresh {
+    /// List references affected by the new KiCad conversion.
+    pub fn changes(&self) -> Vec<String> {
+        changes(&self.original, &self.raw)
+    }
+    /// Validate both the saved project and pending GUI measurements before replacing files.
+    pub fn apply(self, pending: Option<&Value>) -> Result<Vec<String>> {
+        let Self {
+            project,
+            original,
+            raw,
+            drawing,
+        } = self;
+        let project = project.as_path();
+        let path = project.join("circuit.json");
         ensure!(
-            project.join(text(lib)).is_file(),
-            "new library required: {lib}. Reimport to an empty directory"
+            original == crate::input::read(&path, "circuit")?,
+            "circuit modified during refresh"
         );
-        if !libs.contains(lib) {
-            libs.push(lib.clone());
-        }
-    }
-    new["libraries"] = json!(libs);
-    let sim = crate::input::read(&project.join("simulation.json"), "simulation")?;
-    ensure!(sim["circuit"] == "circuit.json", "unexpected circuit path");
-    let nets: BTreeSet<_> = crate::input::list(&new["components"])
-        .flat_map(|p| p["pins"].as_object().unwrap().values().map(text))
-        .collect();
-    for name in crate::input::list(&sim["output"]["analog"]).map(text) {
-        if name.starts_with("V(") {
+        let mut new = raw.clone();
+        let base_path = project.join("kicad-base.json");
+        let base = if base_path.exists() {
+            crate::input::read(&base_path, "circuit")?
+        } else {
+            original.clone()
+        };
+        merge_settings(&base, &original, &mut new)?;
+        let changed = changes(&original, &new);
+        let mut libs = original["libraries"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        for lib in crate::input::list(&new["libraries"]) {
             ensure!(
-                nets.contains(&name[2..name.len() - 1]),
-                "removed probe: {name}"
+                project.join(text(lib)).is_file(),
+                "new library required: {lib}. Reimport to an empty directory"
             );
+            if !libs.contains(lib) {
+                libs.push(lib.clone());
+            }
         }
+        new["libraries"] = json!(libs);
+        let sim = crate::input::read(&project.join("simulation.json"), "simulation")?;
+        ensure!(sim["circuit"] == "circuit.json", "unexpected circuit path");
+        let nets: BTreeSet<_> = crate::input::list(&new["components"])
+            .flat_map(|p| p["pins"].as_object().unwrap().values().map(text))
+            .collect();
+        for name in crate::input::list(&sim["output"]["analog"]).map(text) {
+            if name.starts_with("V(") {
+                ensure!(
+                    nets.contains(&name[2..name.len() - 1]),
+                    "removed probe: {name}"
+                );
+            }
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(project)?;
+        serde_json::to_writer_pretty(tmp.as_file_mut(), &new)?;
+        let mut preview = sim;
+        preview["circuit"] = json!(tmp.path().canonicalize()?);
+        let job = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
+        crate::check(&job)?;
+        if let Some(spec) = pending {
+            let mut preview = spec.clone();
+            preview["circuit"] = json!(tmp.path().canonicalize()?);
+            let current = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
+            crate::check(&current)?;
+        }
+        tmp.persist(path)?;
+        let mut snapshot = tempfile::NamedTempFile::new_in(project)?;
+        serde_json::to_writer_pretty(snapshot.as_file_mut(), &raw)?;
+        snapshot.persist(base_path)?;
+        save_link(project, &drawing)?;
+        Ok(changed)
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(project)?;
-    serde_json::to_writer_pretty(tmp.as_file_mut(), &new)?;
-    let mut preview = sim;
-    preview["circuit"] = json!(tmp.path().canonicalize()?);
-    let job = crate::input::Job::from_spec(project.join("simulation.json"), preview)?;
-    crate::check(&job)?;
-    tmp.persist(path)?;
-    let mut snapshot = tempfile::NamedTempFile::new_in(project)?;
-    serde_json::to_writer_pretty(snapshot.as_file_mut(), &raw)?;
-    snapshot.persist(base_path)?;
-    Ok(changed)
 }
 
 /// Merge local analysis overrides against the last unedited KiCad conversion.

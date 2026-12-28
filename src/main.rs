@@ -31,8 +31,7 @@ fn main() -> ExitCode {
             && verb == "import"
             && option == "--out"
         {
-            let circuit = yacs::kicad::import(Path::new(source))?;
-            return yacs::kicad::write_project(Path::new(output), &circuit);
+            return yacs::kicad::import_project(Path::new(source), Path::new(output));
         }
         anyhow::ensure!(
             matches!(args.as_slice(),[cmd,_] if cmd=="check")

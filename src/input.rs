@@ -301,6 +301,14 @@ impl Job {
                 );
             }
         }
+        for pair in list(&self.spec["voltage_differences"]) {
+            for probe in list(pair).map(text) {
+                ensure!(
+                    self.analog.iter().any(|name| name == probe),
+                    "output: unknown {probe}"
+                );
+            }
+        }
         for channel in self.analog.iter().chain(&self.digital) {
             let key = if channel.ends_with(')') {
                 &channel[2..channel.len() - 1]

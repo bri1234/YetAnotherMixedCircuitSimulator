@@ -26,82 +26,109 @@ use yacs::{
 pub struct Run {
     pub worker: Option<Worker>,
     pub attempts: Vec<Attempt>,
-    file: PathBuf,
-    spec: Value,
+    pub file: PathBuf,
+    pub spec: Value,
+    pub original: Value,
+    pub drawing: Option<crate::schematic::Viewer>,
+    pub drawing_issue: String,
+    pub channels: crate::channels::Channels,
+    pub started: Option<std::time::Instant>,
+    pub automatic: bool,
     pub settings: bool,
     pub diagnostics: bool,
-    analog: String,
-    digital: String,
     paused_start: bool,
     output: Option<PathBuf>,
 }
 impl Run {
-    /// Load a validated input document, retaining channel lists as editable strings.
+    /// Build the channel list before replacing the current job.
     pub fn load(&mut self, path: &Path) -> Result<()> {
         let file = path.canonicalize()?;
         let spec = input::read(&file, "simulation")?;
-        let channels = |key: &str| {
-            input::list(&spec["output"][key])
-                .map(text)
-                .collect::<Vec<_>>()
-                .join(", ")
+        let job = Job::from_spec(file.clone(), spec.clone())?;
+        let channels = crate::channels::Channels::discover(job.clone())?;
+        self.drawing_issue.clear();
+        self.drawing = match crate::schematic::Viewer::load(&job, &channels) {
+            Ok(v) => v,
+            Err(e) => {
+                self.drawing_issue = format!("{e:#}");
+                None
+            }
         };
-        self.analog = channels("analog");
-        self.digital = channels("digital");
         self.file = file;
-        self.output = None;
+        self.channels = channels;
+        self.original = spec.clone();
         self.spec = spec;
-        self.settings = true;
+        self.output = None;
+        self.settings = self.drawing.is_none();
+        self.automatic = false;
+        self.paused_start = false;
+        self.started = None;
+        self.attempts.clear();
         Ok(())
     }
-    /// Recompile the circuit and libraries with the edited request.
-    fn job(&self) -> Result<Job> {
-        let mut spec = self.spec.clone();
-        for (name, src) in [("analog", &self.analog), ("digital", &self.digital)] {
-            spec["output"][name] = json!(
-                src.split(',')
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            );
-        }
-        let job = Job::from_spec(self.file.clone(), spec)?;
+
+    pub fn job(&self) -> Result<Job> {
+        let job = Job::from_spec(self.file.clone(), self.spec.clone())?;
         yacs::check(&job)?;
         Ok(job)
     }
+
+    pub fn save_as(&self, path: &Path) -> Result<()> {
+        let job = self.job()?;
+        let dir = path.parent().context("missing_folder")?;
+        let mut spec = job.spec;
+        if dir.canonicalize()? != self.file.parent().context("missing_folder")? {
+            spec["circuit"] = json!(job.circuit_file);
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        serde_json::to_writer_pretty(tmp.as_file_mut(), &spec)?;
+        tmp.as_file_mut().sync_all()?;
+        tmp.persist(path)?;
+        Ok(())
+    }
+
     /// Keep a job snapshot for every run, even when the result files go elsewhere.
-    fn launch(&mut self, results: &Path) -> Result<()> {
+    pub fn launch(&mut self, results: &Path) -> Result<()> {
         let mut job = self.job()?;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
-        let root = results.join(format!(
+        let name = format!(
             "run-{}",
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
-        ));
-        fs::create_dir_all(&root)?;
+        );
+        let mut root = results.join(&name);
+        if let Err(e) = fs::create_dir_all(&root) {
+            if e.kind() != std::io::ErrorKind::PermissionDenied {
+                return Err(e.into());
+            }
+            root = crate::home::fallback_dir().join(name);
+            fs::create_dir_all(&root)?;
+        }
         let root = root.canonicalize()?;
         job.file = root.join("simulation.json");
         job.spec["circuit"] = json!(job.circuit_file);
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
+        self.started = Some(std::time::Instant::now());
         self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
         self.settings = false;
         Ok(())
     }
     /// Import a project or refresh the currently selected KiCad conversion.
-    fn import(&mut self, extension: &str, refresh: bool, lang: Language) -> Result<()> {
-        let Some(src) = rfd::FileDialog::new()
-            .add_filter("KiCad", &[extension])
-            .pick_file()
-        else {
-            return Ok(());
-        };
+    pub fn import(&self, src: &Path, refresh: bool, lang: Language) -> Result<Option<PathBuf>> {
         let dir = if refresh {
-            let target = self.file.parent().context("no_project")?;
-            let old = input::read(&target.join("circuit.json"), "circuit")?;
-            let changes = kicad::changes(&old, &kicad::import(&src)?);
+            let circuit = self
+                .file
+                .parent()
+                .context("no_project")?
+                .join(text(&self.spec["circuit"]))
+                .canonicalize()?;
+            ensure!(circuit.ends_with("circuit.json"), "no_project");
+            let target = circuit.parent().context("no_project")?;
+            let preview = kicad::prepare_refresh(src, target)?;
+            let changes = preview.changes();
             let prompt = lang
                 .t("confirm_replace")
                 .replace("{changes}", &changes.join(", "))
@@ -113,151 +140,176 @@ impl Run {
                 .show()
                 != rfd::MessageDialogResult::Ok
             {
-                return Ok(());
+                return Ok(None);
             }
-            kicad::refresh(&src, target)?;
-            target.to_owned()
+            preview.apply(Some(&self.spec))?;
+            return Ok(Some(self.file.clone()));
         } else {
             let Some(target) = rfd::FileDialog::new()
                 .set_title(lang.t("project_folder"))
                 .pick_folder()
             else {
-                return Ok(());
+                return Ok(None);
             };
-            kicad::write_project(&target, &kicad::import(&src)?)?;
+            kicad::import_project(src, &target)?;
             target
         };
-        self.load(&dir.join("simulation.json"))
+        Ok(Some(dir.join("simulation.json")))
     }
-    /// Edit a single quantity with explicit units.
-    fn field(ui: &mut Ui, label: &str, obj: &mut Value, key: &str, default: &str) {
-        ui.label(label);
-        let mut s = obj[key].as_str().unwrap_or(default).to_owned();
-        if ui.text_edit_singleline(&mut s).changed() {
-            obj[key] = json!(s);
+    fn time(ui: &mut Ui, a: &mut Value, key: &str, label: &str, hint: &str) {
+        let current = text(&a[key]).to_owned();
+        let (v, u) = current.split_once(' ').unwrap_or(("1", "fs"));
+        let (mut value, mut unit) = (v.to_owned(), u.to_owned());
+        ui.label(label).on_hover_text(hint);
+        ui.horizontal(|ui| {
+            let edited = ui
+                .add(TextEdit::singleline(&mut value).desired_width(95.))
+                .on_hover_text(hint)
+                .changed();
+            ComboBox::from_id_salt(key)
+                .width(66.)
+                .selected_text(&unit)
+                .show_ui(ui, |ui| {
+                    for u in ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"] {
+                        ui.selectable_value(
+                            &mut unit,
+                            u.to_owned(),
+                            if u == "us" { "µs" } else { u },
+                        );
+                    }
+                });
+            if edited || u != unit {
+                a[key] = json!(format!("{} {unit}", value.replace(',', ".")));
+            }
+        });
+    }
+
+    /// The solver adapts its time step within the specified limits.
+    fn auto_limit(&mut self) {
+        let a = &mut self.spec["analysis"];
+        if let Ok(stop) = input::positive(&a["stop"], "s") {
+            let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
+            let initial = input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
+            let cap = input::positive(&self.original["analysis"]["max_step"], "s").unwrap_or(stop);
+            let step = (stop / 100.).min(cap).max(initial).max(min);
+            a["max_step"] = json!(format!("{step:e} s"));
         }
-        ui.end_row();
     }
-    /// Show run settings independently of the active worker's immutable snapshot.
-    pub fn settings(&mut self, ctx: &Context, message: &mut String, preferences: &mut Preferences) {
-        let mut open = self.settings;
-        Window::new(preferences.language().t("settings"))
-            .id(Id::new("settings_window"))
-            .open(&mut open)
-            .default_width(470.)
-            .show(ctx, |ui| {
-                preferences.picker(ui);
-                if self.spec.is_null() {
-                    return;
-                }
-                let lang = preferences.language();
-                ui.separator();
-                ui.heading(lang.t("job"));
-                ui.label(self.file.display().to_string());
+
+    pub fn settings(&mut self, ui: &mut Ui, preferences: &mut Preferences) {
+        let lang = preferences.language();
+        ui.heading(lang.t("settings"));
+        if !self.spec.is_null() {
+            ui.separator();
+            ui.strong(lang.t("job"));
+            Self::time(
+                ui,
+                &mut self.spec["analysis"],
+                "stop",
+                lang.t("stop_time"),
+                lang.t("stop_hint"),
+            );
+            ui.checkbox(&mut self.automatic, lang.t("auto_step"))
+                .on_hover_text(lang.t("step_hint"));
+            if self.automatic {
+                self.auto_limit();
+            }
+            ui.small(format!(
+                "{}   {}",
+                lang.t("max_step"),
+                text(&self.spec["analysis"]["max_step"])
+            ));
+            ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
+            ui.collapsing(lang.t("advanced"), |ui| {
                 let a = &mut self.spec["analysis"];
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(
                         &mut a["method"],
                         json!("backward_euler"),
                         lang.t("backward_euler"),
                     );
                     ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2");
+                })
+                .response
+                .on_hover_text(lang.t("solver_hint"));
+                ui.add_enabled_ui(!self.automatic, |ui| {
+                    Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("step_hint"))
                 });
-                Grid::new("params").striped(true).show(ui, |ui| {
-                    Self::field(ui, lang.t("stop_time"), a, "stop", "");
-                    Self::field(ui, lang.t("max_step"), a, "max_step", "");
-                    if a["solver"].is_null() {
-                        a["solver"] = json!({});
-                    }
-                    let s = &mut a["solver"];
-                    Self::field(ui, lang.t("min_step"), s, "min_step", "1 fs");
-                    Self::field(ui, lang.t("voltage_tol"), s, "atol_v", "1 uV");
-                    Self::field(ui, lang.t("current_tol"), s, "atol_i", "1 nA");
-                    let mut tol = s["rtol"].as_f64().unwrap_or(4e-5);
-                    ui.label(lang.t("relative_tol"));
+                let mut solver = a.get("solver").cloned().unwrap_or(json!({}));
+                Self::time(
+                    ui,
+                    &mut solver,
+                    "min_step",
+                    lang.t("min_step"),
+                    lang.t("min_hint"),
+                );
+                if solver.get("initial_step").is_some() {
+                    Self::time(
+                        ui,
+                        &mut solver,
+                        "initial_step",
+                        lang.t("initial_step"),
+                        lang.t("step_hint"),
+                    );
+                }
+                for (key, label, default) in [
+                    ("atol_v", "voltage_tol", "1 uV"),
+                    ("atol_i", "current_tol", "1 nA"),
+                ] {
+                    ui.label(lang.t(label)).on_hover_text(lang.t("tol_hint"));
+                    let mut value = solver[key].as_str().unwrap_or(default).to_owned();
                     if ui
-                        .add(DragValue::new(&mut tol).speed(1e-6).range(1e-15..=1.))
+                        .add(TextEdit::singleline(&mut value).desired_width(145.))
                         .changed()
                     {
-                        s["rtol"] = json!(tol);
+                        solver[key] = json!(value);
                     }
-                    ui.end_row();
-                    ui.label(lang.t("analog"));
-                    ui.text_edit_singleline(&mut self.analog);
-                    ui.end_row();
-                    ui.label(lang.t("digital"));
-                    ui.text_edit_singleline(&mut self.digital);
-                    ui.end_row();
-                });
-                ui.small(lang.t("channels_help"));
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(lang.t("choose_output")).clicked()
-                        && let Some(dir) = rfd::FileDialog::new()
-                            .set_title(lang.t("empty_output"))
-                            .pick_folder()
-                    {
-                        self.output = Some(dir);
-                    }
-                    if self.output.is_some() {
-                        if ui.button(lang.t("automatic")).clicked() {
-                            self.output = None;
-                        }
-                    } else {
-                        ui.label(lang.t("automatic"));
-                    }
-                });
-                if let Some(dir) = &self.output {
-                    ui.label(dir.display().to_string());
-                    ui.small(lang.t("output_once"));
                 }
-                ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
-                if ui.button(lang.t("validate_job")).clicked() {
-                    *message = match self.job() {
-                        Ok(_) => "valid_job".into(),
-                        Err(e) => format!("{e:#}"),
-                    };
+                let mut rtol = solver["rtol"].as_f64().unwrap_or(4e-5);
+                ui.label(lang.t("relative_tol"))
+                    .on_hover_text(lang.t("tol_hint"));
+                if ui
+                    .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
+                    .changed()
+                {
+                    solver["rtol"] = json!(rtol);
+                }
+                if solver != json!({}) {
+                    a["solver"] = solver;
                 }
             });
-        self.settings = open;
-    }
-    /// Process toolbar commands and report validation failures in the status bar.
-    pub fn tools(&mut self, ui: &mut Ui, lang: Language) -> Result<()> {
-        if ui.button(lang.t("open_job")).clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Simulation", &["json"])
-                .pick_file()
-        {
-            self.load(&path)?;
-        }
-        if let Some(result) = ui
-            .menu_button("KiCad", |ui| -> Result<()> {
-                for (label, ext, refresh) in [
-                    (lang.t("open_schematic"), "kicad_sch", false),
-                    (lang.t("import_netlist"), "xml", false),
-                    (lang.t("refresh_circuit"), "kicad_sch", true),
-                    (lang.t("refresh_xml"), "xml", true),
-                ] {
-                    if ui.button(label).clicked() {
-                        ui.close_menu();
-                        self.import(ext, refresh, lang)?;
-                    }
+            ui.separator();
+            ui.strong(lang.t("output"));
+            if ui
+                .button(lang.t("choose_output"))
+                .on_hover_text(lang.t("output_once"))
+                .clicked()
+                && let Some(dir) = rfd::FileDialog::new()
+                    .set_title(lang.t("empty_output"))
+                    .pick_folder()
+            {
+                self.output = Some(dir);
+            }
+            if let Some(dir) = &self.output {
+                ui.label(dir.display().to_string());
+                ui.small(lang.t("output_once"));
+                if ui.button(lang.t("automatic")).clicked() {
+                    self.output = None;
                 }
-                Ok(())
-            })
-            .inner
-        {
-            result?
+            } else {
+                ui.small("results/run-…/output");
+            }
         }
-        ui.toggle_value(&mut self.settings, lang.t("settings"));
+        ui.separator();
+        preferences.picker(ui);
+    }
+
+    pub fn playback(&self, ui: &mut Ui, lang: Language) {
         if let Some(worker) = &self.worker {
             let s = &worker.session;
             let pause = s.pause.load(SeqCst);
             if ui
-                .button(if pause {
-                    lang.t("resume")
-                } else {
-                    lang.t("pause")
-                })
+                .button(lang.t(if pause { "resume" } else { "pause" }))
                 .clicked()
             {
                 s.pause.store(!pause, SeqCst);
@@ -268,16 +320,7 @@ impl Run {
             if ui.button(lang.t("cancel")).clicked() {
                 s.stop.store(true, SeqCst);
             }
-        } else if ui
-            .add_enabled(!self.spec.is_null(), Button::new(lang.t("start")))
-            .clicked()
-            && let Err(e) = self.launch(Path::new("results"))
-        {
-            self.settings = true;
-            return Err(e);
         }
-        ui.toggle_value(&mut self.diagnostics, lang.t("diagnostics"));
-        Ok(())
     }
 }
 impl Drop for Run {
@@ -361,5 +404,26 @@ mod tests {
         );
         assert!(run.worker.is_none());
         assert_eq!(fs::read(csv).unwrap(), original);
+    }
+
+    #[test]
+    fn save_copy_and_preserve_time_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy.json");
+        let mut run = Run::default();
+        run.load(Path::new("../examples/rc/simulation.json"))
+            .unwrap();
+        let old = run.job().unwrap();
+        run.spec["analysis"]["stop"] = json!("1 ms");
+        run.auto_limit();
+        assert_eq!(run.job().unwrap().max_step, 1e-5);
+        run.spec["analysis"]["solver"]["initial_step"] = json!("20 us");
+        run.auto_limit();
+        run.save_as(&copy).unwrap();
+        let saved = Job::load(&copy).unwrap();
+        assert!((saved.max_step - 2e-5).abs() < 1e-18);
+        assert_eq!(saved.circuit_file, old.circuit_file);
+        assert_eq!(Job::load(&old.file).unwrap().spec, old.spec);
+        yacs::check(&saved).unwrap();
     }
 }

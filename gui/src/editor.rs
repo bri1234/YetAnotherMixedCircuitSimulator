@@ -121,6 +121,20 @@ pub struct Editor {
     changed_table: bool,
 }
 impl Editor {
+    pub fn open_file(&mut self, file: &Path, lang: Language) -> Result<()> {
+        if self.raw == self.original
+            || rfd::MessageDialog::new()
+                .set_title(lang.t("draft"))
+                .set_description(lang.t("discard"))
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+        {
+            self.load(file)?;
+        }
+        Ok(())
+    }
+
     /// Read a library, preserving the original text until a table edit.
     fn load(&mut self, file: &Path) -> Result<()> {
         let raw = fs::read_to_string(file)?;
@@ -431,17 +445,10 @@ impl Editor {
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if ui.button(lang.t("open_library")).clicked()
-                        && (self.raw == self.original
-                            || rfd::MessageDialog::new()
-                                .set_title(lang.t("draft"))
-                                .set_description(lang.t("discard"))
-                                .set_buttons(rfd::MessageButtons::OkCancel)
-                                .show()
-                                == rfd::MessageDialogResult::Ok)
                         && let Some(file) = rfd::FileDialog::new()
                             .add_filter(lang.t("models"), &["json", "toml"])
                             .pick_file()
-                        && let Err(e) = self.load(&file)
+                        && let Err(e) = self.open_file(&file, lang)
                     {
                         self.error = format!("{e:#}");
                     }

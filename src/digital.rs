@@ -57,6 +57,14 @@ fn due(a: f64, t: f64) -> bool {
     a <= t + 8. * f64::EPSILON * t.abs()
 }
 impl Digital {
+    /// Observable logic pins and nets, including aliases on electrical gates.
+    pub fn channels(&self) -> impl Iterator<Item = &str> {
+        self.aliases
+            .keys()
+            .chain(self.aliases.values())
+            .map(String::as_str)
+    }
+
     /// Build logic sources, ideal gates and electrical gate control ports.
     pub fn compile(job: &Job) -> Result<Self> {
         let mut d = Self::default();
