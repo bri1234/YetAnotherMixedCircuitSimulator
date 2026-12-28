@@ -546,17 +546,23 @@ impl Function {
     }
 }
 
+/// Whether the function supports exhaustive four-valued input enumeration.
+pub fn supports_vectors(f: &Value) -> bool {
+    matches!(text(&f["kind"]), "expression" | "truth_table")
+        && f["inputs"]
+            .as_array()
+            .is_some_and(|pins| pins.len() <= 8 && pins.iter().all(|p| width(text(p)) == 1))
+}
+
 /// Enumerate four-valued vectors for a small combinational function.
 pub fn vectors(f: &Value, writer: &mut impl std::io::Write) -> Result<()> {
+    ensure!(
+        supports_vectors(f),
+        "expected at most eight scalar combinational inputs"
+    );
     let inputs = ports(&f["inputs"]);
     let mut pins = inputs.clone();
     pins.extend(ports(&f["outputs"]));
-    ensure!(
-        matches!(text(&f["kind"]), "expression" | "truth_table")
-            && inputs.len() <= 8
-            && inputs.iter().all(|p| width(p) == 1),
-        "expected at most eight scalar combinational inputs"
-    );
     let mut logic = Function::compile(f, &pins)?;
     writeln!(writer, "{}", pins.join(","))?;
     for mut n in 0..4usize.pow(inputs.len() as u32) {

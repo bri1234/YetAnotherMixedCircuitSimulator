@@ -6,7 +6,7 @@ use crate::{
     view::View,
     worker::Worker,
 };
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
 use std::{
@@ -33,6 +33,7 @@ pub struct Run {
     analog: String,
     digital: String,
     paused_start: bool,
+    output: Option<PathBuf>,
 }
 impl Run {
     /// Load a validated input document, retaining channel lists as editable strings.
@@ -48,6 +49,7 @@ impl Run {
         self.analog = channels("analog");
         self.digital = channels("digital");
         self.file = file;
+        self.output = None;
         self.spec = spec;
         self.settings = true;
         Ok(())
@@ -67,10 +69,13 @@ impl Run {
         yacs::check(&job)?;
         Ok(job)
     }
-    /// Store the exact analysis settings alongside each independent result directory.
-    fn launch(&mut self) -> Result<()> {
+    /// Keep a job snapshot for every run, even when the result files go elsewhere.
+    fn launch(&mut self, results: &Path) -> Result<()> {
         let mut job = self.job()?;
-        let root = PathBuf::from("results").join(format!(
+        if let Some(dir) = &self.output {
+            ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
+        }
+        let root = results.join(format!(
             "run-{}",
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         ));
@@ -79,7 +84,8 @@ impl Run {
         job.file = root.join("simulation.json");
         job.spec["circuit"] = json!(job.circuit_file);
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
-        self.worker = Some(Worker::start(job, root.join("output"), self.paused_start));
+        let output = self.output.take().unwrap_or_else(|| root.join("output"));
+        self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
         self.settings = false;
         Ok(())
@@ -184,6 +190,26 @@ impl Run {
                     ui.end_row();
                 });
                 ui.small(lang.t("channels_help"));
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button(lang.t("choose_output")).clicked()
+                        && let Some(dir) = rfd::FileDialog::new()
+                            .set_title(lang.t("empty_output"))
+                            .pick_folder()
+                    {
+                        self.output = Some(dir);
+                    }
+                    if self.output.is_some() {
+                        if ui.button(lang.t("automatic")).clicked() {
+                            self.output = None;
+                        }
+                    } else {
+                        ui.label(lang.t("automatic"));
+                    }
+                });
+                if let Some(dir) = &self.output {
+                    ui.label(dir.display().to_string());
+                    ui.small(lang.t("output_once"));
+                }
                 ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
                 if ui.button(lang.t("validate_job")).clicked() {
                     *message = match self.job() {
@@ -245,8 +271,10 @@ impl Run {
         } else if ui
             .add_enabled(!self.spec.is_null(), Button::new(lang.t("start")))
             .clicked()
+            && let Err(e) = self.launch(Path::new("results"))
         {
-            self.launch()?;
+            self.settings = true;
+            return Err(e);
         }
         ui.toggle_value(&mut self.diagnostics, lang.t("diagnostics"));
         Ok(())
@@ -288,5 +316,50 @@ impl App {
                 .map_err(|_| anyhow::anyhow!("worker_failed"))??;
         }
         update
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_output_is_empty_and_used_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let results = temp.path().join("results");
+        let custom = temp.path().join("custom");
+        fs::create_dir(&custom).unwrap();
+        let mut run = Run::default();
+        run.load(Path::new("../examples/digital/simulation.json"))
+            .unwrap();
+        run.output = Some(custom.clone());
+        run.launch(&results).unwrap();
+        let worker = run.worker.take().unwrap();
+        assert_eq!(worker.dir, custom);
+        worker.handle.join().unwrap().unwrap();
+        assert!(run.output.is_none());
+        let data = Data::open(&custom).unwrap();
+        assert_eq!(data.meta["status"], "completed");
+        assert!(
+            custom
+                .join(data.meta["simulation"].as_str().unwrap())
+                .is_file()
+        );
+
+        run.launch(&results).unwrap();
+        let worker = run.worker.take().unwrap();
+        assert!(worker.dir.starts_with(results.canonicalize().unwrap()));
+        assert!(worker.dir.ends_with("output"));
+        worker.handle.join().unwrap().unwrap();
+
+        let csv = custom.join("digital.csv");
+        let original = fs::read(&csv).unwrap();
+        run.output = Some(custom);
+        assert_eq!(
+            run.launch(&results).unwrap_err().to_string(),
+            "output_not_empty"
+        );
+        assert!(run.worker.is_none());
+        assert_eq!(fs::read(csv).unwrap(), original);
     }
 }

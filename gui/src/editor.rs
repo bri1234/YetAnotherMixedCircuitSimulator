@@ -10,8 +10,98 @@ use std::{
 };
 use yacs::{
     input::{self, text},
-    library, wave,
+    library, logic, wave,
 };
+
+#[derive(Default, PartialEq)]
+enum Tab {
+    #[default]
+    Curves,
+    TruthTable,
+    Source,
+}
+
+/// Keep the exact CLI output and only lay out one page of it at a time.
+struct TruthTable {
+    csv: String,
+    pages: Vec<usize>,
+    page: usize,
+    export_error: String,
+}
+impl TruthTable {
+    const ROWS: usize = 16;
+
+    fn generate(function: &Value) -> Result<Self> {
+        let mut bytes = Vec::new();
+        logic::vectors(function, &mut bytes)?;
+        let csv = String::from_utf8(bytes)?;
+        let pages = csv
+            .match_indices('\n')
+            .map(|(i, _)| i + 1)
+            .filter(|&i| i < csv.len())
+            .step_by(Self::ROWS)
+            .collect();
+        Ok(Self {
+            csv,
+            pages,
+            page: 1,
+            export_error: String::new(),
+        })
+    }
+
+    fn rows(&self) -> impl Iterator<Item = &str> {
+        self.csv[self.pages[self.page - 1]..]
+            .lines()
+            .take(Self::ROWS)
+    }
+
+    fn show(&mut self, ui: &mut Ui, lang: Language, name: &str) {
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(lang.t("export_csv")).clicked()
+                && let Some(file) = rfd::FileDialog::new()
+                    .add_filter("CSV", &["csv"])
+                    .set_file_name(format!("{name}.csv"))
+                    .save_file()
+            {
+                self.export_error = match fs::write(file, &self.csv) {
+                    Ok(()) => String::new(),
+                    Err(e) => e.to_string(),
+                };
+            }
+            if self.pages.len() > 1 {
+                ui.label(lang.t("page"));
+                if ui.add_enabled(self.page > 1, Button::new("◀")).clicked() {
+                    self.page -= 1;
+                }
+                ui.add(DragValue::new(&mut self.page).range(1..=self.pages.len()));
+                ui.label(format!("/ {}", self.pages.len()));
+                if ui
+                    .add_enabled(self.page < self.pages.len(), Button::new("▶"))
+                    .clicked()
+                {
+                    self.page += 1;
+                }
+            }
+        });
+        if !self.export_error.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.export_error);
+        }
+        ScrollArea::horizontal().show(ui, |ui| {
+            Grid::new("vectors").striped(true).show(ui, |ui| {
+                for pin in self.csv.lines().next().unwrap_or_default().split(',') {
+                    ui.strong(pin);
+                }
+                ui.end_row();
+                for row in self.rows() {
+                    for cell in row.split(',') {
+                        ui.monospace(cell);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    }
+}
 
 /// A working copy with an undo stack, separate from the loaded simulation.
 #[derive(Default)]
@@ -24,7 +114,9 @@ pub struct Editor {
     undo: Vec<String>,
     error: String,
     selected: usize,
-    source: bool,
+    tab: Tab,
+    function: String,
+    vectors: Option<Result<TruthTable>>,
     dragging: Option<usize>,
     changed_table: bool,
 }
@@ -38,7 +130,13 @@ impl Editor {
             file: file.to_owned(),
             original: raw.clone(),
             raw,
-            source: library::paths(&doc).is_empty(),
+            tab: if !library::paths(&doc).is_empty() {
+                Tab::Curves
+            } else if Self::functions(&doc).next().is_some() {
+                Tab::TruthTable
+            } else {
+                Tab::Source
+            },
             doc,
             ..Self::default()
         };
@@ -50,6 +148,7 @@ impl Editor {
     }
     /// Revalidate the exact serialized text, keeping invalid table values editable.
     fn validate(&mut self) {
+        self.vectors = None;
         match input::parse_document(&self.raw, "model", self.toml()) {
             Ok(doc) => {
                 self.doc = doc;
@@ -276,6 +375,50 @@ impl Editor {
         }
         Ok(())
     }
+    fn functions(doc: &Value) -> impl Iterator<Item = &String> {
+        doc["functions"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, f)| logic::supports_vectors(f))
+            .map(|(name, _)| name)
+    }
+
+    fn truth_table(&mut self, ui: &mut Ui, lang: Language) {
+        if !self.error.is_empty() {
+            return;
+        }
+        let Some(first) = Self::functions(&self.doc).next() else {
+            ui.label(lang.t("no_functions"));
+            return;
+        };
+        if !logic::supports_vectors(&self.doc["functions"][&self.function]) {
+            self.function.clone_from(first);
+        }
+        ComboBox::from_label(lang.t("function"))
+            .selected_text(&self.function)
+            .show_ui(ui, |ui| {
+                for name in Self::functions(&self.doc) {
+                    if ui
+                        .selectable_value(&mut self.function, name.clone(), name)
+                        .changed()
+                    {
+                        self.vectors = None;
+                    }
+                }
+            });
+        ui.small(lang.t("logic_levels"));
+        match self
+            .vectors
+            .get_or_insert_with(|| TruthTable::generate(&self.doc["functions"][&self.function]))
+        {
+            Ok(table) => table.show(ui, lang, &self.function),
+            Err(e) => {
+                ui.colored_label(Color32::LIGHT_RED, format!("{e:#}"));
+            }
+        }
+    }
+
     /// Offer file operations and both text and table editing in one window.
     pub fn show(&mut self, ctx: &Context, lang: Language) {
         let mut open = self.open;
@@ -318,7 +461,6 @@ impl Editor {
                     {
                         self.error = format!("{e:#}");
                     }
-                    ui.toggle_value(&mut self.source, lang.t("source"));
                 });
                 ui.label(self.file.display().to_string());
                 if !self.error.is_empty() {
@@ -330,7 +472,18 @@ impl Editor {
                 if self.changed_table {
                     ui.label(lang.t("reformat"));
                 }
-                if self.source {
+                ui.horizontal_wrapped(|ui| {
+                    if !library::paths(&self.doc).is_empty() {
+                        ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"));
+                    }
+                    if self.doc["functions"].is_object() {
+                        ui.selectable_value(&mut self.tab, Tab::TruthTable, lang.t("truth_table"));
+                    }
+                    ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"));
+                });
+                if self.tab == Tab::TruthTable {
+                    self.truth_table(ui, lang);
+                } else if self.tab == Tab::Source {
                     let mut draft = self.raw.clone();
                     if ui
                         .add(
@@ -353,6 +506,62 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn digital_library_previews_the_current_draft() {
+        let mut editor = Editor::default();
+        editor
+            .load(Path::new("../examples/models/digital.toml"))
+            .unwrap();
+        assert!(editor.tab == Tab::TruthTable);
+        let ctx = Context::default();
+        let render = |e: &mut Editor| {
+            let _ = ctx.run(RawInput::default(), |ctx| e.show(ctx, Language::German));
+        };
+        render(&mut editor);
+        assert_eq!(editor.function, "NAND2");
+        let table = editor.vectors.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(table.rows().count(), 16);
+        assert!(table.csv.starts_with("A,B,Y\n0,0,1\n"));
+        assert!(table.rows().any(|r| r == "1,1,0"));
+        assert!(table.rows().any(|r| r.starts_with("X,Z,")));
+        editor.change(editor.raw.replace("!(A & B)", "A & B"));
+        assert!(editor.vectors.is_none());
+        render(&mut editor);
+        assert!(
+            editor
+                .vectors
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .rows()
+                .any(|r| r == "1,1,1")
+        );
+        editor.undo();
+        assert!(editor.vectors.is_none());
+    }
+
+    #[test]
+    fn truth_table_pages_cover_the_csv() {
+        let mut f = json!({"kind":"expression","inputs":["A","B","C"],"outputs":["Y"],"assign":{"Y":"A & B & C"}});
+        let mut table = TruthTable::generate(&f).unwrap();
+        assert_eq!(table.pages.len(), 4);
+        let mut rows = Vec::new();
+        for page in 1..=4 {
+            table.page = page;
+            rows.extend(table.rows().map(str::to_owned));
+        }
+        assert_eq!(rows.len(), 64);
+        assert!(rows.iter().eq(table.csv.lines().skip(1)));
+        f["inputs"] = json!(["A[3:0]"]);
+        assert!(!logic::supports_vectors(&f));
+        f["inputs"] = json!(["A", "B", "C", "D", "E", "F", "G", "H", "I"]);
+        assert!(!logic::supports_vectors(&f));
+        f["inputs"] = json!(["A"]);
+        f["kind"] = json!("state_table");
+        assert!(!logic::supports_vectors(&f));
+    }
+
     /// Reject duplicate voltages, undo, save, reopen and compare the derivative.
     #[test]
     fn transactional() {

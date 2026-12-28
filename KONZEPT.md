@@ -4,7 +4,7 @@
 
 YetAnotherCircuitSim soll gemischte Schaltungen aus TTL- und CMOS-ICs, analogen ICs und diskreten Bauteilen auf Leiterplattenebene simulieren. **Oberstes Ziel ist eine robuste Transientensimulation.** Auch bei ungünstigen Modellen soll der Anwender erkennen können, warum die simulierte Zeit kaum voranschreitet und welche Bauteile er untersuchen sollte.
 
-Der Rechenkern und die Desktop-Oberfläche sind in **Rust** implementiert. Die [Kurzanleitung](README.md) beschreibt den Start, der [Umsetzungsstand](UMSETZUNG.md) dokumentiert Annahmen und Grenzen. Der [Vergleichsbericht](VERGLEICH.md) enthält Messwerte für die Abnahme. Eine allgemeine Verbesserung gegenüber ngspice ist bisher nicht nachgewiesen.
+Der Rechenkern und die Desktop-Oberfläche sind in **Rust** implementiert. Die [Kurzanleitung](README.de.md) beschreibt den Start, der [Umsetzungsstand](UMSETZUNG.md) dokumentiert Annahmen und Grenzen. Der [Vergleichsbericht](VERGLEICH.md) enthält Messwerte für die Abnahme. Eine allgemeine Verbesserung gegenüber ngspice ist bisher nicht nachgewiesen.
 
 **Lesehilfe.** Abschnitt 2 beschreibt den Weg vom KiCad-Schaltplan zur Simulation und die Desktop-Oberfläche. Abschnitt 3.2 erläutert die Bauteilgleichungen, Abschnitt 3.3 die Auswahl der Splines und Abschnitt 3.5 die Eingabe mit JSON-Beispielen. Die Abschnitte 3.6 und 3.7 zeigen, wie aus Datenblättern digitale Modelle entstehen und wie der Modellcompiler sie prüft. Abschnitt 4 behandelt die numerische Stabilität und die Ereignisfolge. Abschnitt 5 ordnet die Umsetzung und Abnahmetests den Meilensteinen zu.
 
