@@ -2,7 +2,32 @@
 
 Rust-Simulator für analoge und digitale Transienten mit CLI und deutschsprachiger Desktop-Oberfläche. Der erste Demonstrator ist ein TTL-Zähler mit RC-Reset, Transistor und LED.
 
-## Schnellstart unter Windows
+## Quick start (English)
+
+On Windows, double-click [start.bat](start.bat) or run `.\start.bat` in PowerShell.
+On Linux, run [`./start.sh`](start.sh) in a desktop session. If the executable bit was lost when copying the project, run `bash start.sh`.
+
+Both launchers use the existing release build. If it is missing, they build the GUI with Cargo. Building requires a Rust toolchain and a native linker. After changing the source, run `cargo build --release --locked -p yacs-gui` to update the executable.
+
+1. The launcher opens the TTL counter and LED example. The GUI is in German.
+2. Click **Start** to run the simulation. Select signals on the left and use **Diagnose** to inspect solver steps.
+3. Find the results in `results/run-…/output`. Use **Ergebnis öffnen…** to reopen a result folder.
+
+To open a different job or a result folder, pass its path to the launcher. Relative paths start at the project root.
+
+~~~powershell
+.\start.bat examples\mixed\simulation.json
+~~~
+
+~~~bash
+./start.sh examples/digital/results
+~~~
+
+## Schnellstart unter Windows und Linux
+
+Unter Windows [start.bat](start.bat) doppelt anklicken, unter Linux `./start.sh` ausführen. Beide Skripte öffnen den TTL-Zähler. Fehlt die Programmdatei, erstellt Cargo sie beim ersten Start.
+
+### Manueller Start unter Windows
 
 Im Projektordner mit installiertem Rust-Toolchain ausführen.
 
