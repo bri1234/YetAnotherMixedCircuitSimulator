@@ -85,8 +85,6 @@ impl View {
     }
     /// Present channel selection, measurements and diagnostic messages.
     pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language) {
-        ui.heading(lang.t("channels"));
-        ui.add_space(6.);
         for (i, c) in d.analog.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 ui.colored_label(signal_color(i), "●");
@@ -126,6 +124,8 @@ impl View {
                         d.analog[a].unit == d.analog[b].unit && a != b,
                         Button::new(lang.t("add_difference")),
                     )
+                    .on_hover_text(lang.tip("add_difference"))
+                    .on_disabled_hover_text(lang.tip("pick_pair"))
                     .clicked()
                 {
                     d.difference(a, b);
@@ -136,7 +136,8 @@ impl View {
             ui.separator();
             ui.horizontal(|ui| {
                 for (base, label) in [(2, "Bin"), (16, "Hex"), (10, lang.t("decimal"))] {
-                    ui.selectable_value(&mut self.base, base, label);
+                    ui.selectable_value(&mut self.base, base, label)
+                        .on_hover_text(lang.tip("base"));
                 }
             });
             ui.checkbox(&mut self.all_rounds, lang.t("last_round"));
@@ -231,7 +232,7 @@ impl View {
                         [crate::design::warning(ui), Color::from_rgb(25, 92, 155)][i]
                     }),
                 )
-                .on_hover_text(format!("{name}  {time}"));
+                .on_hover_text(format!("{name} · {time}\n{}", lang.tip("cursor")));
             }
             if small {
                 ui.menu_button(lang.t("cursor_options"), |ui| {
@@ -245,7 +246,9 @@ impl View {
                     readings(ui);
                     ui.set_max_width(315.);
                     ui.small(lang.t("cursor_help"));
-                });
+                })
+                .response
+                .on_hover_text(lang.tip("cursor_options"));
             } else {
                 ui.checkbox(&mut self.snap, lang.t("snap"))
                     .on_hover_text(lang.t("snap_hint"));

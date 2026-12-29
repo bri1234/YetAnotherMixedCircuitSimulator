@@ -58,7 +58,10 @@ impl TruthTable {
 
     fn show(&mut self, ui: &mut Ui, lang: Language, name: &str) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button(lang.t("export_csv")).clicked()
+            if ui
+                .button(lang.t("export_csv"))
+                .on_hover_text(lang.tip("export_csv"))
+                .clicked()
                 && let Some(file) = rfd::FileDialog::new()
                     .set_title(lang.t("export_csv").trim_end_matches('…'))
                     .add_filter("CSV", &["csv"])
@@ -471,14 +474,18 @@ impl Editor {
         TopBottomPanel::top("editor_menu").show(ctx, |ui| {
             menu::bar(ui, |ui| {
                 ui.menu_button(lang.t("menu_file"), |ui| {
-                    browse |= menu_item(ui, !browsing, lang.t("open_library"), "Ctrl+O");
-                    save |= menu_item(ui, can_save, lang.t("save"), "Ctrl+S");
+                    browse |= menu_item(ui, lang, !browsing, "open_library", "Ctrl+O");
+                    save |= menu_item(ui, lang, can_save, "save", "Ctrl+S");
                     ui.separator();
-                    close |= menu_item(ui, true, lang.t("close"), "");
-                });
+                    close |= menu_item(ui, lang, true, "close", "");
+                })
+                .response
+                .on_hover_text(lang.tip("menu_file"));
                 ui.menu_button(lang.t("menu_edit"), |ui| {
-                    undo |= menu_item(ui, can_undo, lang.t("undo"), "");
-                });
+                    undo |= menu_item(ui, lang, can_undo, "undo", "");
+                })
+                .response
+                .on_hover_text(lang.tip("menu_edit"));
             });
         });
         if close {
@@ -491,19 +498,30 @@ impl Editor {
         TopBottomPanel::top("editor_tools").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if browsing {
-                    if ui.button(lang.t("back")).clicked() {
+                    if ui
+                        .button(lang.t("back"))
+                        .on_hover_text(lang.tip("back"))
+                        .clicked()
+                    {
                         self.picker = None;
                         self.open_error.clear();
                     }
                     ui.strong(lang.t("open_library").trim_end_matches('…'));
                 } else {
-                    browse |= ui.button(lang.t("open_library")).clicked();
+                    browse |= ui
+                        .button(lang.t("open_library"))
+                        .on_hover_text(lang.tip("open_library"))
+                        .clicked();
                     save |= ui
                         .add_enabled(can_save, Button::new(lang.t("save")))
+                        .on_hover_text(lang.tip("save"))
+                        .on_disabled_hover_text(lang.tip("save"))
                         .clicked();
                     ui.separator();
                     undo |= ui
                         .add_enabled(can_undo, Button::new(lang.t("undo")))
+                        .on_hover_text(lang.tip("undo"))
+                        .on_disabled_hover_text(lang.tip("undo"))
                         .clicked();
                 }
             });
@@ -563,16 +581,19 @@ impl Editor {
                         }
                         ui.horizontal_wrapped(|ui| {
                             if !library::paths(&self.doc).is_empty() {
-                                ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"));
+                                ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"))
+                                    .on_hover_text(lang.tip("curve"));
                             }
                             if self.doc["functions"].is_object() {
                                 ui.selectable_value(
                                     &mut self.tab,
                                     Tab::TruthTable,
                                     lang.t("truth_table"),
-                                );
+                                )
+                                .on_hover_text(lang.tip("truth_table"));
                             }
-                            ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"));
+                            ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"))
+                                .on_hover_text(lang.tip("source"));
                         });
                         if self.tab == Tab::TruthTable {
                             self.truth_table(ui, lang);

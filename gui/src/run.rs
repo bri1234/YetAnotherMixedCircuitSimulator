@@ -15,6 +15,8 @@ use yacs::{
     kicad,
 };
 
+pub const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
+
 /// Mutable request for the next run and transient state for the current one.
 #[derive(Default)]
 pub struct Run {
@@ -33,6 +35,19 @@ pub struct Run {
     output: Option<PathBuf>,
 }
 impl Run {
+    pub fn channel_count(&self) -> usize {
+        ["analog", "digital"]
+            .iter()
+            .map(|key| self.spec["output"][key].as_array().map_or(0, Vec::len))
+            .sum()
+    }
+
+    pub fn set_duration(&mut self, stop: String) -> Result<()> {
+        let mut draft = SimulationSettings::new(self);
+        draft.analysis["stop"] = json!(stop);
+        draft.apply(self)
+    }
+
     /// Build the channel list before replacing the current job.
     pub fn load(&mut self, path: &Path) -> Result<()> {
         let file = path.canonicalize()?;
@@ -205,7 +220,7 @@ impl SimulationSettings {
                 .width(66.)
                 .selected_text(&unit)
                 .show_ui(ui, |ui| {
-                    for u in ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"] {
+                    for u in TIME_UNITS {
                         ui.selectable_value(
                             &mut unit,
                             u.to_owned(),
@@ -249,7 +264,8 @@ impl SimulationSettings {
             lang.t("max_step"),
             text(&self.analysis["max_step"])
         ));
-        ui.checkbox(&mut self.paused_start, lang.t("start_paused"));
+        ui.checkbox(&mut self.paused_start, lang.t("start_paused"))
+            .on_hover_text(lang.tip("start_paused"));
         ui.collapsing(lang.t("advanced"), |ui| {
             let a = &mut self.analysis;
             ui.horizontal_wrapped(|ui| {
@@ -257,11 +273,11 @@ impl SimulationSettings {
                     &mut a["method"],
                     json!("backward_euler"),
                     lang.t("backward_euler"),
-                );
-                ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2");
-            })
-            .response
-            .on_hover_text(lang.t("solver_hint"));
+                )
+                .on_hover_text(lang.tip("backward_euler"));
+                ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2")
+                    .on_hover_text(lang.tip("bdf2"));
+            });
             ui.add_enabled_ui(!self.automatic, |ui| {
                 Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("max_hint"))
             });
@@ -323,7 +339,11 @@ impl SimulationSettings {
         if let Some(dir) = &self.output {
             ui.label(dir.display().to_string());
             ui.small(lang.t("output_once"));
-            if ui.button(lang.t("default_output")).clicked() {
+            if ui
+                .button(lang.t("default_output"))
+                .on_hover_text(lang.tip("default_output"))
+                .clicked()
+            {
                 self.output = None;
             }
         } else {
@@ -339,6 +359,7 @@ impl Run {
             let pause = s.pause.load(SeqCst);
             if ui
                 .button(lang.t(if pause { "resume" } else { "pause" }))
+                .on_hover_text(lang.tip(if pause { "resume" } else { "pause" }))
                 .clicked()
             {
                 s.pause.store(!pause, SeqCst);
@@ -346,7 +367,11 @@ impl Run {
             if s.paused.load(SeqCst) {
                 ui.label(lang.t("paused"));
             }
-            if ui.button(lang.t("cancel")).clicked() {
+            if ui
+                .button(lang.t("cancel"))
+                .on_hover_text(lang.tip("cancel"))
+                .clicked()
+            {
                 s.stop.store(true, SeqCst);
             }
         }

@@ -36,13 +36,29 @@ impl Language {
             Self::English
         }
     }
+    fn catalog(self) -> &'static Catalog {
+        match self {
+            Self::German => &GERMAN,
+            Self::English => &ENGLISH,
+        }
+    }
+
+    /// Menu entries and toolbar buttons share the same short description.
+    pub fn tip(self, key: &str) -> &'static str {
+        let id = format!("hover_{key}");
+        self.catalog()
+            .get(&id)
+            .or_else(|| ENGLISH.get(&id))
+            .map(String::as_str)
+            .unwrap_or_else(|| {
+                debug_assert!(false, "missing tooltip: {id}");
+                ""
+            })
+    }
+
     /// Return the original text for unknown diagnostic codes and external messages.
     pub fn t(self, key: &str) -> &str {
-        let catalog = match self {
-            Self::German => &*GERMAN,
-            Self::English => &*ENGLISH,
-        };
-        lookup(catalog, key)
+        lookup(self.catalog(), key)
     }
 }
 /// Use English when a translation is missing or empty.
@@ -215,20 +231,19 @@ mod tests {
                         &[
                             "menu_file",
                             "menu_tools",
-                            if size.x < 985. {
-                                "configure"
+                            "start",
+                            "duration",
+                            if locale == "de" {
+                                "⚙  Einstellungen"
                             } else {
-                                "simulation_settings"
+                                "⚙  Settings"
                             },
-                            if size.x < 985. {
-                                "check_short"
+                            "F5",
+                            "1 µs",
+                            if locale == "de" {
+                                "Messkanäle (9)"
                             } else {
-                                "validate_job"
-                            },
-                            if size.x < 985. {
-                                "start_short"
-                            } else {
-                                "start"
+                                "Channels (9)"
                             },
                             "fit_sheet",
                         ]
@@ -296,6 +311,148 @@ mod tests {
     }
 
     #[test]
+    fn hover_explains_buttons_and_menu_items_without_starting_a_run() {
+        use eframe::egui::{Context, Event, RawInput, Shape};
+        for locale in ["de", "en"] {
+            let ctx = Context::default();
+            crate::design::setup(&ctx);
+            let mut app = crate::App {
+                preferences: Preferences::load(None, locale),
+                ..Default::default()
+            };
+            app.perform(crate::Action::Example("counter")).unwrap();
+            let l = app.preferences.language();
+            for (menu, key) in [(false, "start"), (true, "validate_job")] {
+                let controls = [l.t("job")];
+                let labels = click(&ctx, &mut app, if menu { &controls } else { &[] });
+                let pos = labels[l.t(key)];
+                // egui derives movement from recent pointer samples.
+                let time = ctx.input(|i| i.time) + 0.3;
+                for i in 0..4 {
+                    let _ = ctx.run(
+                        RawInput {
+                            time: Some(time + i as f64 * 0.02),
+                            events: vec![Event::PointerMoved(
+                                pos - eframe::egui::vec2(0., (3 - i) as f32 * 2.),
+                            )],
+                            ..Default::default()
+                        },
+                        |ctx| app.show(ctx),
+                    );
+                }
+                let mut visible = false;
+                for delay in [0.2, 1., 1.1, 1.2] {
+                    let output = ctx.run(
+                        RawInput {
+                            time: Some(time + delay),
+                            ..Default::default()
+                        },
+                        |ctx| app.show(ctx),
+                    );
+                    visible |= output.shapes.iter().any(
+                        |s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == l.tip(key)),
+                    );
+                }
+                assert!(visible, "missing tooltip for {key} ({locale})");
+                assert!(app.run.worker.is_none() && app.message.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_toggle_close_and_view_menu_stay_in_sync() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::Example("counter")).unwrap();
+        for right in [false, true] {
+            app.desktop.reverse = right;
+            let open = click(&ctx, &mut app, &["Messkanäle (9)"]);
+            assert!(!app.hide_left);
+            assert!(open.contains_key("Alle abwählen"));
+            click(&ctx, &mut app, &["×"]);
+            assert!(app.hide_left);
+            click(&ctx, &mut app, &["Ansicht", "Messkanäle"]);
+            assert!(!app.hide_left);
+            click(&ctx, &mut app, &["Messkanäle (9)"]);
+            assert!(app.hide_left);
+            assert_eq!(app.run.channel_count(), 9);
+        }
+        assert!(ctx.fonts(|fonts| fonts.has_glyph(&eframe::egui::FontId::proportional(15.), '⚙')));
+    }
+
+    #[test]
+    fn example_opens_ready_to_run_and_duration_updates_the_job() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::Example("counter")).unwrap();
+        assert!(app.step.is_none() && app.dialog.is_none() && app.hide_left);
+        let labels = click(&ctx, &mut app, &[]);
+        for absent in [
+            "Simulation prüfen",
+            "Simulationseinstellungen…",
+            "YACS",
+            "Einführung beenden",
+        ] {
+            assert!(!labels.contains_key(absent));
+        }
+        app.run.automatic = true;
+        click(&ctx, &mut app, &["1 µs", "500 ns"]);
+        assert_eq!(app.run.spec["analysis"]["stop"], "500 ns");
+        assert!((app.run.job().unwrap().max_step - 5e-9).abs() < 1e-18);
+        assert_eq!(app.run.original["analysis"]["stop"], "1 us");
+        click(&ctx, &mut app, &["500 ns", "Eigene Dauer…"]);
+        assert!(app.dialog.is_some());
+        click(
+            &ctx,
+            &mut app,
+            &["Abbrechen", "Messkanäle (9)", "Alle abwählen"],
+        );
+        assert_eq!(app.run.channel_count(), 0);
+        let labels = click(&ctx, &mut app, &["Messkanäle (0)", "▶ Simulieren"]);
+        assert!(labels.contains_key("Kanäle wählen"));
+        assert!(!app.hide_left && app.select_channels && app.run.worker.is_none());
+        click(&ctx, &mut app, &["Auswahl zurücksetzen"]);
+        assert_eq!(app.run.channel_count(), 9);
+    }
+
+    #[test]
+    fn one_click_demo_runs_without_the_tour() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            results: dir.path().to_owned(),
+            ..Default::default()
+        };
+        app.desktop.panes.layout = crate::panes::Layout::Sheet;
+        click(
+            &ctx,
+            &mut app,
+            &["▶ Beispiel ausprobieren – TTL-Zähler mit LED"],
+        );
+        let start = std::time::Instant::now();
+        while app.run.worker.is_some() {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            click(&ctx, &mut app, &[]);
+        }
+        assert!(app.step.is_none() && app.dialog.is_none() && app.failure.is_none());
+        assert_eq!(app.data.meta["status"], "completed");
+        assert_eq!(app.desktop.panes.layout, crate::panes::Layout::Plots);
+        assert_eq!((app.data.analog.len(), app.data.digital.len()), (5, 4));
+        assert!(!app.select_channels);
+    }
+
+    #[test]
     fn result_layouts_keep_traces_in_view() {
         use crate::panes::Layout;
         use eframe::egui::{Color32, Context, Pos2, RawInput, Rect, Shape, vec2};
@@ -325,6 +482,37 @@ mod tests {
                     };
                     paint();
                     let output = paint();
+                    let button = |label: &str| {
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|s| match &s.shape {
+                                Shape::Text(t) if t.galley.text() == label => {
+                                    Some(t.visual_bounding_rect())
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
+                    };
+                    let l = app.preferences.language();
+                    let channels = button(&format!(
+                        "{} ({})",
+                        l.t("channels"),
+                        app.run.channel_count()
+                    ));
+                    // Font metrics determine whether the caption fits in narrow windows.
+                    let settings = if size.x == 760.
+                        && output
+                            .shapes
+                            .iter()
+                            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "⚙"))
+                    {
+                        button("⚙")
+                    } else {
+                        button(&format!("⚙  {}", l.t("settings")))
+                    };
+                    assert!(screen.contains_rect(settings) && channels.right() < settings.left());
+                    assert!((settings.center().y - button(l.t("start")).center().y).abs() < 5.);
                     let rows = output
                         .shapes
                         .iter()
@@ -405,7 +593,7 @@ mod tests {
         app.load_job(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
         let original = app.run.spec.clone();
-        let settings = "Simulation settings…";
+        let settings = "⚙  Settings";
         let automatic = "Automatic maximum step size";
         click(&ctx, &mut app, &[settings, automatic, "Cancel"]);
         assert!(!app.run.automatic && app.dialog.is_none());
@@ -444,7 +632,7 @@ mod tests {
         for key in [
             "Application settings",
             "Simulation",
-            "Channels",
+            "Channels (9)",
             "Completed",
             "Apply",
         ] {

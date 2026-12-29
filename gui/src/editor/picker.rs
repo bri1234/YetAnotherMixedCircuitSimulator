@@ -110,7 +110,10 @@ impl Picker {
     fn show(&mut self, ui: &mut Ui, lang: Language) -> Option<PathBuf> {
         let mut selected = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.button(lang.t("library_folder")).clicked()
+            if ui
+                .button(lang.t("library_folder"))
+                .on_hover_text(lang.tip("library_folder"))
+                .clicked()
                 && let Some(dir) = rfd::FileDialog::new()
                     .set_title(lang.t("library_folder").trim_end_matches('…'))
                     .set_directory(&self.dir)
@@ -118,10 +121,18 @@ impl Picker {
             {
                 *self = Self::new(dir, ui.ctx());
             }
-            if ui.button(lang.t("library_examples")).clicked() {
+            if ui
+                .button(lang.t("library_examples"))
+                .on_hover_text(lang.tip("library_examples"))
+                .clicked()
+            {
                 *self = Self::new(home::examples_dir().join("models"), ui.ctx());
             }
-            if ui.button(lang.t("library_direct")).clicked() {
+            if ui
+                .button(lang.t("library_direct"))
+                .on_hover_text(lang.tip("library_direct"))
+                .clicked()
+            {
                 selected = rfd::FileDialog::new()
                     .set_title(lang.t("open_library").trim_end_matches('…'))
                     .set_directory(&self.dir)
@@ -182,7 +193,11 @@ pub(super) fn choose(
         ("analog.yacs_lib", "curve"),
         ("digital.yacs_lib_toml", "truth_table"),
     ] {
-        if ui.link(format!("{}  ·  {name}", lang.t(key))).clicked() {
+        if ui
+            .link(format!("{}  ·  {name}", lang.t(key)))
+            .on_hover_text(lang.tip("open_library"))
+            .clicked()
+        {
             return Some(home::examples_dir().join("models").join(name));
         }
     }

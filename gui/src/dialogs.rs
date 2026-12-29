@@ -80,7 +80,9 @@ pub fn error_dialog(ctx: &Context, l: Language, msg: &str, failed: bool) -> bool
             });
         ui.separator();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(primary("OK")).clicked()
+            ui.add(primary("OK"))
+                .on_hover_text(l.tip("acknowledge"))
+                .clicked()
         })
         .inner
     });
@@ -174,9 +176,15 @@ impl App {
                 }
                 ui.separator();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    apply = ui.button(l.t("apply")).clicked();
-                    cancel = ui.button(l.t("dismiss")).clicked();
-                    ok = ui.add(primary("OK")).clicked();
+                    apply = ui
+                        .button(l.t("apply"))
+                        .on_hover_text(l.tip("apply"))
+                        .clicked();
+                    cancel = ui
+                        .button(l.t("dismiss"))
+                        .on_hover_text(l.tip("dismiss"))
+                        .clicked();
+                    ok = ui.add(primary("OK")).on_hover_text(l.tip("ok")).clicked();
                 });
             });
         if cancel || response.should_close() {

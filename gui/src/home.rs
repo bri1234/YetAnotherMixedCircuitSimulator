@@ -160,9 +160,23 @@ impl App {
                 vec2((w - 12.).max(200.), 0.),
                 Layout::top_down(Align::Min),
                 |ui| {
+                    if self.step.is_none()
+                        && (!self.run.spec.is_null() || !self.data.meta.is_null())
+                        && ui
+                            .button(lang.t("workspace"))
+                            .on_hover_text(lang.tip("workspace"))
+                            .clicked()
+                    {
+                        self.show_workspace();
+                        return;
+                    }
                     if self.page == Page::Gallery {
                         ui.horizontal(|ui| {
-                            if ui.button(lang.t("back")).clicked() {
+                            if ui
+                                .button(lang.t("back"))
+                                .on_hover_text(lang.tip("back"))
+                                .clicked()
+                            {
                                 self.page = Page::Home;
                             }
                             ui.heading(lang.t("examples"));
@@ -178,6 +192,7 @@ impl App {
                                             Sense::click(),
                                         );
                                         traces(ui.painter(), r, id);
+                                        let response = response.on_hover_text(lang.tip("explore"));
                                         ui.colored_label(accent(ui), lang.t(level));
                                         ui.strong(lang.t(&format!("example_{id}")));
                                         ui.allocate_ui_with_layout(
@@ -187,7 +202,10 @@ impl App {
                                                 ui.label(lang.t(&format!("desc_{id}")));
                                             },
                                         );
-                                        if ui.button(lang.t("explore")).clicked()
+                                        if ui
+                                            .button(lang.t("explore"))
+                                            .on_hover_text(lang.tip("explore"))
+                                            .clicked()
                                             || response.clicked()
                                         {
                                             self.action(Action::Example(id));
@@ -212,6 +230,14 @@ impl App {
                                             .size(16.)
                                             .color(Color32::WHITE),
                                     );
+                                    if self.step.is_none()
+                                        && ui
+                                            .add(primary(lang.t("try_example")))
+                                            .on_hover_text(lang.tip("try_example"))
+                                            .clicked()
+                                    {
+                                        self.action(Action::TryCounter);
+                                    }
                                 });
                                 let (r, _) = ui.allocate_exact_size(
                                     vec2(ui.available_width(), 68.),
@@ -256,7 +282,8 @@ impl App {
                                 let r = box_ui.response.rect;
                                 let response = col
                                     .interact(r, col.id().with(key), Sense::click())
-                                    .on_hover_cursor(CursorIcon::PointingHand);
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text(lang.tip(key));
                                 if response.hovered() {
                                     col.painter().rect_stroke(
                                         r,
@@ -273,26 +300,26 @@ impl App {
                     }
                     ui.add_space(8.);
                     ui.small(lang.t("drop_hint"));
-                    if self.step.is_none() {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.link(lang.t("tour")).clicked() {
-                                self.action(Action::Tour);
-                            }
-                            ui.weak(lang.t("intro"));
-                        });
-                    }
 
                     if !self.desktop.recent.is_empty() {
                         ui.separator();
                         ui.horizontal_wrapped(|ui| {
                             ui.strong(lang.t("recent"));
-                            if ui.small_button(lang.t("clear")).clicked() {
+                            if ui
+                                .small_button(lang.t("clear"))
+                                .on_hover_text(lang.tip("clear"))
+                                .clicked()
+                            {
                                 self.desktop.recent.clear();
                             }
                         });
                         for file in self.desktop.recent.clone() {
                             ui.horizontal(|ui| {
-                                if ui.link(title(&file, lang)).clicked() {
+                                if ui
+                                    .link(title(&file, lang))
+                                    .on_hover_text(lang.tip("open_job"))
+                                    .clicked()
+                                {
                                     self.action(Action::Job(file.clone()));
                                 }
                                 ui.add(

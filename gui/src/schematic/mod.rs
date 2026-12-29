@@ -307,7 +307,9 @@ impl Viewer {
                             ui.monospace(mapping);
                         }
                     });
-                });
+                })
+                .response
+                .on_hover_text(l.tip("lt_models"));
             }
         } else if self.drawing.generated_layout() {
             ui.strong(l.t("auto_sheet"))
@@ -320,6 +322,7 @@ impl Viewer {
                     for (i, s) in self.drawing.sheets.iter().enumerate() {
                         if ui
                             .selectable_label(i == self.page, title(&s.name))
+                            .on_hover_text(l.tip("switch_sheet"))
                             .clicked()
                         {
                             next = Some((i, None))
@@ -338,7 +341,10 @@ impl Viewer {
                 for (i, s) in self.drawing.sheets.iter().enumerate() {
                     for part in &s.parts {
                         if part.name.to_lowercase().contains(&query)
-                            && ui.button(format!("{}{}", s.name, part.name)).clicked()
+                            && ui
+                                .button(format!("{}{}", s.name, part.name))
+                                .on_hover_text(l.tip("locate"))
+                                .clicked()
                         {
                             next = Some((i, Some(part.bounds.expand(5.))));
                             ui.close_menu()
@@ -346,7 +352,9 @@ impl Viewer {
                     }
                 }
             });
-        });
+        })
+        .response
+        .on_hover_text(l.tip("find_part"));
         if let Some((i, focus)) = next {
             self.page = i;
             self.camera = Camera {
@@ -354,7 +362,11 @@ impl Viewer {
                 ..Default::default()
             }
         }
-        if ui.button(l.t("fit_sheet")).clicked() {
+        if ui
+            .button(l.t("fit_sheet"))
+            .on_hover_text(l.tip("fit_sheet"))
+            .clicked()
+        {
             self.camera = Camera::default()
         }
     }
@@ -363,6 +375,11 @@ impl Viewer {
         let t = &mut view.cursor[view.active];
         if ui
             .button(l.t(if self.playing {
+                "pause_replay"
+            } else {
+                "replay"
+            }))
+            .on_hover_text(l.tip(if self.playing {
                 "pause_replay"
             } else {
                 "replay"
@@ -388,17 +405,17 @@ impl Viewer {
         }
         ui.monospace(format!("{}  {}", ["A", "B"][view.active], si(*t, "s")));
         ui.toggle_value(&mut self.heat, l.t("heat"))
-            .on_hover_text(l.t("heat_hint"));
+            .on_hover_text(l.tip("heat"));
     }
     fn probes(&mut self, ui: &mut Ui, l: Language, channels: &Channels) {
         let mode = self.mode;
         ui.selectable_value(&mut self.mode, Mode::Auto, l.t("probe_auto"))
-            .on_hover_text(l.t("probe_hint"));
+            .on_hover_text(l.tip("probe_auto"));
         ui.selectable_value(&mut self.mode, Mode::Difference, "ΔV")
-            .on_hover_text(l.t("probe_diff"));
+            .on_hover_text(l.tip("probe_diff"));
         if channels.has_logic() {
             ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"))
-                .on_hover_text(l.t("probe_logic"));
+                .on_hover_text(l.tip("probe_logic"));
         }
         if self.mode != mode {
             self.first = None
@@ -442,8 +459,15 @@ impl Viewer {
                     self.probes(ui, l, channels);
                     ui.separator();
                     self.playback(ui, data, view, l);
-                });
-                if ui.available_width() > 137. && ui.button(l.t("fit_sheet")).clicked() {
+                })
+                .response
+                .on_hover_text(l.tip("sheet"));
+                if ui.available_width() > 137.
+                    && ui
+                        .button(l.t("fit_sheet"))
+                        .on_hover_text(l.tip("fit_sheet"))
+                        .clicked()
+                {
                     self.camera = Camera::default();
                 }
             } else {
@@ -472,7 +496,9 @@ impl Viewer {
                         }
                         keep
                     });
-                });
+                })
+                .response
+                .on_hover_text(l.tip("differences"));
             }
         });
         if !compact {

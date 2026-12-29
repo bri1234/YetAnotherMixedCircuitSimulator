@@ -2,9 +2,12 @@
 use crate::{Action, App, Page, design::*, i18n::Language};
 use eframe::egui::*;
 
-pub fn menu_item(ui: &mut Ui, enabled: bool, label: &str, shortcut: &str) -> bool {
+pub fn menu_item(ui: &mut Ui, l: Language, enabled: bool, key: &str, shortcut: &str) -> bool {
+    let tip = l.tip(key);
     if ui
-        .add_enabled(enabled, Button::new(label).shortcut_text(shortcut))
+        .add_enabled(enabled, Button::new(l.t(key)).shortcut_text(shortcut))
+        .on_hover_text(tip)
+        .on_disabled_hover_text(tip)
         .clicked()
     {
         ui.close_menu();
@@ -66,9 +69,59 @@ impl App {
         }
     }
 
-    fn show_workspace(&mut self) {
+    pub fn show_workspace(&mut self) {
         self.page = Page::Work;
         self.step = None;
+    }
+
+    /// Common durations are one selection away. The dialog accepts arbitrary values.
+    fn duration_picker(&mut self, ui: &mut Ui, l: Language) -> bool {
+        let stop = &self.run.spec["analysis"]["stop"];
+        let current = crate::text(stop).replace("us", "µs");
+        let seconds = yacs::input::positive(stop, "s").unwrap_or(1.);
+        let mut custom = false;
+        let mut choice = None;
+        ui.label(l.t("duration"));
+        ComboBox::from_id_salt("duration")
+            .selected_text(&current)
+            .width(96.)
+            .height(350.)
+            .truncate()
+            .show_ui(ui, |ui| {
+                custom = ui
+                    .button(l.t("custom_duration"))
+                    .on_hover_text(l.tip("custom_duration"))
+                    .clicked();
+                ui.separator();
+                for unit in crate::run::TIME_UNITS {
+                    let scale = yacs::input::scale(unit, "s").unwrap();
+                    for value in [1, 2, 5, 10, 20, 50, 100, 200, 250, 500] {
+                        let ratio = value as f64 * scale / seconds;
+                        if !(0.1 - 1e-12..=10. + 1e-12).contains(&ratio) {
+                            continue;
+                        }
+                        let duration = format!("{value} {unit}");
+                        let active = (ratio - 1.).abs() < 1e-12;
+                        if ui
+                            .selectable_label(active, duration.replace("us", "µs"))
+                            .clicked()
+                            && !active
+                        {
+                            choice = Some(duration);
+                        }
+                    }
+                }
+            })
+            .response
+            .on_hover_text(format!("{current} · {}", l.tip("duration")));
+        if let Some(duration) = choice {
+            if let Err(e) = self.run.set_duration(duration) {
+                self.failure = Some(format!("{e:#}"));
+            } else if self.message == "valid_job" {
+                self.message.clear();
+            }
+        }
+        custom
     }
 
     pub fn toolbar(&mut self, ctx: &Context, l: Language) {
@@ -76,8 +129,13 @@ impl App {
         let work = self.page == Page::Work;
         let job = !self.run.spec.is_null();
         let has_workspace = job || !self.data.meta.is_null();
-        let channels_visible =
+        let mut channels_visible =
             !self.hide_left && !(self.run.channels.properties && ctx.screen_rect().width() < 980.);
+        let channels_tip = l.tip(if channels_visible {
+            "hide_channels"
+        } else {
+            "show_channels"
+        });
         let can_split = work && self.run.drawing.is_some() && !self.data.meta.is_null();
         let mut action = None;
         let mut editor = false;
@@ -101,42 +159,46 @@ impl App {
         TopBottomPanel::top("main_menu").show(ctx, |ui| {
             menu::bar(ui, |ui| {
                 ui.menu_button(l.t("menu_file"), |ui| {
-                    if menu_item(ui, idle, l.t("open_job"), "Ctrl+O") {
+                    if menu_item(ui, l, idle, "open_job", "Ctrl+O") {
                         action = Some(Action::Open);
                     }
-                    if menu_item(ui, idle && job, l.t("save_as"), "Ctrl+Shift+S") {
+                    if menu_item(ui, l, idle && job, "save_as", "Ctrl+Shift+S") {
                         action = Some(Action::Save);
                     }
-                    if menu_item(ui, idle, l.t("open_results"), "") {
+                    if menu_item(ui, l, idle, "open_results", "") {
                         action = Some(Action::Results);
                     }
                     ui.separator();
-                    if menu_item(ui, idle, l.t("import_any"), "") {
+                    if menu_item(ui, l, idle, "import_any", "") {
                         action = Some(Action::Import(false));
                     }
-                    if menu_item(ui, idle, l.t("import_spice"), "") {
+                    if menu_item(ui, l, idle, "import_spice", "") {
                         action = Some(Action::Spice);
                     }
                     ui.separator();
-                    if menu_item(ui, true, l.t("quit"), "") {
+                    if menu_item(ui, l, true, "quit", "") {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
                     }
-                });
+                })
+                .response
+                .on_hover_text(l.tip("menu_file"));
                 ui.menu_button(l.t("menu_edit"), |ui| {
-                    if menu_item(ui, idle && job, l.t("reset_channels"), "") {
+                    if menu_item(ui, l, idle && job, "reset_channels", "") {
                         action = Some(Action::Recommend);
                     }
                     ui.separator();
-                    settings |= menu_item(ui, true, l.t("program_settings"), "");
-                });
+                    settings |= menu_item(ui, l, true, "program_settings", "");
+                })
+                .response
+                .on_hover_text(l.tip("menu_edit"));
                 ui.menu_button(l.t("menu_view"), |ui| {
-                    if menu_item(ui, idle, l.t("home"), "") {
+                    if menu_item(ui, l, idle && self.page != Page::Home, "home", "") {
                         action = Some(Action::Home);
                     }
-                    if menu_item(ui, idle, l.t("examples"), "") {
+                    if menu_item(ui, l, idle, "examples", "") {
                         action = Some(Action::Gallery);
                     }
-                    if menu_item(ui, has_workspace && !work, l.t("workspace"), "") {
+                    if menu_item(ui, l, has_workspace && !work, "workspace", "") {
                         self.show_workspace();
                     }
                     ui.separator();
@@ -146,7 +208,11 @@ impl App {
                             && let Some(path) = &self.previous
                             && ui
                                 .selectable_label(self.comparison.is_some(), l.t("compare_runs"))
-                                .on_hover_text(crate::home::display_path(path))
+                                .on_hover_text(format!(
+                                    "{}\n{}",
+                                    l.tip("compare_runs"),
+                                    crate::home::display_path(path)
+                                ))
                                 .clicked()
                         {
                             self.toggle_comparison();
@@ -159,38 +225,43 @@ impl App {
                             work && job,
                             Button::new(l.t("properties")).selected(self.run.channels.properties),
                         )
+                        .on_hover_text(l.tip("properties"))
+                        .on_disabled_hover_text(l.tip("properties"))
                         .clicked()
                     {
                         self.run.channels.properties = !self.run.channels.properties;
                         ui.close_menu();
                     }
                     if ui
-                        .add_enabled(
-                            work,
-                            Button::new(l.t("channels")).selected(channels_visible),
-                        )
-                        .clicked()
+                        .add_enabled(work, Checkbox::new(&mut channels_visible, l.t("channels")))
+                        .on_hover_text(channels_tip)
+                        .on_disabled_hover_text(channels_tip)
+                        .changed()
                     {
                         self.toggle_channels(ctx);
                         ui.close_menu();
                     }
-                });
+                })
+                .response
+                .on_hover_text(l.tip("menu_view"));
                 ui.menu_button(l.t("job"), |ui| {
-                    simulation |= menu_item(ui, idle && job, l.t("simulation_settings"), "");
+                    simulation |= menu_item(ui, l, idle && job, "simulation_settings", "");
                     ui.separator();
-                    if menu_item(ui, idle && job, l.t("validate_job"), "") {
+                    if menu_item(ui, l, idle && job, "validate_job", "") {
                         action = Some(Action::Check);
                     }
                     if idle {
-                        if menu_item(ui, job, l.t("start"), "F5") {
+                        if menu_item(ui, l, job, "start", "F5") {
                             action = Some(Action::Start);
                         }
                     } else {
                         self.run.playback(ui, l);
                     }
-                });
+                })
+                .response
+                .on_hover_text(l.tip("job"));
                 ui.menu_button(l.t("menu_tools"), |ui| {
-                    editor |= menu_item(ui, true, l.t("model_editor"), "");
+                    editor |= menu_item(ui, l, true, "model_editor", "");
                     ui.separator();
                     ui.menu_button("KiCad", |ui| {
                         for (key, needs_job, command) in [
@@ -198,90 +269,74 @@ impl App {
                             ("attach_sheet", true, Action::Attach),
                             ("refresh_circuit", true, Action::Import(true)),
                         ] {
-                            if menu_item(ui, idle && (!needs_job || job), l.t(key), "") {
+                            if menu_item(ui, l, idle && (!needs_job || job), key, "") {
                                 action = Some(command);
                             }
                         }
-                    });
-                });
+                    })
+                    .response
+                    .on_hover_text(l.tip("kicad"));
+                })
+                .response
+                .on_hover_text(l.tip("menu_tools"));
                 ui.menu_button(l.t("help"), |ui| {
-                    help |= menu_item(ui, true, l.t("help_title"), "F1");
-                    if menu_item(ui, idle, l.t("tour"), "") {
+                    help |= menu_item(ui, l, true, "help_title", "F1");
+                    if menu_item(ui, l, idle, "tour", "") {
                         action = Some(Action::Tour);
                     }
-                });
+                })
+                .response
+                .on_hover_text(l.tip("help"));
             });
         });
-        if work || has_workspace || self.page == Page::Gallery {
+        if work {
             TopBottomPanel::top("tools")
-                .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 5)))
+                .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 4)))
                 .show(ctx, |ui| {
-                    ui.spacing_mut().item_spacing.x = 5.;
-                    ui.spacing_mut().button_padding = vec2(7., 4.);
-                    let compact = ui.available_width() < 985.;
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled(
-                                idle,
-                                Button::new(
-                                    RichText::new("YACS").size(18.).strong().color(accent(ui)),
-                                )
-                                .frame(false),
-                            )
-                            .on_hover_text(l.t("home"))
-                            .clicked()
-                        {
-                            action = Some(Action::Home);
-                        }
-                        ui.separator();
-                        if !work {
-                            if has_workspace && ui.button(l.t("workspace")).clicked() {
-                                self.show_workspace();
-                            }
-                            return;
-                        }
+                    ui.spacing_mut().item_spacing.x = 6.;
+                    ui.spacing_mut().button_padding = vec2(8., 4.);
+                    ui.horizontal(|ui| {
                         if job {
                             if idle {
-                                simulation |= ui
-                                    .button(l.t(if compact {
-                                        "configure"
-                                    } else {
-                                        "simulation_settings"
-                                    }))
-                                    .on_hover_text(l.t("simulation_settings"))
-                                    .clicked();
                                 if ui
-                                    .button(l.t(if compact {
-                                        "check_short"
-                                    } else {
-                                        "validate_job"
-                                    }))
-                                    .on_hover_text(l.t("check_hint"))
-                                    .clicked()
-                                {
-                                    action = Some(Action::Check);
-                                }
-                                if ui
-                                    .add(primary(l.t(if compact {
-                                        "start_short"
-                                    } else {
-                                        "start"
-                                    })))
-                                    .on_hover_text(l.t("start_hint"))
+                                    .add(
+                                        primary(l.t("start"))
+                                            .shortcut_text(RichText::new("F5").color(INK)),
+                                    )
+                                    .on_hover_text(l.tip("start"))
                                     .clicked()
                                 {
                                     action = Some(Action::Start);
                                 }
+                                ui.separator();
+                                simulation |= self.duration_picker(ui, l);
                             } else {
                                 self.run.playback(ui, l);
                             }
                             ui.separator();
                         }
-                        if ui
-                            .selectable_label(channels_visible, l.t("channels"))
+                        let label = if job {
+                            format!("{} ({})", l.t("channels"), self.run.channel_count())
+                        } else {
+                            l.t("channels").to_owned()
+                        };
+                        if sidebar_button(ui, &label, channels_visible, self.desktop.reverse)
+                            .on_hover_text(channels_tip)
                             .clicked()
                         {
                             self.toggle_channels(ctx);
+                        }
+                        if idle && job {
+                            // Keep space for the four layout buttons when traces are visible.
+                            let caption = if can_split && ui.available_width() < 310. {
+                                RichText::new("⚙").size(19.)
+                            } else {
+                                RichText::new(format!("⚙  {}", l.t("settings")))
+                            };
+                            simulation |= ui
+                                .button(caption)
+                                .on_hover_text(l.tip("simulation_settings"))
+                                .clicked();
                         }
                         if can_split {
                             ui.separator();

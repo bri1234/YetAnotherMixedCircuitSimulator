@@ -93,6 +93,48 @@ pub fn primary(label: &str) -> Button<'_> {
         .fill(MINT)
         .min_size(vec2(82., 31.))
 }
+
+/// Mirror the panel icon when the user docks the channel list on the right.
+pub fn sidebar_button(ui: &mut Ui, label: &str, open: bool, right: bool) -> Response {
+    let mut job = text::LayoutJob::default();
+    job.append(
+        label,
+        24.,
+        TextFormat::simple(TextStyle::Button.resolve(ui.style()), C::PLACEHOLDER),
+    );
+    let response = ui.add(Button::new(job).selected(open).corner_radius(5.));
+    let center = response.rect.left_center() + vec2(ui.spacing().button_padding.x + 9., 0.);
+    let icon = Rect::from_center_size(center, vec2(18., 15.));
+    let color = if open {
+        accent(ui)
+    } else {
+        ui.style().interact(&response).text_color()
+    };
+    let stroke = Stroke::new(1.4_f32, color);
+    let p = ui.painter();
+    p.rect_stroke(icon, 2., stroke, StrokeKind::Inside);
+    let side = if right { 1. } else { -1. };
+    let divider = center.x + 3. * side;
+    p.vline(divider, icon.y_range().shrink(1.), stroke);
+    if open {
+        p.rect_filled(
+            Rect::from_center_size(center + vec2(5.5 * side, 0.), vec2(4., 13.)),
+            0.,
+            color,
+        );
+    }
+    let direction = if open { side } else { -side };
+    let arrow = center - vec2(3. * side, 0.);
+    p.line(
+        vec![
+            arrow + vec2(-1.5 * direction, -3.),
+            arrow + vec2(1.5 * direction, 0.),
+            arrow + vec2(-1.5 * direction, 3.),
+        ],
+        stroke,
+    );
+    response
+}
 pub fn panel(ctx: &Context) -> Frame {
     Frame::side_top_panel(&ctx.style()).inner_margin(Margin::same(12))
 }

@@ -37,7 +37,7 @@ impl Panes {
             layout: MODES
                 .iter()
                 .find(|(_, key)| v["layout"] == *key)
-                .map_or(Left, |m| m.0),
+                .map_or(Plots, |m| m.0),
             width: ratio("width"),
             height: ratio("height"),
         }
@@ -56,6 +56,7 @@ impl Panes {
         for (mode, key) in MODES {
             if ui
                 .selectable_value(&mut self.layout, mode, l.t(key))
+                .on_hover_text(l.tip(key))
                 .clicked()
             {
                 ui.close_menu();
@@ -73,9 +74,9 @@ impl Panes {
                 FontId::proportional(14.),
                 ui.visuals().text_color(),
             );
-            (mode, text, galley)
+            (mode, key, text, galley)
         });
-        let total: f32 = buttons.iter().map(|(_, _, g)| g.size().x + 46.).sum();
+        let total: f32 = buttons.iter().map(|(_, _, _, g)| g.size().x + 46.).sum();
         let labels = ui.available_width() >= total;
         let width = if labels {
             total
@@ -83,7 +84,7 @@ impl Panes {
             38. * buttons.len() as f32
         };
         ui.add_space((ui.available_width() - width).max(0.));
-        for (mode, text, galley) in buttons {
+        for (mode, key, text, galley) in buttons {
             let w = if labels { galley.size().x + 43. } else { 35. };
             let (r, response) = ui.allocate_exact_size(vec2(w, 28.), Sense::click());
             if response.clicked() {
@@ -149,7 +150,7 @@ impl Panes {
                     color,
                 );
             }
-            response.on_hover_text(text);
+            response.on_hover_text(l.tip(key));
         }
     }
 

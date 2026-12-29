@@ -93,13 +93,12 @@ impl Channels {
         self.groups.values().any(|g| g.contains(name))
     }
     pub fn select(&mut self, ui: &mut Ui, out: &mut Value, default: &Value, lang: Language) {
-        ui.heading(lang.t("channels"))
-            .on_hover_text(lang.t("channel_hint"));
         ui.add(
             TextEdit::singleline(&mut self.query)
                 .hint_text(lang.t("search"))
                 .desired_width(f32::INFINITY),
-        );
+        )
+        .on_hover_text(lang.t("channel_hint"));
         let query = self.query.trim().to_lowercase();
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -109,7 +108,11 @@ impl Channels {
             {
                 restore(out, default);
             }
-            if ui.button(lang.t("clear_channels")).clicked() {
+            if ui
+                .button(lang.t("clear_channels"))
+                .on_hover_text(lang.tip("clear_channels"))
+                .clicked()
+            {
                 out["analog"] = json!([]);
                 out["digital"] = json!([]);
             }

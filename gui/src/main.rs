@@ -34,6 +34,7 @@ enum Action {
     Home,
     Gallery,
     Tour,
+    TryCounter,
     Example(&'static str),
     Open,
     Job(PathBuf),
@@ -49,6 +50,7 @@ enum Action {
     Library(PathBuf),
     Check,
     Start,
+    StartWithoutTraces,
     Recommend,
     Drop(PathBuf),
 }
@@ -110,7 +112,7 @@ impl App {
         self.data = Data::default();
         self.view = View::default();
         self.select_channels = true;
-        self.hide_left = false;
+        self.hide_left = self.run.channel_count() > 0;
         self.console = None;
         self.message.clear();
         if self.step.is_some() {
@@ -134,7 +136,12 @@ impl App {
     fn action(&mut self, a: Action) {
         let critical = matches!(
             a,
-            Action::Save | Action::Start | Action::ImportFile(_, true) | Action::Import(true)
+            Action::Save
+                | Action::Start
+                | Action::StartWithoutTraces
+                | Action::TryCounter
+                | Action::ImportFile(_, true)
+                | Action::Import(true)
         );
         if let Err(e) = self.perform(a) {
             if critical {
@@ -161,10 +168,16 @@ impl App {
                 self.page = Page::Home;
                 self.help = false;
             }
+            TryCounter => {
+                if self.can_replace() {
+                    self.load_job(&home::example_path("counter"))?;
+                    self.step = None;
+                    self.perform(Start)?;
+                }
+            }
             Example(id) => {
                 if self.can_replace() {
                     self.load_job(&home::example_path(id))?;
-                    self.step = Some(2);
                 }
             }
             Open => {
@@ -308,11 +321,17 @@ impl App {
                 self.run.job()?;
                 if self.step == Some(2) {
                     self.set_step(3);
+                } else {
+                    self.message = "valid_job".into();
                 }
-                self.message = "valid_job".into();
             }
-            Start => {
+            Start if self.run.channel_count() == 0 => self.choose_channels(),
+            Start | StartWithoutTraces => {
                 self.run.launch(&self.results)?;
+                if self.desktop.panes.layout == panes::Layout::Sheet && self.run.channel_count() > 0
+                {
+                    self.desktop.panes.layout = panes::Layout::Plots;
+                }
                 if self.data.meta["status"] == "completed" {
                     self.previous = Some(self.data.dir.clone());
                 }

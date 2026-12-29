@@ -3,6 +3,12 @@ use crate::{Action, App, Page, design::*, home, i18n::Language, list, panes, tex
 use eframe::egui::*;
 
 impl App {
+    pub fn choose_channels(&mut self) {
+        self.hide_left = false;
+        self.select_channels = true;
+        self.run.channels.properties = false;
+    }
+
     pub fn set_step(&mut self, n: u8) {
         self.step = Some(n);
         if self.message == "valid_job" {
@@ -10,11 +16,7 @@ impl App {
         }
         match n {
             1 => self.page = Page::Home,
-            3 => {
-                self.select_channels = true;
-                self.hide_left = false;
-            }
-            4 => self.simulation_settings(),
+            3 => self.choose_channels(),
             6 => {
                 self.hide_left = false;
                 self.select_channels = false;
@@ -26,87 +28,66 @@ impl App {
     pub fn guide(&mut self, ctx: &Context, l: Language) {
         let n = self.step.unwrap();
         TopBottomPanel::top("guide")
-            .frame(panel(ctx).fill(ctx.style().visuals.faint_bg_color))
+            .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 4)))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.colored_label(
-                        accent(ui),
-                        RichText::new(format!("{}  {n} / 6", l.t("step"))).strong(),
-                    );
-                    ui.add(
-                        ProgressBar::new(n as f32 / 6.)
-                            .desired_width(90.)
-                            .desired_height(5.)
-                            .fill(accent(ui)),
-                    );
-                    ui.strong(l.t(&format!("step{n}")));
+                    ui.colored_label(accent(ui), format!("{n}/6"));
                     let busy = self.run.worker.is_some();
                     if n > 1
                         && !busy
                         && (n < 6 || !self.run.spec.is_null())
-                        && ui.button(l.t("back")).clicked()
+                        && ui
+                            .button(l.t("back"))
+                            .on_hover_text(l.tip("back"))
+                            .clicked()
                     {
                         self.set_step(n - 1);
                     }
-                    if busy {
-                        ui.spinner();
-                        ui.label(l.t("running"));
-                    } else {
+                    if !busy {
                         match n {
-                            1 => {
-                                if ui.add(primary(l.t("try_counter"))).clicked() {
-                                    self.action(Action::Example("counter"));
-                                }
+                            1 if ui
+                                .add(primary(l.t("try_counter")))
+                                .on_hover_text(l.tip("try_counter"))
+                                .clicked() =>
+                            {
+                                self.action(Action::Example("counter"));
                             }
-                            2 => {
-                                if ui.add(primary(l.t("validate_job"))).clicked() {
-                                    self.action(Action::Check);
-                                }
+                            2 if ui
+                                .button(l.t("validate_job"))
+                                .on_hover_text(l.tip("validate_job"))
+                                .clicked() =>
+                            {
+                                self.action(Action::Check)
                             }
-                            3 => {
-                                if ui.button(l.t("recommended")).clicked() {
-                                    self.action(Action::Recommend);
-                                }
-                                if ui.add(primary(l.t("next"))).clicked() {
-                                    self.set_step(4);
-                                }
+                            3 | 4
+                                if ui
+                                    .button(l.t("next"))
+                                    .on_hover_text(l.tip("next"))
+                                    .clicked() =>
+                            {
+                                self.set_step(n + 1)
                             }
-                            4 => {
-                                if ui.button(l.t("simulation_settings")).clicked() {
-                                    self.simulation_settings();
-                                }
-                                if ui.add(primary(l.t("next"))).clicked() {
-                                    self.set_step(5);
-                                }
-                            }
-                            5 => {
-                                if ui.add(primary(l.t("start"))).clicked() {
-                                    self.action(Action::Start);
-                                }
-                            }
-                            _ => {
-                                if ui.add(primary(l.t("finish"))).clicked() {
-                                    self.step = None;
-                                }
-                            }
+                            _ => {}
                         }
                     }
-                    if n < 6 && ui.button(l.t("skip")).clicked() {
+                    if ui
+                        .button(l.t(if n == 6 { "finish" } else { "skip" }))
+                        .on_hover_text(l.tip("skip"))
+                        .clicked()
+                    {
                         self.step = None;
                     }
+                    let key = format!("tip{n}");
+                    ui.label(l.t(if busy { "during_run" } else { &key }));
                 });
-                let key = format!("tip{n}");
-                ui.label(l.t(if self.run.worker.is_some() {
-                    "during_run"
-                } else {
-                    &key
-                }));
             });
     }
     pub fn help_contents(&mut self, ui: &mut Ui, l: Language) {
         ui.heading(l.t("help_title"));
         if ui
             .add_enabled(self.run.worker.is_none(), primary(l.t("tour")))
+            .on_hover_text(l.tip("tour"))
+            .on_disabled_hover_text(l.tip("tour"))
             .clicked()
         {
             self.action(Action::Tour);
@@ -145,7 +126,7 @@ impl App {
                             channels.properties && channels.selected.as_ref() == Some(id),
                             format!("{id}   {kind}"),
                         )
-                        .on_hover_text(l.t("properties"))
+                        .on_hover_text(l.tip("properties"))
                         .clicked()
                     {
                         channels.selected = Some(id.clone());
@@ -158,6 +139,7 @@ impl App {
                     for file in &self.run.channels.libraries {
                         if ui
                             .link(file.file_name().unwrap_or_default().to_string_lossy())
+                            .on_hover_text(l.tip("open_library"))
                             .clicked()
                             && let Err(e) = self.editor.open_file(file, l)
                         {
@@ -215,7 +197,10 @@ impl App {
             return;
         };
         if let Some(drawing) = &mut self.run.drawing
-            && ui.button(l.t("locate")).clicked()
+            && ui
+                .button(l.t("locate"))
+                .on_hover_text(l.tip("locate"))
+                .clicked()
         {
             if self.desktop.panes.layout == panes::Layout::Plots {
                 self.desktop.panes.layout = panes::Layout::Left;
@@ -271,6 +256,8 @@ impl App {
                             self.run.worker.is_none(),
                             Button::new(l.t("refresh_circuit")),
                         )
+                        .on_hover_text(l.tip("refresh_circuit"))
+                        .on_disabled_hover_text(l.tip("refresh_circuit"))
                         .clicked()
                     {
                         self.action(Action::ImportFile(source, true))
@@ -297,6 +284,23 @@ impl App {
                     panel(ctx)
                 })
                 .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading(l.t("channels"))
+                            .on_hover_text(l.t(if self.select_channels {
+                                "next_run_hint"
+                            } else {
+                                "traces_hint"
+                            }));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui
+                                .small_button("×")
+                                .on_hover_text(l.tip("hide_channels"))
+                                .clicked()
+                            {
+                                self.hide_left = true;
+                            }
+                        });
+                    });
                     ScrollArea::vertical()
                         .id_salt("left_scroll")
                         .show(ui, |ui| self.channels_panel(ui, l));
@@ -423,16 +427,10 @@ impl App {
                         }
                     });
                 }
-                if ["analog", "digital"]
-                    .iter()
-                    .all(|k| list(&self.run.spec["output"][*k]).next().is_none())
-                {
-                    ui.colored_label(warning(ui), l.t("no_selected"));
-                }
             });
             ui.add_space(8.);
             ui.label(l.t("channel_hint"));
-            ui.weak(l.t("start_hint"));
+            ui.weak(l.tip("start"));
         });
     }
 }

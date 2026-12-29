@@ -11,11 +11,11 @@ YetAnotherCircuitSim simulates analog and digital circuits over time. The first 
 
 If the application is missing, Cargo builds it on first launch. This requires a Rust toolchain with Cargo and a native linker. Subsequent launches use the existing executable.
 
-1. Choose **Start guided tour → Open TTL counter**. You can exit the six-step tour at any time and restart it under **Help**.
-2. Click **Validate simulation**. Keep the recommended signals and stop time for now. Click **Next**, confirm the simulation settings with **OK**, then select **Next → ▶ Run simulation**.
+1. Click **▶ Try example – TTL counter with LED** on the home screen. YACS checks the circuit, simulates 1 µs and displays the traces.
+2. Click **Channels (9)** to see the readings. To change the selection, choose **Next run**. Adjust **Duration** if needed, then click **▶ Run** or press **F5**.
 3. Select cursor **A** or **B** and click the plot. The channel list shows both readings. Scroll to zoom or drag with the right mouse button to pan. Click **Reset time axis** (**Fit** in a narrow pane) to show the full duration and return the cursors to 25% and 75%.
 
-Click **YACS** in the top left to return home. Under **Edit → Application settings…**, choose a language and theme, move the channel panel to the right or reopen the last simulation at startup. By default, the language and theme follow the system settings.
+Choose **View → Home** to return home. **Help → Start guided tour** walks you through the six steps. Under **Edit → Application settings…**, choose a language and theme, move the channel panel to the right or reopen the last simulation at startup. By default, the language and theme follow the system settings.
 
 **Apply** activates your changes and keeps the dialog open. **OK** applies changes and closes the dialog. **Cancel** or **Esc** discards any changes you haven’t applied yet. Use **View → Channels** to show or hide the sidebar in the workspace.
 
@@ -35,9 +35,9 @@ YACS requires these extensions for its inputs. When renaming older files, update
 ## Run your own simulation
 
 1. Choose **Open simulation…** and select a `.yacs_sim` file, or drag it into the window. **Explore examples** opens a gallery of eight ready-to-run circuits.
-2. In **Channels**, search by signal or component name and select the channels to record. **Reset selection** restores the selection saved in the simulation. After a run, the sidebar separates **Readings** and **Next run**.
-3. Under **Simulation → Simulation settings…**, choose a stop time and unit. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
-4. Choose **Save simulation as…** to create a separate `.yacs_sim` file. Click **▶ Run simulation** to run it. Use **Pause**, **Resume**, or **Cancel simulation** to control the simulation.
+2. Click **Channels** to open the sidebar and **×** to close it. Search by signal or component name and select the channels to record. **Reset selection** restores the selection saved in the simulation. After a run, the sidebar separates **Readings** and **Next run**.
+3. Select a **Duration** in the toolbar. **Custom duration…** or **⚙ Settings** (**⚙** in narrow windows) opens the simulation settings for other values, units, solver options and output folders. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
+4. Click **▶ Run**. YACS validates the simulation automatically. Choose **Simulation → Validate simulation** to check without running. **Save simulation as…** creates a separate `.yacs_sim` file. Use **Pause**, **Resume**, or **Cancel simulation** to control the simulation.
 
 ### Workspace and waveforms
 
@@ -47,7 +47,7 @@ Before a run, the schematic fills the workspace. Once readings are available, us
 - **Schematic above** gives the plots the full width.
 - **Plots only** and **Schematic only** each use the entire central area.
 
-Drag the divider to resize the panes. Double-click it to restore the default split, which gives the plots about two thirds of the space. YACS remembers the view and both split positions. On narrow screens, hover over the icons for their labels.
+Drag the divider to resize the panes. Double-click it to restore the default split, which gives the plots about two thirds of the space. The default result view is **Plots only**. YACS remembers both split positions. Starting a new run with channels selected switches **Schematic only** back to **Plots only**. On narrow screens, hover over the icons for their labels.
 
 Right-click a component or select it in the component list to open its read-only **Properties**. Use **Show on schematic** to locate it. Toggle the channels and properties panels in **View**. On narrow screens the panels share space and appear one at a time.
 
@@ -93,7 +93,7 @@ The truth table supports combinational expressions and tables with up to eight s
 
 1. Choose **Import circuit…** and select an LTspice schematic (`.asc`), or drag it into the window.
 2. Select an empty project folder. YACS retains component positions, wires and net labels and draws the parts with its own symbols. No LTspice installation is required.
-3. Click a wire for voltage or a part or terminal for current, then click **▶ Run simulation**.
+3. Click a wire for voltage or a part or terminal for current, then click **▶ Run**.
 
 The [voltage divider](examples/ltspice/divider.asc) should produce 2.5 V at the output. In the [LED switch](examples/ltspice/led.asc), click D1 to trace the pulsed LED current.
 
@@ -103,7 +103,7 @@ Open **Model mapping** to review simplified YACS semiconductor models. LTspice p
 
 1. Choose **Import circuit…** on the home screen or drag a `.cir`, `.sp`, `.spice` or `.net` file into the window. You can also use **File → Import SPICE/LTspice…**.
 2. Select an empty project folder. YACS creates a standalone simulation and draws the schematic automatically. The source file stays unchanged.
-3. Adjust the probes on the schematic if needed and click **▶ Run simulation**. Try the [RC example](examples/spice/rc.cir). The output should reach about 3.16 V after 1 ms.
+3. Adjust the probes on the schematic if needed and click **▶ Run**. Try the [RC example](examples/spice/rc.cir). The output should reach about 3.16 V after 1 ms.
 
 The importer supports transient simulations with resistors, capacitors and independent voltage and current sources (DC, PULSE, PWL, SIN). It approximates simple diode, NPN and NMOS models with static YACS models. Unsupported features such as inductors, subcircuits and external libraries produce a line-numbered error. See the [SPICE syntax guide](INPUT_FORMAT.md#7-spice-import) (in German).
 
@@ -112,7 +112,7 @@ The importer supports transient simulations with resistors, capacitors and indep
 1. Choose **Import circuit…** and select a schematic (`.kicad_sch`) or an exported XML netlist.
 2. Select an empty project folder. The application creates a simulation there and opens it.
 3. Click a **wire** for voltage relative to ground or a **resistor** for current. For devices with multiple terminals, click the desired pin. The arrow shows the positive current direction. Click again to remove a probe. Imported net voltages are selected initially. Choose **Deselect all** to start with an empty selection.
-4. Validate the simulation and click **▶ Run simulation**. Choose **Schematic left** or **Schematic above**. In compact mode, open the schematic menu for probes and playback controls. Move the active time cursor or choose **Play readings** to follow the readings on the schematic.
+4. Click **▶ Run**. Choose **Schematic left** or **Schematic above**. In compact mode, open the schematic menu for probes and playback controls. Move the active time cursor or choose **Play readings** to follow the readings on the schematic.
 
 Try the [KiCad voltage divider](examples/kicad/divider.kicad_sch). Click R1 and start the simulation. The output should read 2.5 V and the current through R1 should read 2.5 mA.
 
