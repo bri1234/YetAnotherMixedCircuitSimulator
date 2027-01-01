@@ -2,7 +2,7 @@
 use super::{
     Mode, Signals,
     geometry::*,
-    model::{Sheet, distance},
+    model::{Part, Sheet, distance},
 };
 use eframe::egui::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,6 +183,32 @@ pub(super) fn pick(
     hit
 }
 
+/// Anchor polarity to the actual terminals, including rotated and mirrored symbols.
+pub(super) fn polarity(p: &Painter, map: &Map, part: &Part) {
+    let center = map.rect(part.bounds).center();
+    for pin in &part.pins {
+        let positive = pin
+            .current
+            .as_deref()
+            .is_some_and(|s| s.ends_with(".p)") || s.ends_with(".A)"));
+        let (sign, color) = if positive {
+            ("+", Color32::from_rgb(181, 47, 45))
+        } else {
+            ("−", Color32::from_rgb(22, 87, 162))
+        };
+        let offset = map.at(pin.start) - center;
+        let pos = center + offset.normalized() * offset.length().max(13.);
+        p.circle(pos, 10., color, Stroke::new(1.5_f32, Color32::WHITE));
+        p.text(
+            pos,
+            Align2::CENTER_CENTER,
+            sign,
+            FontId::monospace(17.),
+            Color32::WHITE,
+        );
+    }
+}
+
 /// A label is offset from the measured point so the underlying drawing stays visible.
 struct Marker {
     at: Pos2,
@@ -213,6 +239,15 @@ fn markers(sheet: &Sheet, map: &Map, signals: &Signals<'_>, area: Rect) -> Vec<M
             let at = map.at(w.ends[0].lerp(w.ends[1], 0.5));
             add(at, &format!("V({n})"), None);
             add(at, n, None);
+        }
+    }
+    for part in &sheet.parts {
+        if part.pins.len() == 2 {
+            add(
+                map.rect(part.bounds).center(),
+                &format!("U({})", part.name),
+                None,
+            );
         }
     }
     for pin in sheet.parts.iter().flat_map(|part| &part.pins) {

@@ -110,7 +110,7 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 
 Das optionale Feld `recording` auf oberster Ebene steuert die Aufzeichnung in der Desktopanwendung. Bei `"recording": "all"` oder fehlendem Feld ergänzt die Anwendung alle verfügbaren Messkanäle in einer Kopie von `output`. Bei `"recording": "selected"` zeichnet sie genau die Signale in `output.analog` und `output.digital` auf. Die CLI verwendet immer die Kanäle aus `output`.
 
-Beim Speichern und im Laufordner enthält `visible` die Startansicht, zum Beispiel `"visible": {"analog": ["V(out)"], "digital": []}`. Beide Listen dürfen leer sein und enthalten nur Namen aus der jeweiligen Ausgabeliste. Ohne `visible` zeigt die Oberfläche anfangs die in der Datei unter `output` aufgeführten Signale.
+Beim Speichern und im Laufordner enthält `visible` die Startansicht, zum Beispiel `"visible": {"analog": ["V(out)"], "digital": []}`. Beide Listen dürfen leer sein. Sie enthalten Namen aus der jeweiligen Ausgabeliste. In `visible.analog` sind zusätzlich Bauteilspannungen wie `U(R1)` oder `U(D1)` möglich. Dafür müssen beide Knotenspannungen in `output.analog` vorhanden sein, ausgenommen Masse (0 V). Die Oberfläche berechnet die Spannung als p minus n oder A minus K. Dabei entsteht keine zusätzliche CSV-Spalte. Ohne `visible` zeigt die Oberfläche anfangs die in der Datei unter `output` aufgeführten Signale.
 
 Die CLI akzeptiert folgende Aufrufe.
 

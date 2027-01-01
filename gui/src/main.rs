@@ -320,7 +320,8 @@ impl App {
                         let _ = self.run.load(&dir.join(path));
                     }
                     if !self.run.spec.is_null() {
-                        self.data.apply_visibility(&self.run.visible);
+                        self.data
+                            .apply_visibility(&self.run.visible, &self.run.channels);
                     }
                     self.run.visible = self.data.selection();
                     self.hide_left = false;
@@ -329,7 +330,8 @@ impl App {
             }
             Reload => {
                 self.open(&self.data.dir.clone());
-                self.data.apply_visibility(&self.run.visible);
+                self.data
+                    .apply_visibility(&self.run.visible, &self.run.channels);
             }
             Library(file) => self.editor.open_file(&file, l)?,
             Check => {

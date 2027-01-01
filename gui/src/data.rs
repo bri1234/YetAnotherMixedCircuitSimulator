@@ -1,4 +1,5 @@
 //! Incremental reader for versioned result directories.
+use crate::channels::Channels;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
@@ -16,6 +17,7 @@ pub struct Curve {
     pub points: Vec<[f64; 2]>,
     pub visible: bool,
     pub difference: Option<(usize, usize)>,
+    terminals: Option<[Option<usize>; 2]>,
 }
 impl Curve {
     /// Look up the measured value or interpolate between adjacent distinct samples.
@@ -163,7 +165,13 @@ impl Data {
         Ok(data)
     }
     /// Apply a view once, leaving the sample buffers and time axis untouched.
-    pub fn apply_visibility(&mut self, visible: &Value) {
+    pub fn apply_visibility(&mut self, visible: &Value, channels: &Channels) {
+        for name in list(&visible["analog"])
+            .map(text)
+            .filter(|n| n.starts_with("U("))
+        {
+            self.component_voltage(name, channels);
+        }
         let names = |kind: &str| {
             list(&visible[kind])
                 .map(text)
@@ -207,6 +215,32 @@ impl Data {
     pub fn last(&self) -> f64 {
         self.meta["last_time_s"].as_f64().unwrap_or(0.)
     }
+    /// Resolve voltage columns once per requested component, even when both are hidden.
+    pub fn component_voltage(&mut self, name: &str, channels: &Channels) {
+        if self.analog.iter().any(|c| c.name == name) {
+            return;
+        }
+        let Some(sources) = channels.voltages.get(name) else {
+            return;
+        };
+        let mut terminals = [None; 2];
+        for (index, source) in terminals.iter_mut().zip(sources) {
+            if let Some(node) = source {
+                *index = self.analog.iter().position(|c| c.name == *node);
+                if index.is_none() {
+                    return;
+                }
+            }
+        }
+        self.analog.push(Curve {
+            name: name.into(),
+            unit: "V".into(),
+            terminals: Some(terminals),
+            ..Default::default()
+        });
+        self.derive();
+    }
+
     /// Add a difference trace without modifying the underlying files.
     pub fn difference(&mut self, a: usize, b: usize) {
         if a == b
@@ -230,13 +264,17 @@ impl Data {
         for i in 0..self.analog.len() {
             let (src, dst) = self.analog.split_at_mut(i);
             let d = &mut dst[0];
-            if let Some((a, b)) = d.difference {
-                let from = d.points.len();
+            let sources = d
+                .terminals
+                .or_else(|| d.difference.map(|(a, b)| [Some(a), Some(b)]));
+            if let Some([a, b]) = sources {
+                let Some(reference) = a.or(b) else { continue };
+                // All recorded columns use the same time grid. Ground contributes zero.
+                let times = &src[reference].points;
+                let value =
+                    |source: Option<usize>, i: usize| source.map_or(0., |j| src[j].points[i][1]);
                 d.points.extend(
-                    src[a].points[from..]
-                        .iter()
-                        .zip(&src[b].points[from..])
-                        .map(|(x, y)| [x[0], x[1] - y[1]]),
+                    (d.points.len()..times.len()).map(|i| [times[i][0], value(a, i) - value(b, i)]),
                 );
             }
         }

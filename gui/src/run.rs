@@ -176,7 +176,7 @@ impl Run {
         if let Some(drawing) = &self.drawing {
             drawing.sync(&mut spec);
         }
-        channels::restrict_view(&mut spec);
+        channels::restrict_view(&mut spec, &self.channels);
         let job = Job::from_spec(self.file.clone(), spec)?;
         yacs::check(&job)?;
         Ok(job)
@@ -313,7 +313,7 @@ impl SimulationSettings {
             ensure!(self.count() > 0, "record_empty");
             candidate["recording"] = json!("selected");
             candidate["output"] = self.signals.clone();
-            channels::restrict_view(&mut candidate);
+            channels::restrict_view(&mut candidate, &run.channels);
         } else if candidate["recording"] == "selected" {
             candidate["recording"] = json!("all");
             // Restore the file's order so returning to all signals keeps trace colours stable.
@@ -599,7 +599,7 @@ impl App {
             self.data.refresh()
         } else if w.dir.join("metadata.json").is_file() {
             Data::open(&w.dir).map(|mut d| {
-                d.apply_visibility(&self.run.visible);
+                d.apply_visibility(&self.run.visible, &self.run.channels);
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);

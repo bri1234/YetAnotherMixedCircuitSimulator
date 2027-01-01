@@ -111,6 +111,7 @@ impl App {
         ui.label(l.t("spice_hint"));
         ui.label(l.t("probe_hint"));
         ui.label(l.t("probe_diff"));
+        ui.label(l.t("component_voltage"));
         ui.label(l.t("drop_hint"));
     }
 
@@ -174,7 +175,8 @@ impl App {
         if self.data.meta.is_null() {
             self.run.restrict_visibility();
         } else {
-            self.data.apply_visibility(&self.run.visible);
+            self.data
+                .apply_visibility(&self.run.visible, &self.run.channels);
             self.run.visible = self.data.selection();
             self.reveal_plots();
         }

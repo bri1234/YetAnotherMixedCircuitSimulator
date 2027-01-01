@@ -17,6 +17,7 @@ use yacs::{
 pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
     pub parts: BTreeMap<String, Value>,
+    pub voltages: BTreeMap<String, [Option<String>; 2]>,
     model_sources: BTreeMap<String, ModelSource>,
     pub selected: Option<String>,
     pub properties: bool,
@@ -54,7 +55,7 @@ pub enum Selection {
 }
 
 pub fn domain(name: &str) -> &'static str {
-    if name.starts_with("V(") || name.starts_with("I(") {
+    if name.starts_with("V(") || name.starts_with("U(") || name.starts_with("I(") {
         "analog"
     } else {
         "digital"
@@ -109,6 +110,16 @@ impl Channels {
             }
             choices.parts.insert(id.into(), part.clone());
         }
+        // Display-only probes must never become solver output columns.
+        choices.voltages = job.component_voltages();
+        choices.voltages.retain(|_, sources| {
+            sources.iter().flatten().all(|n| {
+                choices
+                    .groups
+                    .get("voltages")
+                    .is_some_and(|g| g.contains(n))
+            })
+        });
         choices.model_sources = job.model_sources;
         choices.recording = recording(&job.spec);
         Ok(choices)
@@ -191,7 +202,7 @@ impl Channels {
     }
     /// Only expose channels that were resolved by the solver.
     pub fn contains(&self, name: &str) -> bool {
-        self.groups.values().any(|g| g.contains(name))
+        self.voltages.contains_key(name) || self.groups.values().any(|g| g.contains(name))
     }
     /// Keep the file's order for existing channels, then append every other probe once.
     pub fn record_all(&self, out: &mut Value) {
@@ -215,7 +226,14 @@ impl Channels {
     pub fn records(&self, name: &str) -> bool {
         self.recording
             .as_ref()
-            .is_none_or(|names| names.contains(name))
+            .is_none_or(|names| self.available(name, names))
+    }
+
+    fn available(&self, name: &str, recorded: &BTreeSet<String>) -> bool {
+        self.voltages.get(name).map_or_else(
+            || recorded.contains(name),
+            |sources| sources.iter().flatten().all(|n| recorded.contains(n)),
+        )
     }
 
     pub fn controls(&mut self, ui: &mut Ui, lang: Language) -> Option<Selection> {
@@ -256,12 +274,17 @@ impl Channels {
         collapsed: &mut BTreeSet<String>,
     ) {
         let checked = names(out);
-        let rows = self.groups.values().flatten().map(|name| Row {
-            name,
-            active: checked.contains(name),
-            available: self.records(name),
-            source: (),
-        });
+        let rows = self
+            .groups
+            .values()
+            .flatten()
+            .chain(checked.iter().filter(|n| self.voltages.contains_key(*n)))
+            .map(|name| Row {
+                name,
+                active: checked.contains(name),
+                available: self.records(name),
+                source: (),
+            });
         grouped(ui, lang, &self.filter(), collapsed, rows, |ui, row| {
             let response = ui
                 .add_enabled(row.available, Checkbox::new(&mut row.active, row.name))
@@ -340,7 +363,7 @@ pub fn grouped<'a, T>(
         ("digital_channels", Vec::new()),
     ];
     for row in rows {
-        let group = if row.name.starts_with("V(") {
+        let group = if row.name.starts_with("V(") || row.name.starts_with("U(") {
             0
         } else if row.name.starts_with("I(") {
             1
@@ -428,11 +451,11 @@ fn recording(spec: &Value) -> Option<BTreeSet<String>> {
 }
 
 /// A saved view may only refer to signals in that run's output.
-pub fn restrict_view(spec: &mut Value) {
+pub fn restrict_view(spec: &mut Value, channels: &Channels) {
     if let Some(recorded) = recording(spec) {
         for kind in ["analog", "digital"] {
             if let Some(items) = spec.get_mut("visible").and_then(|v| v[kind].as_array_mut()) {
-                items.retain(|v| recorded.contains(text(v)));
+                items.retain(|v| channels.available(text(v), &recorded));
             }
         }
         if let Some(pairs) = spec
@@ -546,7 +569,7 @@ mod tests {
             "visible":{"analog":["V(a)", "V(b)"], "digital":["q"]},
             "voltage_differences":[["V(a)", "V(b)"], ["V(c)", "V(a)"]]
         });
-        restrict_view(&mut spec);
+        restrict_view(&mut spec, &Channels::default());
         assert_eq!(spec["visible"], json!({"analog":["V(a)"], "digital":[]}));
         assert_eq!(spec["voltage_differences"], json!([["V(c)", "V(a)"]]));
     }

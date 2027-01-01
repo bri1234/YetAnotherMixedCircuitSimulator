@@ -457,7 +457,7 @@ fn post_run_probes_use_recorded_signals() {
     let job = run.job().unwrap();
     yacs::run(&job, dir.path(), &AtomicBool::new(false)).unwrap();
     let mut data = Data::open(dir.path()).unwrap();
-    data.apply_visibility(&run.visible);
+    data.apply_visibility(&run.visible, &run.channels);
     let viewer = run.drawing.as_mut().unwrap();
     for name in ["V(v5)", "I(C1.p)", "U1A.A"] {
         let hit = || Hit::Signal(name.to_owned());
@@ -755,6 +755,136 @@ fn compact_toolbar_menu_and_escape_share_the_same_tool() {
     assert!(ctx.fonts(|fonts| fonts.has_glyph(&FontId::proportional(15.), '↖')));
     assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Select);
     assert_eq!(app.run.visible, visible);
+}
+
+#[test]
+fn component_voltage_shortcuts_work_before_and_after_a_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::App::default();
+    app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
+        .unwrap();
+    app.reset_channels(crate::channels::Selection::Clear);
+    app.run.channels.inspect("R1".into());
+    app.desktop.panes.layout = crate::panes::Layout::Sheet;
+    let ctx = Context::default();
+    let frame = |app: &mut crate::App, modifiers, events| {
+        ctx.run(
+            RawInput {
+                events,
+                modifiers,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 800.))),
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        )
+    };
+    let click = |app: &mut crate::App, button, modifiers| {
+        frame(app, Modifiers::NONE, vec![]);
+        let output = frame(app, Modifiers::NONE, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.stroke.color == Color32::from_rgb(0, 137, 166) => {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let hover = frame(app, modifiers, vec![Event::PointerMoved(pos)]);
+        if modifiers.shift {
+            for sign in ["+", "−"] {
+                assert!(hover.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t)
+                    if t.galley.text() == sign && t.visual_bounding_rect().center().distance(pos) < 160.)));
+            }
+        }
+        for pressed in [true, false] {
+            frame(
+                app,
+                modifiers,
+                vec![Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                }],
+            );
+        }
+    };
+    click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(app.run.visible["analog"], json!(["U(R1)"]));
+    let path = dir.path().join("saved.yacs_sim");
+    app.run.save_as(&path).unwrap();
+    app.load_job(&path).unwrap();
+    let job = app.run.job().unwrap();
+    assert_eq!(job.spec["visible"]["analog"], json!(["U(R1)"]));
+    assert!(!job.analog.contains(&"U(R1)".to_owned()));
+    let results = dir.path().join("results");
+    yacs::run(&job, &results, &AtomicBool::new(false)).unwrap();
+    app.perform(crate::Action::ResultDir(results)).unwrap();
+    app.run.channels.inspect("R1".into());
+    assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
+    let curve = app.data.analog.iter().find(|c| c.visible).unwrap();
+    assert_eq!(curve.unit, "V");
+    assert!(!curve.points.is_empty());
+    assert!(curve.points.iter().all(|p| (p[1] - 2.5).abs() < 1e-10));
+    let count = app.data.analog.len();
+    click(&mut app, PointerButton::Middle, Modifiers::NONE);
+    assert_eq!(app.data.selection()["analog"], json!([]));
+    click(&mut app, PointerButton::Middle, Modifiers::NONE);
+    assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
+    assert_eq!(app.data.analog.len(), count);
+    click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(app.data.selection()["analog"], json!([]));
+    click(&mut app, PointerButton::Primary, Modifiers::NONE);
+    assert_eq!(app.data.selection()["analog"], json!(["I(R1.p)"]));
+
+    // The published divider result contains V(out), but not V(in).
+    app.perform(crate::Action::ResultDir(
+        "../examples/divider/results".into(),
+    ))
+    .unwrap();
+    let before = app.data.selection();
+    app.run.channels.inspect("R1".into());
+    click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
+    assert_eq!(app.data.selection(), before);
+    assert_eq!(app.run.visible, before);
+    assert!(app.run.drawing.as_ref().unwrap().hover.contains("U(R1)"));
+    app.run.channels.inspect("R2".into());
+    click(&mut app, PointerButton::Middle, Modifiers::NONE);
+    let r2 = app.data.analog.iter().find(|c| c.name == "U(R2)").unwrap();
+    assert!(r2.visible && (r2.points[0][1] - 2.5).abs() < 1e-10);
+    assert!(
+        app.data
+            .analog
+            .iter()
+            .find(|c| c.name == "V(out)")
+            .unwrap()
+            .visible
+    );
+}
+
+#[test]
+fn component_voltages_use_pin_polarity_and_require_only_non_ground_nodes() {
+    let mut job = Job::load(Path::new("../examples/diode-rc/simulation.yacs_sim")).unwrap();
+    job.circuit["components"][1]["pins"] = json!({"p":"0","n":"out"});
+    let channels = Channels::discover(job).unwrap();
+    let mut data = Data::open(Path::new("../examples/divider/results")).unwrap();
+    let visible = json!({"analog":["U(R1)", "U(D1)","U(C1)"],"digital":[]});
+    data.apply_visibility(&visible, &channels);
+    for (name, expected) in [("U(R1)", -2.5), ("U(D1)", 2.5), ("U(C1)", 2.5)] {
+        let c = data.analog.iter().find(|c| c.name == name).unwrap();
+        assert!(c.visible && (c.points[0][1] - expected).abs() < 1e-10);
+    }
+    let mut selected = json!({"recording":"selected", "output":{"analog":["V(out)"],"digital":[]}, "visible":visible});
+    crate::channels::restrict_view(&mut selected, &channels);
+    assert_eq!(selected["visible"], visible);
+    selected["output"]["analog"] = json!(["I(D1.A)"]);
+    crate::channels::restrict_view(&mut selected, &channels);
+    assert_eq!(selected["visible"]["analog"], json!([]));
+    let mut job = Job::load(Path::new("../examples/divider/simulation.yacs_sim")).unwrap();
+    job.spec["visible"] = json!({"analog":["U(R1)"],"digital":[]});
+    assert!(Job::from_spec(job.file, job.spec).is_err());
 }
 
 #[test]

@@ -300,6 +300,31 @@ impl Job {
         }
         Ok(nets)
     }
+    /// Optional display traces U(id) use electrical polarity, independent of symbol rotation.
+    /// A grounded terminal has no recorded channel and contributes exactly zero.
+    pub fn component_voltages(&self) -> std::collections::BTreeMap<String, [Option<String>; 2]> {
+        let ground = text(&self.circuit["ground"]);
+        list(&self.circuit["components"])
+            .filter_map(|part| {
+                let pins = part["pins"].as_object()?;
+                if pins.len() != 2 {
+                    return None;
+                }
+                let [plus, minus] = if pins.contains_key("p") {
+                    ["p", "n"]
+                } else {
+                    ["A", "K"]
+                };
+                let nets = [pins.get(plus)?.as_str()?, pins.get(minus)?.as_str()?];
+                if nets == [ground, ground] {
+                    return None;
+                }
+                let sources = nets.map(|net| (net != ground).then(|| format!("V({net})")));
+                Some((format!("U({})", text(&part["id"])), sources))
+            })
+            .collect()
+    }
+
     /// Check connectivity references independently of solver capabilities.
     fn check(&self) -> Result<()> {
         let mut ids = BTreeSet::new();
@@ -344,8 +369,17 @@ impl Job {
         }
         for (kind, recorded) in [("analog", &self.analog), ("digital", &self.digital)] {
             let names: BTreeSet<_> = recorded.iter().map(String::as_str).collect();
+            let voltages = std::cell::LazyCell::new(|| self.component_voltages());
             for signal in list(&self.spec["visible"][kind]).map(text) {
-                ensure!(names.contains(signal), "visible.{kind}: unknown {signal}");
+                let derived = kind == "analog"
+                    && signal.starts_with("U(")
+                    && voltages.get(signal).is_some_and(|sources| {
+                        sources.iter().flatten().all(|n| names.contains(n.as_str()))
+                    });
+                ensure!(
+                    names.contains(signal) || derived,
+                    "visible.{kind}: unknown {signal}"
+                );
             }
         }
         for pair in list(&self.spec["voltage_differences"]) {

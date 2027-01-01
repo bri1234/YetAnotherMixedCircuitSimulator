@@ -49,6 +49,12 @@ impl Signals<'_> {
         if self.data.meta.is_null() {
             return self.channels.records(name);
         }
+        if let Some(nodes) = self.channels.voltages.get(name) {
+            return nodes
+                .iter()
+                .flatten()
+                .all(|n| self.data.analog.iter().any(|c| &c.name == n));
+        }
         self.data.analog.iter().any(|c| c.name == name)
             || self.data.digital.iter().any(|c| c.name == name)
     }
@@ -123,6 +129,7 @@ pub struct Viewer {
     menu_part: Option<String>,
     pub part_action: Option<PartAction>,
     mode: Mode,
+    shift_click: bool,
     first: Option<String>,
     differences: Vec<[String; 2]>,
     query: String,
@@ -154,6 +161,7 @@ impl Viewer {
             menu_part: None,
             part_action: None,
             mode: Mode::Auto,
+            shift_click: false,
             first: None,
             differences: serde_json::from_value(job.spec["voltage_differences"].clone())
                 .unwrap_or_default(),
@@ -603,6 +611,62 @@ impl Viewer {
             view,
             data,
         };
+        let part = response.hover_pos().and_then(|pos| {
+            sheet.parts.iter().find(|p| {
+                p.child.is_none()
+                    && map.rect(p.bounds).expand(2.).contains(pos)
+                    && channels.parts.contains_key(&p.name)
+            })
+        });
+        let primary = response.clicked();
+        let middle = response.clicked_by(PointerButton::Middle);
+        let shortcut = ui.input(|i| {
+            if i.pointer.primary_pressed() {
+                self.shift_click = i.modifiers.shift;
+            }
+            middle
+                || i.modifiers.shift
+                || i.pointer.button_down(PointerButton::Middle)
+                || (self.shift_click && (i.pointer.primary_down() || primary))
+        });
+        let voltage = part
+            .filter(|p| p.pins.len() == 2)
+            .map(|p| format!("U({})", p.name))
+            .filter(|name| channels.voltages.contains_key(name));
+        if shortcut && let (Some(part), Some(name)) = (part, voltage.as_deref()) {
+            canvas::paint(&painter, sheet, &map, &signals, None, self.heat);
+            canvas::polarity(&painter, &map, part);
+            let available = signals.recorded(name);
+            let enable = !signals.selected(name);
+            let hint = if !available {
+                if ready {
+                    "probe_missing"
+                } else {
+                    "record_disabled"
+                }
+            } else if enable {
+                "probe_add"
+            } else {
+                "probe_remove"
+            };
+            self.hover = format!("{name}  ·  {}", l.t(hint));
+            let clicked = middle || primary;
+            response
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(&self.hover);
+            if clicked && available {
+                Self::select(out, name, enable);
+                if ready {
+                    if enable {
+                        data.component_voltage(name, channels);
+                        view.reveal = Some(name.to_owned());
+                    }
+                    data.set_visible(name, enable);
+                }
+                return true;
+            }
+            return false;
+        }
         let hit = response
             .hover_pos()
             .and_then(|pos| canvas::pick(sheet, &map, &painter, pos, self.mode, &signals));
@@ -656,13 +720,6 @@ impl Viewer {
                 StrokeKind::Outside,
             );
         }
-        let part = response.hover_pos().and_then(|pos| {
-            sheet.parts.iter().find(|p| {
-                p.child.is_none()
-                    && map.rect(p.bounds).expand(2.).contains(pos)
-                    && channels.parts.contains_key(&p.name)
-            })
-        });
         // The entire sheet shares one response. Keep the original target while the
         // pointer moves from the component into the context menu.
         if response.secondary_clicked() {
@@ -681,7 +738,7 @@ impl Viewer {
                 self.menu_part = None;
             }
         }
-        let clicked = response.clicked();
+        let clicked = primary && !shortcut;
         if self.mode == Mode::Select
             && let Some(part) = part
         {
@@ -704,6 +761,9 @@ impl Viewer {
                         "inspect_hint"
                     };
                     ui.label(format!("{} · {}", part.name, l.t(hint)));
+                    if voltage.is_some() {
+                        ui.label(l.t("component_voltage"));
+                    }
                 }
             });
         }
