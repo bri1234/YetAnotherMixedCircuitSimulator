@@ -53,6 +53,9 @@ impl Dialog {
                     *error = format!("{e:#}");
                     return false;
                 }
+                if app.data.meta.is_null() {
+                    app.run.restrict_visibility();
+                }
                 error.clear();
                 if app.message == "valid_job" {
                     app.message.clear();
@@ -154,7 +157,7 @@ impl App {
                             ui.checkbox(reopen, l.t("reopen"));
                             ui.checkbox(reverse, l.t("swap"));
                         }
-                        Dialog::Simulation { draft, .. } => draft.show(ui, l),
+                        Dialog::Simulation { draft, .. } => draft.show(ui, l, &self.run.channels),
                     });
                 if let Dialog::Simulation { error, .. } = &dialog
                     && !error.is_empty()

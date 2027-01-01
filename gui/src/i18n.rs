@@ -656,6 +656,41 @@ mod tests {
     }
 
     #[test]
+    fn recording_dialog_is_independent_of_visible_traces() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "en"),
+            ..Default::default()
+        };
+        app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
+            .unwrap();
+        let initial = app.run.job().unwrap().analog;
+        let settings = "⚙  Settings";
+        let selected = "Record selected signals only";
+        click(
+            &ctx,
+            &mut app,
+            &[settings, selected, "Deselect all", "Cancel"],
+        );
+        assert_eq!(app.run.job().unwrap().analog, initial);
+        click(
+            &ctx,
+            &mut app,
+            &[settings, selected, "Deselect all", "V(out)", "OK"],
+        );
+        assert!(app.dialog.is_none());
+        assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
+        assert!(!app.run.channels.records("I(R1.p)"));
+        app.reset_channels(crate::channels::Selection::Clear);
+        assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
+        app.reset_channels(crate::channels::Selection::Restore);
+        assert_eq!(app.run.channel_count(), 1);
+        click(&ctx, &mut app, &[settings, "Record all signals", "OK"]);
+        assert_eq!(app.run.job().unwrap().analog, initial);
+    }
+
+    #[test]
     fn simulation_dialog_applies_only_confirmed_edits() {
         let ctx = eframe::egui::Context::default();
         crate::design::setup(&ctx);

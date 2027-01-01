@@ -11,6 +11,24 @@ const MUTED: Color = Color::from_rgb(159, 178, 199);
 const CURSORS: [Color; 2] = [GOLD, BLUE];
 const STACK_HEADER_BELOW: f32 = 535.;
 const PLOT_BG: Color = Color::from_rgb(15, 24, 35);
+const SCROLL_TRACK: Color = Color::from_rgb(56, 76, 97);
+const SCROLL_GRIP: Color = Color::from_rgb(183, 219, 246);
+
+/// The plot pane has a dark background in both themes. Keep the handle opaque
+/// and give it a dedicated strip outside the traces, even without hover.
+fn style_trace_scrollbar(ui: &mut Ui) {
+    let style = ui.style_mut();
+    style.spacing.scroll = style::ScrollStyle {
+        bar_width: 15.,
+        bar_inner_margin: 5.,
+        handle_min_length: 34.,
+        ..style::ScrollStyle::solid()
+    };
+    style.visuals.extreme_bg_color = SCROLL_TRACK;
+    style.visuals.widgets.inactive.bg_fill = SCROLL_GRIP;
+    style.visuals.widgets.hovered.bg_fill = Color::WHITE;
+    style.visuals.widgets.active.bg_fill = MINT;
+}
 
 /// Reserve a second header line when the name and all three readings cannot fit.
 struct TraceLayout {
@@ -172,8 +190,7 @@ impl View {
         self.pan_to(start);
     }
     /// Handle the entire plot before painting the axis or any of its rows.
-    fn wheel_zoom(&mut self, ui: &Ui) {
-        let area = ui.available_rect_before_wrap();
+    fn wheel_zoom(&mut self, ui: &Ui, area: Rect) {
         if !ui.rect_contains_pointer(area) || area.width() <= 0. {
             return;
         }
@@ -214,15 +231,26 @@ impl View {
         })
     }
 
-    fn checkbox(&mut self, ui: &mut Ui, visible: &mut bool, name: &str) -> bool {
-        let changed = ui.checkbox(visible, name).changed();
+    fn channel_row(&mut self, ui: &mut Ui, index: usize, visible: &mut bool, name: &str) -> bool {
+        let changed = ui
+            .horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(12.), Sense::hover());
+                ui.painter().circle(
+                    dot.center(),
+                    5.,
+                    signal_color(index),
+                    Stroke::new(1_f32, GRID),
+                );
+                ui.checkbox(visible, name).changed()
+            })
+            .inner;
         if changed && *visible {
             self.reveal = Some(name.to_owned());
         }
         changed
     }
 
-    /// Present channel selection, measurements and diagnostic messages.
+    /// Show channel visibility, trace options and statistics.
     pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language, query: &str) -> bool {
         let mut changed = false;
         let mut matched = false;
@@ -231,15 +259,7 @@ impl View {
                 continue;
             }
             matched = true;
-            ui.horizontal(|ui| {
-                ui.colored_label(signal_color(i), "●");
-                changed |= self.checkbox(ui, &mut c.visible, &c.name);
-            });
-            if c.visible {
-                let [a, b, delta] = analog_readings(self.cursor.map(|t| c.at(t)), &c.unit, 4);
-                ui.monospace(format!("A  {a}\nB  {b}"));
-                ui.colored_label(crate::design::accent(ui), format!("Δ  {delta}"));
-            }
+            changed |= self.channel_row(ui, i, &mut c.visible, &c.name);
         }
         if d.analog.len() > 1 {
             ui.collapsing(lang.t("difference"), |ui| {
@@ -285,17 +305,12 @@ impl View {
                 ui.add(DragValue::new(&mut self.delta).prefix(format!("{} ", lang.t("round"))));
             }
         }
-        let last = d.last();
-        for c in &mut d.digital {
+        for (i, c) in d.digital.iter_mut().enumerate() {
             if !query.is_empty() && !c.name.to_lowercase().contains(query) {
                 continue;
             }
             matched = true;
-            changed |= self.checkbox(ui, &mut c.visible, &c.name);
-            if c.visible {
-                let [a, b] = self.logic_readings(c, last);
-                ui.monospace(format!("A  {a}    B  {b}"));
-            }
+            changed |= self.channel_row(ui, i, &mut c.visible, &c.name);
         }
         if !matched {
             ui.weak(lang.t("no_channels"));
@@ -406,12 +421,24 @@ impl View {
             ui.centered_and_justified(|ui| ui.label(lang.t("no_traces")));
             return None;
         }
-        self.wheel_zoom(ui);
-        let min_height = if w < STACK_HEADER_BELOW { 82. } else { 64. };
-        let height = ((ui.available_height() - 26.) / count as f32 - ui.spacing().item_spacing.y)
-            .max(min_height);
+        let plot_area = ui.available_rect_before_wrap();
         let (axis, axis_response) = ui.allocate_exact_size(vec2(w, 19.), Sense::hover());
         axis_response.on_hover_text(lang.t("cursor_help"));
+
+        // Decide before drawing the axis so the zoom anchor and the grid use
+        // the same width as the traces from the very first frame.
+        let min_height = |width| if width < STACK_HEADER_BELOW { 82. } else { 64. };
+        let gap = ui.spacing().item_spacing.y;
+        let available = (ui.available_height() + gap) / count as f32 - gap;
+        let overflow = available < min_height(w);
+        style_trace_scrollbar(ui);
+        let w = if overflow {
+            w - ui.spacing().scroll.allocated_width()
+        } else {
+            w
+        };
+        let height = available.max(min_height(w));
+        self.wheel_zoom(ui, plot_area.with_max_x(plot_area.left() + w));
         let ticks = (w / 130.).floor().max(2.) as usize;
         for i in 0..=ticks {
             let f = i as f64 / ticks as f64;
@@ -432,7 +459,12 @@ impl View {
         }
         let mut hidden = None;
         ScrollArea::vertical()
-            .id_salt("scope")
+            .id_salt(("scope", overflow))
+            .scroll_bar_visibility(if overflow {
+                scroll_area::ScrollBarVisibility::AlwaysVisible
+            } else {
+                scroll_area::ScrollBarVisibility::AlwaysHidden
+            })
             .drag_to_scroll(false)
             .show(ui, |ui| {
                 let mut row = |view: &mut View, ui: &mut Ui, name: &str, old: bool| {
@@ -778,8 +810,8 @@ impl View {
 mod tests {
     use super::*;
 
-    fn plot_frame(ctx: &Context, d: &Data, view: &mut View, events: Vec<Event>) -> Vec<Rect> {
-        let output = ctx.run(
+    fn render_plot(ctx: &Context, d: &Data, view: &mut View, events: Vec<Event>) -> FullOutput {
+        ctx.run(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800., 400.))),
                 events,
@@ -790,8 +822,11 @@ mod tests {
                     view.show(ui, d, None, Language::English);
                 });
             },
-        );
-        output
+        )
+    }
+
+    fn plot_frame(ctx: &Context, d: &Data, view: &mut View, events: Vec<Event>) -> Vec<Rect> {
+        render_plot(ctx, d, view, events)
             .shapes
             .into_iter()
             .filter_map(|s| match s.shape {
@@ -799,6 +834,38 @@ mod tests {
                 _ => None,
             })
             .collect::<Vec<_>>()
+    }
+
+    #[test]
+    fn channel_list_shows_colors_and_names_without_cursor_readings() {
+        let ctx = Context::default();
+        let mut d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
+        d.digital = Data::open(std::path::Path::new("../examples/digital/results"))
+            .unwrap()
+            .digital;
+        let mut view = View::default();
+        view.fit(&d);
+        let output = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                view.side(ui, &mut d, Language::English, "");
+            });
+        });
+        let mut colors = vec![];
+        let mut labels = vec![];
+        for s in &output.shapes {
+            match &s.shape {
+                Shape::Circle(c) if c.radius == 5. => colors.push(c.fill),
+                Shape::Text(t) => labels.push(t.galley.text()),
+                _ => {}
+            }
+        }
+        assert_eq!(colors, [0, 1, 0, 1, 2].map(signal_color));
+        for name in ["V(out)", "I(R1.p)", "a", "b", "y"] {
+            assert!(labels.contains(&name));
+        }
+        assert!(!labels.iter().any(|label| label.starts_with("A ")
+            || label.starts_with("B ")
+            || label.starts_with("Δ ")));
     }
 
     #[test]
@@ -943,6 +1010,63 @@ mod tests {
         }
         assert!((view.x(row, view.cursor[0]) - pos.x).abs() < 0.01);
         assert_eq!(view.cursor[1], 0.75 * view.span);
+    }
+
+    #[test]
+    fn plot_scrollbar_is_visible_without_hover_and_can_be_dragged() {
+        let rect = |output: &FullOutput, color| {
+            output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.fill == color => Some(r.rect),
+                _ => None,
+            })
+        };
+        for theme in [Theme::Light, Theme::Dark] {
+            let ctx = Context::default();
+            crate::design::setup(&ctx);
+            ctx.set_theme(theme);
+            let mut d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
+            let mut view = View::default();
+            view.fit(&d);
+            let cursors = view.cursor;
+            let fit = render_plot(&ctx, &d, &mut view, vec![]);
+            assert!(rect(&fit, SCROLL_TRACK).is_none());
+            for i in 0..10 {
+                d.digital.push(Lane {
+                    name: format!("bit{i}"),
+                    visible: true,
+                    ..Default::default()
+                });
+            }
+            let idle = render_plot(&ctx, &d, &mut view, vec![]);
+            let track = rect(&idle, SCROLL_TRACK).unwrap();
+            let grip = rect(&idle, SCROLL_GRIP).unwrap();
+            assert!(grip.width() >= 14. && grip.height() >= 34.);
+            assert!(track.left() > rect(&idle, PLOT_BG).unwrap().right());
+            let start = grip.center();
+            let end = pos2(start.x, track.bottom() - grip.height() / 2.);
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Primary,
+                modifiers: Modifiers::NONE,
+            };
+            render_plot(
+                &ctx,
+                &d,
+                &mut view,
+                vec![Event::PointerMoved(start), button(start, true)],
+            );
+            render_plot(&ctx, &d, &mut view, vec![Event::PointerMoved(end)]);
+            render_plot(&ctx, &d, &mut view, vec![button(end, false)]);
+            let bottom = render_plot(&ctx, &d, &mut view, vec![Event::PointerGone]);
+            assert!((rect(&bottom, SCROLL_GRIP).unwrap().bottom() - track.bottom()).abs() < 1.);
+            assert!(bottom.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t)
+                if t.galley.text() == "bit9" && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
+            assert_eq!(view.cursor, cursors);
+            d.digital.clear();
+            let fit = render_plot(&ctx, &d, &mut view, vec![]);
+            assert!(rect(&fit, SCROLL_TRACK).is_none());
+        }
     }
 
     #[test]

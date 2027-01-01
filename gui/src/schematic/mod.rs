@@ -45,8 +45,10 @@ impl Signals<'_> {
     }
     /// Earlier results may contain only a subset of the circuit's probes.
     fn recorded(&self, name: &str) -> bool {
-        self.data.meta.is_null()
-            || self.data.analog.iter().any(|c| c.name == name)
+        if self.data.meta.is_null() {
+            return self.channels.records(name);
+        }
+        self.data.analog.iter().any(|c| c.name == name)
             || self.data.digital.iter().any(|c| c.name == name)
     }
     /// Display a dash for unrecorded channels and times outside the committed range.
@@ -558,7 +560,14 @@ impl Viewer {
         canvas::paint(&painter, sheet, &map, &signals, highlight, self.heat);
         let missing = matches!(&hit, Some(Hit::Signal(n)) if !signals.recorded(n));
         self.hover = match &hit {
-            Some(Hit::Signal(n)) if missing => format!("{n}  ·  {}", l.t("probe_missing")),
+            Some(Hit::Signal(n)) if missing => format!(
+                "{n}  ·  {}",
+                l.t(if ready {
+                    "probe_missing"
+                } else {
+                    "record_disabled"
+                })
+            ),
             Some(Hit::Signal(n)) => format!(
                 "{}  ·  {}",
                 signals.label(n).0,

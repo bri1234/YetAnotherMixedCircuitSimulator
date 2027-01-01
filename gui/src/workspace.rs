@@ -179,7 +179,9 @@ impl App {
             Selection::Restore if self.run.original.is_null() => self.data.meta_selection(),
             Selection::Restore => crate::channels::initial(&self.run.original),
         };
-        if !self.data.meta.is_null() {
+        if self.data.meta.is_null() {
+            self.run.restrict_visibility();
+        } else {
             self.data.apply_visibility(&self.run.visible);
             self.run.visible = self.data.selection();
             self.reveal_plots();

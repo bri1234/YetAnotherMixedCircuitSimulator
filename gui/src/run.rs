@@ -1,5 +1,12 @@
 //! Simulation request editing and worker lifecycle.
-use crate::{App, data::Data, i18n::Language, view::View, worker::Worker};
+use crate::{
+    App,
+    channels::{self, Channels},
+    data::Data,
+    i18n::Language,
+    view::View,
+    worker::Worker,
+};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -29,7 +36,7 @@ pub struct Run {
     pub visible: Value,
     pub drawing: Option<crate::schematic::Viewer>,
     pub drawing_issue: String,
-    pub channels: crate::channels::Channels,
+    pub channels: Channels,
     pub started: Option<std::time::Instant>,
     pub automatic: bool,
     pub diagnostics: bool,
@@ -44,6 +51,14 @@ impl Run {
             .sum()
     }
 
+    pub fn restrict_visibility(&mut self) {
+        for kind in ["analog", "digital"] {
+            if let Some(names) = self.visible[kind].as_array_mut() {
+                names.retain(|v| self.channels.records(text(v)));
+            }
+        }
+    }
+
     pub fn set_duration(&mut self, stop: String) -> Result<()> {
         let mut draft = SimulationSettings::new(self);
         draft.analysis["stop"] = json!(stop);
@@ -55,7 +70,7 @@ impl Run {
         let file = path.canonicalize()?;
         let spec = input::read(&file, "simulation")?;
         let job = Job::from_spec(file.clone(), spec.clone())?;
-        let channels = crate::channels::Channels::discover(job.clone())?;
+        let channels = Channels::discover(job.clone())?;
         self.drawing_issue.clear();
         self.drawing = match crate::schematic::Viewer::load(&job, &channels) {
             Ok(v) => Some(v),
@@ -66,7 +81,7 @@ impl Run {
         };
         self.file = file;
         self.channels = channels;
-        self.visible = crate::channels::initial(&spec);
+        self.visible = channels::initial(&spec);
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;
@@ -79,11 +94,14 @@ impl Run {
 
     pub fn job(&self) -> Result<Job> {
         let mut spec = self.spec.clone();
-        self.channels.record_all(&mut spec["output"]);
+        if spec["recording"] != "selected" {
+            self.channels.record_all(&mut spec["output"]);
+        }
         spec["visible"] = self.visible.clone();
         if let Some(drawing) = &self.drawing {
             drawing.sync(&mut spec);
         }
+        channels::restrict_view(&mut spec);
         let job = Job::from_spec(self.file.clone(), spec)?;
         yacs::check(&job)?;
         Ok(job)
@@ -132,6 +150,7 @@ impl Run {
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
         self.started = Some(std::time::Instant::now());
+        self.visible = job.spec["visible"].clone();
         self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
         Ok(())
@@ -182,6 +201,9 @@ impl Run {
 pub struct SimulationSettings {
     analysis: Value,
     cap: Value,
+    selected_only: bool,
+    signals: Value,
+    query: String,
     automatic: bool,
     paused_start: bool,
     output: Option<PathBuf>,
@@ -189,7 +211,15 @@ pub struct SimulationSettings {
 
 impl SimulationSettings {
     pub fn new(run: &Run) -> Self {
+        let selected_only = run.spec["recording"] == "selected";
+        let mut signals = run.spec["output"].clone();
+        if !selected_only {
+            run.channels.record_all(&mut signals);
+        }
         Self {
+            selected_only,
+            signals,
+            query: String::new(),
             analysis: run.spec["analysis"].clone(),
             cap: run.original["analysis"]["max_step"].clone(),
             automatic: run.automatic,
@@ -204,11 +234,23 @@ impl SimulationSettings {
         }
         let mut candidate = run.spec.clone();
         candidate["analysis"] = self.analysis.clone();
-        Job::from_spec(run.file.clone(), candidate)?;
+        if self.selected_only {
+            ensure!(self.count() > 0, "record_empty");
+            candidate["recording"] = json!("selected");
+            candidate["output"] = self.signals.clone();
+            channels::restrict_view(&mut candidate);
+        } else if candidate["recording"] == "selected" {
+            candidate["recording"] = json!("all");
+            // Restore the file's order so returning to all signals keeps trace colours stable.
+            candidate["output"] = run.original["output"].clone();
+            run.channels.record_all(&mut candidate["output"]);
+        }
+        let candidate = Job::from_spec(run.file.clone(), candidate)?.spec;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
-        run.spec["analysis"] = self.analysis.clone();
+        run.channels.update_recording(&candidate);
+        run.spec = candidate;
         run.automatic = self.automatic;
         run.paused_start = self.paused_start;
         run.output.clone_from(&self.output);
@@ -255,7 +297,51 @@ impl SimulationSettings {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, lang: Language) {
+    fn count(&self) -> usize {
+        ["analog", "digital"]
+            .iter()
+            .map(|kind| input::list(&self.signals[kind]).count())
+            .sum()
+    }
+
+    fn recording(&mut self, ui: &mut Ui, lang: Language, channels: &Channels) {
+        ui.strong(lang.t("recording"));
+        ui.radio_value(&mut self.selected_only, false, lang.t("record_all"));
+        ui.radio_value(&mut self.selected_only, true, lang.t("record_selected"));
+        if !self.selected_only {
+            return;
+        }
+        ui.small(lang.t("record_hint"));
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(lang.t("select_all")).clicked() {
+                channels.record_all(&mut self.signals);
+            }
+            if ui.button(lang.t("clear_channels")).clicked() {
+                self.signals["analog"] = json!([]);
+                self.signals["digital"] = json!([]);
+            }
+            ui.label(format!("{} {}", self.count(), lang.t("record_count")));
+        });
+        ui.add(
+            TextEdit::singleline(&mut self.query)
+                .hint_text(lang.t("search"))
+                .desired_width(f32::INFINITY),
+        );
+        ScrollArea::vertical()
+            .id_salt("recorded_signals")
+            .max_height(190.)
+            .show(ui, |ui| {
+                channels.picker(
+                    ui,
+                    &mut self.signals,
+                    lang,
+                    &self.query.trim().to_lowercase(),
+                    true,
+                );
+            });
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, lang: Language, channels: &Channels) {
         Self::time(
             ui,
             &mut self.analysis,
@@ -333,6 +419,8 @@ impl SimulationSettings {
                 a["solver"] = solver;
             }
         });
+        ui.separator();
+        self.recording(ui, lang, channels);
         ui.separator();
         ui.strong(lang.t("output"));
         if ui
@@ -468,6 +556,53 @@ mod tests {
         );
         assert!(run.worker.is_none());
         assert_eq!(fs::read(csv).unwrap(), original);
+    }
+
+    #[test]
+    fn selective_recording_round_trips_and_limits_result_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut run = Run::default();
+        run.load(Path::new("../examples/mixed/simulation.yacs_sim"))
+            .unwrap();
+        let original = run.spec.clone();
+        let mut draft = SimulationSettings::new(&run);
+        draft.selected_only = true;
+        draft.signals["analog"] = json!([]);
+        draft.signals["digital"] = json!([]);
+        assert_eq!(
+            draft.apply(&mut run).unwrap_err().to_string(),
+            "record_empty"
+        );
+        assert_eq!(run.spec, original);
+        draft.signals["analog"] = json!(["V(out_n)"]);
+        draft.signals["digital"] = json!(["U1A.Y"]);
+        draft.apply(&mut run).unwrap();
+        run.visible["digital"] = json!([]);
+        let file = dir.path().join("limited.yacs_sim");
+        run.save_as(&file).unwrap();
+        let mut saved = Run::default();
+        saved.load(&file).unwrap();
+        assert_eq!(saved.visible, json!({"analog":["V(out_n)"], "digital":[]}));
+        assert!(SimulationSettings::new(&saved).selected_only);
+        saved.set_duration("160 ns".into()).unwrap();
+        saved.launch(dir.path()).unwrap();
+        let worker = saved.worker.take().unwrap();
+        worker.handle.join().unwrap().unwrap();
+        let data = Data::open(&worker.dir).unwrap();
+        assert_eq!(
+            data.meta_selection(),
+            json!({"analog":["V(out_n)"], "digital":["U1A.Y"]})
+        );
+        assert!(!data.digital[0].events.is_empty());
+        assert!(!data.analog[0].points.is_empty());
+        let csv = fs::read_to_string(worker.dir.join("analog.csv")).unwrap();
+        assert_eq!(csv.lines().next(), Some("time_s,V(out_n)"));
+        let csv = fs::read_to_string(worker.dir.join("digital.csv")).unwrap();
+        assert!(
+            csv.lines()
+                .skip(1)
+                .all(|row| row.split(',').nth(2) == Some("U1A.Y"))
+        );
     }
 
     #[test]

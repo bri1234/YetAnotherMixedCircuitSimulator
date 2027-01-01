@@ -35,6 +35,7 @@
         "items": {"type":"string","pattern":"^V\\([A-Za-z0-9_-]+\\)$"}
       }
     },
+    "recording": {"enum":["all","selected"],"default":"all"},
     "visible": {
       "type": "object",
       "properties": {

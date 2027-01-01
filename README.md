@@ -12,7 +12,7 @@ YetAnotherCircuitSim simulates analog and digital circuits over time. The first 
 If the application is missing, Cargo builds it on first launch. This requires a Rust toolchain with Cargo and a native linker. Subsequent launches use the existing executable.
 
 1. Click **▶ Try example – TTL counter with LED** on the home screen. YACS checks the circuit, simulates 1 µs and displays the traces.
-2. Click **Channels (9)** to see the readings. Click a signal to show or hide its trace immediately. Adjust **Duration** if needed, then click **▶ Run** or press **F5**.
+2. Click **Channels (9)** to see the signal names and trace colors. Click a signal to show or hide its trace immediately. Adjust **Duration** if needed, then click **▶ Run** or press **F5**.
 3. Select cursor **A** or **B** and click the plot. Each trace shows both readings in its header. Click **×** next to a trace name to hide it. Select it under **Channels** to show it again. Point at the time of interest and scroll up to zoom in or down to zoom out. Drag with the right mouse button to pan. Click **Reset time axis** (**Fit** in a narrow pane) to show the full duration and return the cursors to 25% and 75%.
 
 Choose **View → Home** to return home. **Help → Start guided tour** walks you through the six steps. Under **Edit → Application settings…**, choose a language and theme, move the channel panel to the right or reopen the last simulation at startup. By default, the language and theme follow the system settings.
@@ -35,7 +35,7 @@ YACS requires these extensions for its inputs. When renaming older files, update
 ## Run your own simulation
 
 1. Choose **Open simulation…** and select a `.yacs_sim` file, or drag it into the window. **Explore examples** opens a gallery of eight ready-to-run circuits.
-2. Click **Channels** to open the sidebar and **×** to close it. Search by signal or component name and select the channels to display. **Reset selection** restores the selection saved in the simulation. The desktop app records all available voltages, pin currents and logic signals, even with no traces selected. Change the selection before, during or after a run. The number in parentheses counts the visible channels.
+2. Click **Channels** to open the sidebar and **×** to close it. Search by signal or component name and select the channels to display. **Reset selection** restores the selection saved in the simulation. The checkboxes control visibility only. By default, the desktop app records all available voltages, pin currents and logic signals. Change the selection before, during or after a run. The number in parentheses counts the visible channels.
 3. Select a **Duration** in the toolbar. **Custom duration…** or **⚙ Settings** (**⚙** in narrow windows) opens the simulation settings for other values, units, solver options and output folders. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
 4. Click **▶ Run**. YACS validates the simulation automatically. Choose **Simulation → Validate simulation** to check without running. **Save simulation as…** creates a separate `.yacs_sim` file. Use **Pause**, **Resume**, or **Cancel simulation** to control the simulation.
 
@@ -53,7 +53,7 @@ Right-click a component or select it in the component list to open its read-only
 
 **Reading the cursors** – The plot toolbar shows both cursor times, their difference Δt and the frequency 1/|Δt|. The dots mark where A (gold) and B (blue) intersect each trace. For analog signals, Δ shows B − A in volts or amperes. Digital traces show the two logic states. A dash indicates a missing reading or an unavailable difference. Enable **Y guides** to show horizontal lines at the cursor readings.
 
-After another run, choose **View → Compare with previous run** to show matching signals from the preceding completed run below the current traces. The traces share a time axis and have individual value scales. Cursor readings in the sidebar refer to the current run.
+After another run, choose **View → Compare with previous run** to show matching signals from the preceding completed run below the current traces. The traces share a time axis and have individual value scales. Each trace shows the cursor readings for its own run.
 
 ### Automatic schematic
 
@@ -73,6 +73,12 @@ The layout is fixed. Scroll to zoom and drag to pan. Matching net labels indicat
 | Voltage divider | [divider](examples/divider/simulation.yacs_sim) |
 | Digital NAND gate | [digital](examples/digital/simulation.yacs_sim) |
 | Four gates in one IC | [quad](examples/quad/simulation.yacs_sim) |
+
+## Save disk space when recording
+
+Before starting a run, open **Simulation settings… → Signal recording**. Choose **Record selected signals only** and uncheck any signals you do not need. To record just a few signals, choose **Deselect all**, then search for and check at least one signal. Click **OK**.
+
+The selection takes effect on the next run. Use **Save simulation as…** to keep it in the simulation file. You can show or hide recorded traces at any time under **Channels**. To see an omitted signal, enable it in the settings or choose **Record all signals**, then run the simulation again.
 
 ## Save and reopen results
 
@@ -120,7 +126,7 @@ Try the [KiCad voltage divider](examples/kicad/divider.kicad_sch). Click R1 and 
 
 - **Navigation** – Scroll to zoom, drag to pan and choose **Fit sheet** to reset the view. Use the sheet list or click a sheet box to navigate. **Find part** searches across sheets.
 - **ΔV** – Click the positive measurement point followed by the negative one. Use **Probe logic** to read the digital state of a supported gate pin.
-- **Colour wires** – Colour wires by their readings at the active cursor. Toggle again to restore the KiCad palette. A dash means no sample is available at that time. An older result may lack a signal. In that case run the simulation again to record it.
+- **Colour wires** – Colour wires by their readings at the active cursor. Toggle again to restore the KiCad palette. A dash means no sample is available at that time. If a signal is missing, enable recording for it and run the simulation again.
 - **Save simulation as…** – Save your probes and voltage differences with the simulation. The file `kicad-view.json` next to `circuit.yacs_ckt` links to the original drawing. For older projects and XML imports, use **Tools → KiCad → Link schematic…** to attach the matching schematic.
 
 Make wiring changes in KiCad. To update the project, open the corresponding simulation and choose **Tools → KiCad → Refresh circuit…** for either a schematic or an XML netlist. Review the changes before replacing the circuit.

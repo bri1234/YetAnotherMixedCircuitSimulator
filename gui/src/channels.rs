@@ -18,6 +18,8 @@ pub struct Channels {
     pub properties: bool,
     pub libraries: Vec<std::path::PathBuf>,
     query: String,
+    /// Availability before a run. Open results use their own metadata instead.
+    recording: Option<BTreeSet<String>>,
 }
 
 pub enum Selection {
@@ -81,6 +83,7 @@ impl Channels {
             }
             choices.parts.insert(id.into(), part.clone());
         }
+        choices.recording = recording(&job.spec);
         Ok(choices)
     }
     fn add(&mut self, group: &str, name: String) {
@@ -110,6 +113,16 @@ impl Channels {
                     .map(|n| json!(n)),
             );
         }
+    }
+
+    pub fn update_recording(&mut self, spec: &Value) {
+        self.recording = recording(spec);
+    }
+
+    pub fn records(&self, name: &str) -> bool {
+        self.recording
+            .as_ref()
+            .is_none_or(|names| names.contains(name))
     }
 
     pub fn controls(&mut self, ui: &mut Ui, lang: Language) -> Option<Selection> {
@@ -143,12 +156,23 @@ impl Channels {
         self.query.trim().to_lowercase()
     }
     pub fn select(&self, ui: &mut Ui, out: &mut Value, lang: Language) {
-        let query = self.filter();
+        self.picker(ui, out, lang, &self.filter(), false);
+    }
+
+    pub fn picker(
+        &self,
+        ui: &mut Ui,
+        out: &mut Value,
+        lang: Language,
+        query: &str,
+        recording: bool,
+    ) {
+        let checked = names(out);
         let mut any = false;
         let mut groups = self.groups.iter().collect::<Vec<_>>();
         groups.sort_by_key(|(name, _)| !matches!(name.as_str(), "voltages" | "digital"));
         for (group, items) in groups {
-            let matches = |n: &&String| n.to_lowercase().contains(&query);
+            let matches = |n: &&String| query.is_empty() || n.to_lowercase().contains(query);
             if !items.iter().any(|s| matches(&s)) {
                 continue;
             }
@@ -158,23 +182,23 @@ impl Channels {
             } else {
                 group
             };
-            let count = items
-                .iter()
-                .filter(|s| {
-                    out[domain(s)]
-                        .as_array()
-                        .is_some_and(|a| a.iter().any(|v| v == s.as_str()))
-                })
-                .count();
+            let count = items.iter().filter(|n| checked.contains(*n)).count();
             CollapsingHeader::new(format!("{name}    {count} / {}", items.len()))
                 .id_salt(("channels", group))
-                .default_open(count > 0 || self.groups.len() < 6)
+                .default_open((!recording && count > 0) || self.groups.len() < 6)
                 .open((!query.is_empty()).then_some(true))
                 .show(ui, |ui| {
                     for signal in items.iter().filter(matches) {
-                        let selected = out[domain(signal)].as_array_mut().unwrap();
-                        let mut enabled = selected.iter().any(|v| v == signal.as_str());
-                        if ui.checkbox(&mut enabled, signal).changed() {
+                        let mut enabled = checked.contains(signal);
+                        if ui
+                            .add_enabled(
+                                recording || self.records(signal),
+                                Checkbox::new(&mut enabled, signal),
+                            )
+                            .on_disabled_hover_text(lang.t("record_disabled"))
+                            .changed()
+                        {
+                            let selected = out[domain(signal)].as_array_mut().unwrap();
                             if enabled {
                                 selected.push(json!(signal))
                             } else {
@@ -190,6 +214,35 @@ impl Channels {
     }
 }
 
+fn names(out: &Value) -> BTreeSet<String> {
+    ["analog", "digital"]
+        .into_iter()
+        .flat_map(|key| input::list(&out[key]))
+        .map(|v| text(v).to_owned())
+        .collect()
+}
+
+fn recording(spec: &Value) -> Option<BTreeSet<String>> {
+    (spec["recording"] == "selected").then(|| names(&spec["output"]))
+}
+
+/// A saved view may only refer to signals in that run's output.
+pub fn restrict_view(spec: &mut Value) {
+    if let Some(recorded) = recording(spec) {
+        for kind in ["analog", "digital"] {
+            if let Some(items) = spec.get_mut("visible").and_then(|v| v[kind].as_array_mut()) {
+                items.retain(|v| recorded.contains(text(v)));
+            }
+        }
+        if let Some(pairs) = spec
+            .get_mut("voltage_differences")
+            .and_then(Value::as_array_mut)
+        {
+            pairs.retain(|p| input::list(p).all(|n| recorded.contains(text(n))));
+        }
+    }
+}
+
 /// Project files predating the separate view use their output list as the initial view.
 pub fn initial(spec: &Value) -> Value {
     let source = spec.get("visible").unwrap_or(&spec["output"]);
@@ -199,6 +252,19 @@ pub fn initial(spec: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn omitted_signals_cannot_leave_unusable_voltage_differences() {
+        let mut spec = json!({
+            "recording":"selected",
+            "output":{"analog":["V(a)", "V(c)"], "digital":[]},
+            "visible":{"analog":["V(a)", "V(b)"], "digital":["q"]},
+            "voltage_differences":[["V(a)", "V(b)"], ["V(c)", "V(a)"]]
+        });
+        restrict_view(&mut spec);
+        assert_eq!(spec["visible"], json!({"analog":["V(a)"], "digital":[]}));
+        assert_eq!(spec["voltage_differences"], json!([["V(c)", "V(a)"]]));
+    }
+
     #[test]
     fn all_offered_probes_compile() {
         for example in [

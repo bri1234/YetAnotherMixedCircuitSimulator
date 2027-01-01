@@ -290,7 +290,9 @@ impl App {
                             }
                         }
                         self.run.visible = visible;
+                        self.run.channels.update_recording(&pending);
                         self.run.spec = pending;
+                        self.run.restrict_visibility();
                     } else {
                         self.load_job(&file)?;
                     }
