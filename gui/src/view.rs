@@ -12,6 +12,7 @@ const MUTED: Color = Color::from_rgb(159, 178, 199);
 const CURSORS: [Color; 2] = [GOLD, BLUE];
 const STACK_HEADER_BELOW: f32 = 535.;
 const PLOT_BG: Color = Color::from_rgb(15, 24, 35);
+const RANGE_FILL: Color = Color::from_rgba_premultiplied(14, 43, 61, 68);
 const SCROLL_TRACK: Color = Color::from_rgb(56, 76, 97);
 const SCROLL_GRIP: Color = Color::from_rgb(183, 219, 246);
 
@@ -135,11 +136,20 @@ pub enum HideTrace {
     Previous(String),
 }
 
+/// Keep ownership until release, even if Shift is released or Esc cancels the drag.
+struct RangeDrag {
+    button: PointerButton,
+    anchor: f32,
+    cancelled: bool,
+}
+
 /// Shared axis, cursor positions and measurement controls.
 pub struct View {
     pub start: f64,
     pub span: f64,
     duration: f64,
+    range_drag: Option<RangeDrag>,
+    last_click: Option<(Pos2, usize, f64)>,
     pub cursor: [f64; 2],
     pub active: usize,
     /// Scroll the next plot frame to a newly enabled signal.
@@ -157,6 +167,8 @@ impl Default for View {
             start: 0.,
             span: 1.,
             duration: 1.,
+            range_drag: None,
+            last_click: None,
             cursor: [0.25, 0.75],
             active: 0,
             reveal: None,
@@ -171,6 +183,8 @@ impl Default for View {
 impl View {
     /// Reset the time range to the configured analysis duration.
     pub fn fit(&mut self, d: &Data) {
+        self.range_drag = None;
+        self.last_click = None;
         self.start = 0.;
         self.span = d.meta["stop_s"].as_f64().unwrap_or(1.);
         self.duration = self.span;
@@ -179,13 +193,16 @@ impl View {
     fn pan_to(&mut self, start: f64) {
         self.start = start.clamp(0., (self.duration - self.span).max(0.));
     }
-    /// Keep a fixed point in time under the mouse during zoom.
-    fn zoom(&mut self, ratio: f64, f: f64) {
-        // Keep adjacent pixels distinguishable even near the end of a long run.
+    /// Keep adjacent pixels distinguishable even near the end of a long run.
+    fn clamp_span(&self, span: f64) -> f64 {
         let min_span = (self.duration * f64::EPSILON * 4096.)
             .max(1e-21)
             .min(self.duration);
-        let span = (self.span * ratio).clamp(min_span, self.duration);
+        span.clamp(min_span, self.duration)
+    }
+    /// Keep a fixed point in time under the mouse during zoom.
+    fn zoom(&mut self, ratio: f64, f: f64) {
+        let span = self.clamp_span(self.span * ratio);
         let start = self.start + (self.span - span) * f;
         self.span = span;
         self.pan_to(start);
@@ -210,6 +227,83 @@ impl View {
         let f = (x - area.left()) / area.width();
         self.zoom((-0.005 * f64::from(wheel)).exp(), f64::from(f));
     }
+    pub fn selecting_range(&self) -> bool {
+        self.range_drag.is_some()
+    }
+
+    /// The time axis, gaps and all visible traces share a single horizontal scale.
+    fn begin_range(&mut self, ui: &Ui, area: Rect) {
+        if self.selecting_range() || area.width() <= 0. || !ui.rect_contains_pointer(area) {
+            return;
+        }
+        self.range_drag = ui.input(|input| {
+            input.events.iter().find_map(|event| {
+                let Event::PointerButton {
+                    pos,
+                    button,
+                    pressed: true,
+                    modifiers,
+                } = event
+                else {
+                    return None;
+                };
+                let zoom = *button == PointerButton::Middle
+                    || (*button == PointerButton::Primary && modifiers.shift);
+                (zoom && area.contains(*pos)).then(|| RangeDrag {
+                    button: *button,
+                    anchor: (pos.x - area.left()) / area.width(),
+                    cancelled: false,
+                })
+            })
+        });
+        if self.selecting_range() {
+            self.last_click = None;
+        }
+    }
+
+    /// Paint over all rows, excluding the scrollbar. Commit only on button release.
+    fn draw_range(&mut self, ui: &Ui, area: Rect) {
+        let Some(mut drag) = self.range_drag.take() else {
+            return;
+        };
+        let (down, released, pos, cancel) = ui.input(|input| {
+            (
+                input.pointer.button_down(drag.button),
+                input.pointer.button_released(drag.button),
+                input.pointer.interact_pos(),
+                input.key_pressed(Key::Escape) || !input.focused,
+            )
+        });
+        drag.cancelled |= cancel;
+        if !drag.cancelled
+            && let Some(pos) = pos
+        {
+            let origin = area.left() + drag.anchor * area.width();
+            let x = pos.x.clamp(area.left(), area.right());
+            let left = x.min(origin);
+            let right = x.max(origin);
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+            if right - left >= 4. {
+                if released {
+                    let start =
+                        self.start + self.span * f64::from((left - area.left()) / area.width());
+                    self.span =
+                        self.clamp_span(self.span * f64::from((right - left) / area.width()));
+                    self.pan_to(start);
+                    ui.ctx().request_repaint();
+                } else if down {
+                    let p = ui.painter_at(area);
+                    let rect = area.with_min_x(left).with_max_x(right);
+                    p.rect_filled(rect, 0., RANGE_FILL);
+                    p.rect_stroke(rect, 0., Stroke::new(1.5_f32, BLUE), StrokeKind::Inside);
+                }
+            }
+        }
+        if down {
+            self.range_drag = Some(drag);
+        }
+    }
+
     /// Read a digital lane using the same delta round and radix as the trace panel.
     pub fn logic(&self, c: &Lane, t: f64) -> String {
         c.at(
@@ -417,6 +511,7 @@ impl View {
         }
         let count = analog.len() + digital.len();
         if count == 0 {
+            self.range_drag = None;
             ui.centered_and_justified(|ui| ui.label(lang.t("no_traces")));
             return None;
         }
@@ -437,7 +532,11 @@ impl View {
             w
         };
         let height = available.max(min_height(w));
-        self.wheel_zoom(ui, plot_area.with_max_x(plot_area.left() + w));
+        let plot_area = plot_area.with_max_x(plot_area.left() + w);
+        self.begin_range(ui, plot_area);
+        if !self.selecting_range() {
+            self.wheel_zoom(ui, plot_area);
+        }
         let ticks = (w / 130.).floor().max(2.) as usize;
         for i in 0..=ticks {
             let f = i as f64 / ticks as f64;
@@ -473,7 +572,7 @@ impl View {
                         name.to_owned()
                     };
                     let (layout, p, close) = view.row(ui, height, ticks, &title, lang);
-                    if close.clicked() {
+                    if !view.selecting_range() && close.clicked() {
                         hidden = Some(if old {
                             HideTrace::Previous(name.to_owned())
                         } else {
@@ -595,6 +694,7 @@ impl View {
                     }
                 }
             });
+        self.draw_range(ui, plot_area);
         hidden
     }
 
@@ -651,14 +751,31 @@ impl View {
         let layout = TraceLayout::new(r);
         let plot = layout.plot;
         p.hline(plot.x_range(), plot.top(), Stroke::new(1_f32, GRID));
-        if response.dragged_by(PointerButton::Secondary) {
+        if !self.selecting_range() && response.dragged_by(PointerButton::Secondary) {
             self.pan_to(self.start - self.span * (response.drag_delta().x / r.width()) as f64);
         }
-        if (response.clicked() || response.dragged_by(PointerButton::Primary))
+        if !self.selecting_range()
+            && (response.clicked() || response.dragged_by(PointerButton::Primary))
             && let Some(pos) = response.interact_pointer_pos()
         {
-            let f = ((pos.x - r.left()) / r.width()).clamp(0., 1.);
-            self.cursor[self.active] = self.start + self.span * f64::from(f);
+            if response.double_clicked()
+                && let Some((first, active, original)) = self.last_click
+                && active == self.active
+                && first.distance(pos) <= 6.
+            {
+                // Undo the first click without delaying normal cursor placement.
+                self.cursor[active] = original;
+                self.last_click = None;
+                self.start = 0.;
+                self.span = self.duration;
+            } else {
+                self.last_click =
+                    response
+                        .clicked()
+                        .then_some((pos, self.active, self.cursor[self.active]));
+                let f = ((pos.x - r.left()) / r.width()).clamp(0., 1.);
+                self.cursor[self.active] = self.start + self.span * f64::from(f);
+            }
             // Synchronize earlier rows and the common time readout after a click.
             ui.ctx().request_repaint();
         }
@@ -1022,6 +1139,134 @@ mod tests {
         }
         assert!((view.x(row, view.cursor[0]) - pos.x).abs() < 0.01);
         assert_eq!(view.cursor[1], 0.75 * view.span);
+    }
+
+    fn mouse(pos: Pos2, button: PointerButton, pressed: bool, modifiers: Modifiers) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers,
+            },
+        ]
+    }
+
+    #[test]
+    fn range_zoom_spans_all_lanes_in_either_direction() {
+        let mut d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
+        d.digital.push(Lane {
+            name: "test".into(),
+            visible: true,
+            ..Default::default()
+        });
+        for (button, modifiers) in [
+            (PointerButton::Middle, Modifiers::NONE),
+            (PointerButton::Primary, Modifiers::SHIFT),
+        ] {
+            let ctx = Context::default();
+            let mut view = View::default();
+            view.fit(&d);
+            view.zoom(0.5, 0.5);
+            let cursors = view.cursor;
+            let (start, span) = (view.start, view.span);
+            let rows = plot_frame(&ctx, &d, &mut view, vec![]);
+            let a = pos2(rows[0].left() + rows[0].width() * 0.25, rows[0].center().y);
+            let b = pos2(rows[2].left() + rows[2].width() * 0.75, rows[2].center().y);
+            let (from, to) = if modifiers.shift { (b, a) } else { (a, b) };
+            render_plot(&ctx, &d, &mut view, mouse(from, button, true, modifiers));
+            let preview = render_plot(&ctx, &d, &mut view, vec![Event::PointerMoved(to)]);
+            let rect = preview
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.fill == RANGE_FILL => Some(r.rect),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!((rect.left(), rect.right()), (a.x, b.x));
+            assert!(rect.top() <= rows[0].top() && rect.bottom() >= rows[2].bottom() - 1.);
+            assert_eq!((view.start, view.span), (start, span));
+            // Releasing Shift before the mouse button must not start a cursor drag.
+            render_plot(
+                &ctx,
+                &d,
+                &mut view,
+                mouse(to, button, false, Modifiers::NONE),
+            );
+            assert!(!view.selecting_range());
+            assert!((view.start - (start + span * 0.25)).abs() < 1e-12);
+            assert!((view.span - span * 0.5).abs() < 1e-12);
+            assert_eq!(view.cursor, cursors);
+        }
+    }
+
+    #[test]
+    fn escape_cancels_the_range_until_release_and_tiny_drags_do_nothing() {
+        let ctx = Context::default();
+        let d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
+        let mut view = View::default();
+        view.fit(&d);
+        let before = (view.start, view.span, view.cursor);
+        let from = plot_frame(&ctx, &d, &mut view, vec![])[0].center();
+        let frame = |view: &mut View, events| render_plot(&ctx, &d, view, events);
+        for distance in [100., 1.] {
+            frame(
+                &mut view,
+                mouse(from, PointerButton::Primary, true, Modifiers::SHIFT),
+            );
+            let to = from + vec2(distance, 0.);
+            frame(&mut view, vec![Event::PointerMoved(to)]);
+            if distance > 1. {
+                let output = frame(
+                    &mut view,
+                    vec![Event::Key {
+                        key: Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::SHIFT,
+                    }],
+                );
+                assert!(
+                    !output
+                        .shapes
+                        .iter()
+                        .any(|s| matches!(&s.shape, Shape::Rect(r) if r.fill == RANGE_FILL))
+                );
+                frame(&mut view, vec![Event::PointerMoved(to + vec2(20., 0.))]);
+            }
+            frame(
+                &mut view,
+                mouse(to, PointerButton::Primary, false, Modifiers::NONE),
+            );
+            assert!(!view.selecting_range());
+            assert_eq!((view.start, view.span, view.cursor), before);
+        }
+    }
+
+    #[test]
+    fn double_click_restores_the_full_range_and_preserves_both_cursors() {
+        let ctx = Context::default();
+        let d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
+        let mut view = View::default();
+        view.fit(&d);
+        view.zoom(0.25, 0.3);
+        view.active = 1;
+        view.cursor = [0.00012, 0.00078];
+        let cursors = view.cursor;
+        let pos = plot_frame(&ctx, &d, &mut view, vec![])[1].center();
+        for pressed in [true, false, true, false] {
+            render_plot(
+                &ctx,
+                &d,
+                &mut view,
+                mouse(pos, PointerButton::Primary, pressed, Modifiers::NONE),
+            );
+        }
+        assert_eq!((view.start, view.span), (0., view.duration));
+        assert_eq!(view.cursor, cursors);
     }
 
     #[test]

@@ -141,6 +141,15 @@ impl App {
         let mut settings = false;
         let mut simulation = false;
         if self.dialog.is_none() && self.failure.is_none() && !ctx.memory(|m| m.any_popup_open()) {
+            if work
+                && !self.view.selecting_range()
+                && (!results || self.desktop.panes.layout != crate::panes::Layout::Plots)
+                && let Some(drawing) = &mut self.run.drawing
+                && !ctx.wants_keyboard_input()
+                && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+            {
+                drawing.select_tool();
+            }
             ctx.input_mut(|i| {
                 help = i.consume_key(Modifiers::NONE, Key::F1);
                 if idle {

@@ -13,7 +13,7 @@ If the application is missing, Cargo builds it on first launch. This requires a 
 
 1. Click **▶ Try example – TTL counter with LED** on the home screen. YACS checks the circuit, simulates 1 µs and displays the traces.
 2. Click **Channels (9)** to see the signal names and trace colors. Click a signal to show or hide its trace immediately. Adjust **Duration** if needed, then click **▶ Run** or press **F5**.
-3. Select cursor **A** or **B** and click the plot. Each trace shows both readings in its header. Click **×** next to a trace name to hide it. Select it under **Channels** to show it again. Point at the time of interest and scroll up to zoom in or down to zoom out. Drag with the right mouse button to pan. Click **Reset time axis** (**Fit** in a narrow pane) to show the full duration and return the cursors to 25% and 75%.
+3. Select cursor **A** or **B** and click the plot. Each trace shows both readings in its header. Click **×** next to a trace name to hide it. Select it under **Channels** to show it again. Point at the time of interest and scroll up to zoom in or down to zoom out. Drag with the right mouse button to pan. Drag with the middle mouse button or **Shift + left button** to select a time range. Release to zoom all traces to that range. **Esc** cancels the selection. Double-click with the left button to show the full duration and keep both cursors in place. Click **Reset time axis** (**Fit** in a narrow pane) to show the full duration and return the cursors to 25% and 75%.
 
 Choose **View → Home** to return home. **Help → Start guided tour** walks you through the six steps. Under **Edit → Application settings…**, choose a language and theme, move the channel panel to the right or reopen the last simulation at startup. By default, the language and theme follow the system settings.
 
@@ -129,7 +129,8 @@ The importer supports transient simulations with resistors, capacitors and indep
 Try the [KiCad voltage divider](examples/kicad/divider.kicad_sch). Click R1 and start the simulation. The output should read 2.5 V and the current through R1 should read 2.5 mA.
 
 - **Navigation** – Scroll to zoom, drag to pan and choose **Fit sheet** to reset the view. Use the sheet list or click a sheet box to navigate. **Find part** searches across sheets.
-- **ΔV** – Click the positive measurement point followed by the negative one. Use **Probe logic** to read the digital state of a supported gate pin.
+- **Toolbar** – **V/A** is active when a schematic opens. Click a wire to measure voltage or a pin to measure current. Use **↖** or **Esc** to switch to selection and cancel a pending difference measurement. In selection mode, click a component to open its properties. The **Schematic** menu also lists the tools.
+- **ΔV** – Click the positive measurement point followed by the negative one. Use **0/1** (Probe logic) to read the digital state of a supported gate pin.
 - **Colour wires** – Colour wires by their readings at the active cursor. Toggle again to restore the KiCad palette. A dash means no sample is available at that time. If a signal is missing, enable recording for it and run the simulation again.
 - **Save simulation as…** – Save your probes and voltage differences with the simulation. The file `kicad-view.json` next to `circuit.yacs_ckt` links to the original drawing. For older projects and XML imports, use **Tools → KiCad → Link schematic…** to attach the matching schematic.
 

@@ -21,6 +21,7 @@ use yacs::input::{Job, list};
 /// Electrical pins may support a current, a logic value and a voltage.
 #[derive(Default, PartialEq, Clone, Copy)]
 enum Mode {
+    Select,
     #[default]
     Auto,
     Difference,
@@ -248,7 +249,7 @@ impl Viewer {
                             if !self.differences.contains(&pair) {
                                 self.differences.push(pair)
                             }
-                            self.mode = Mode::Auto;
+                            self.set_mode(Mode::Auto);
                         }
                     } else {
                         self.first = Some(name)
@@ -424,18 +425,59 @@ impl Viewer {
         ui.toggle_value(&mut self.heat, l.t("heat"))
             .on_hover_text(l.tip("heat"));
     }
-    fn probes(&mut self, ui: &mut Ui, l: Language, channels: &Channels) {
-        let mode = self.mode;
-        ui.selectable_value(&mut self.mode, Mode::Auto, l.t("probe_auto"))
-            .on_hover_text(l.tip("probe_auto"));
-        ui.selectable_value(&mut self.mode, Mode::Difference, "ΔV")
-            .on_hover_text(l.tip("probe_diff"));
-        if channels.has_logic() {
-            ui.selectable_value(&mut self.mode, Mode::Logic, l.t("logic_tool"))
-                .on_hover_text(l.tip("probe_logic"));
-        }
+    fn set_mode(&mut self, mode: Mode) {
         if self.mode != mode {
-            self.first = None
+            self.first = None;
+            self.hover.clear();
+            self.mode = mode;
+        }
+    }
+
+    pub fn select_tool(&mut self) {
+        self.set_mode(Mode::Select);
+    }
+
+    /// Keep the toolbar and the sheet menu bound to the same active tool.
+    fn tools(&mut self, ui: &mut Ui, l: Language, logic: bool, menu: bool) {
+        for (mode, symbol, name, tip) in [
+            (Mode::Select, "↖", "select_tool", "select_tool"),
+            (Mode::Auto, "V/A", "probe_auto", "probe_auto"),
+            (Mode::Difference, "ΔV", "ΔV", "probe_diff"),
+            (Mode::Logic, "0/1", "logic_tool", "probe_logic"),
+        ] {
+            if mode == Mode::Logic && !logic {
+                continue;
+            }
+            let active = self.mode == mode;
+            let response = if menu {
+                ui.selectable_label(active, l.t(name))
+            } else {
+                let button = Button::new(RichText::new(symbol).strong())
+                    .selected(active)
+                    .min_size(vec2(31., 24.));
+                let response = ui.add(button);
+                if active {
+                    let r = response.rect;
+                    ui.painter().hline(
+                        r.x_range().shrink(4.),
+                        r.bottom() - 1.,
+                        Stroke::new(2_f32, crate::design::accent(ui)),
+                    );
+                }
+                response
+            };
+            if response
+                .on_hover_ui(|ui| {
+                    ui.strong(l.t(name));
+                    ui.label(l.tip(tip));
+                })
+                .clicked()
+            {
+                self.set_mode(mode);
+                if menu {
+                    ui.close_menu();
+                }
+            }
         }
     }
 
@@ -462,35 +504,43 @@ impl Viewer {
             ui.ctx().request_repaint();
         }
 
-        let compact = ready && (ui.available_width() < 840. || ui.available_height() < 300.);
+        let full_width = if ready { 840. } else { 680. };
+        let compact = ui.available_width() < full_width || ui.available_height() < 300.;
+        let logic = if ready {
+            !data.digital.is_empty()
+        } else {
+            channels.has_logic()
+        };
+        if !logic && self.mode == Mode::Logic {
+            self.select_tool();
+        }
         ui.horizontal_wrapped(|ui| {
-            if compact {
-                let key = match self.mode {
-                    Mode::Auto => l.t("sheet"),
-                    Mode::Logic => l.t("logic_tool"),
-                    Mode::Difference => "ΔV",
-                };
-                ui.menu_button(key, |ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().button_padding.x = 4.;
+            self.tools(ui, l, logic, false);
+            ui.separator();
+            ui.menu_button(l.t("sheet"), |ui| {
+                self.tools(ui, l, logic, true);
+                if compact {
+                    ui.separator();
                     self.navigation(ui, l);
-                    ui.separator();
-                    self.probes(ui, l, channels);
-                    ui.separator();
-                    self.playback(ui, data, view, l);
-                })
-                .response
-                .on_hover_text(l.tip("sheet"));
-                if ui.available_width() > 137.
-                    && ui
-                        .button(l.t("fit_sheet"))
-                        .on_hover_text(l.tip("fit_sheet"))
-                        .clicked()
-                {
-                    self.camera = Camera::default();
+                    if ready {
+                        ui.separator();
+                        self.playback(ui, data, view, l);
+                    }
                 }
-            } else {
+            })
+            .response
+            .on_hover_text(l.tip("sheet"));
+            if !compact {
                 self.navigation(ui, l);
-                ui.separator();
-                self.probes(ui, l, channels);
+            } else if ui.available_width() > 122.
+                && ui
+                    .button(l.t("fit_sheet"))
+                    .on_hover_text(l.tip("fit_sheet"))
+                    .clicked()
+            {
+                self.camera = Camera::default();
             }
             if !self.differences.is_empty() {
                 ui.menu_button(format!("ΔV ({})", self.differences.len()), |ui| {
@@ -527,6 +577,7 @@ impl Viewer {
                     ui.strong(format!("{a} − …"));
                 }
                 let key = match self.mode {
+                    Mode::Select => "select_hint",
                     Mode::Difference => "probe_diff",
                     Mode::Logic => "probe_logic",
                     Mode::Auto if ready => "probe_again",
@@ -631,13 +682,28 @@ impl Viewer {
             }
         }
         let clicked = response.clicked();
+        if self.mode == Mode::Select
+            && let Some(part) = part
+        {
+            if clicked {
+                self.part_action = Some(PartAction::Properties(part.name.clone()));
+            }
+            if !response.dragged() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
         if part.is_some() || compact && !self.hover.is_empty() {
             response.on_hover_ui(|ui| {
                 if compact && !self.hover.is_empty() {
                     ui.label(&self.hover);
                 }
                 if let Some(part) = part {
-                    ui.label(format!("{} · {}", part.name, l.t("inspect_hint")));
+                    let hint = if self.mode == Mode::Select {
+                        "select_hint"
+                    } else {
+                        "inspect_hint"
+                    };
+                    ui.label(format!("{} · {}", part.name, l.t(hint)));
                 }
             });
         }

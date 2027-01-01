@@ -182,12 +182,12 @@ impl Channels {
     fn add(&mut self, group: &str, name: String) {
         self.groups.entry(group.into()).or_default().insert(name);
     }
-    /// Hide the logic tool when the circuit only has analog branches.
+    /// Offer the logic probe only for digital signals enabled for recording.
     pub fn has_logic(&self) -> bool {
         self.groups
             .values()
             .flatten()
-            .any(|name| domain(name) == "digital")
+            .any(|name| domain(name) == "digital" && self.records(name))
     }
     /// Only expose channels that were resolved by the solver.
     pub fn contains(&self, name: &str) -> bool {

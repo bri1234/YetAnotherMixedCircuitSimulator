@@ -116,6 +116,14 @@ pub(super) fn pick(
     mode: Mode,
     signals: &Signals<'_>,
 ) -> Option<Hit> {
+    // Selection keeps subsheet navigation but never targets a measurement.
+    if mode == Mode::Select {
+        return sheet.parts.iter().find_map(|part| {
+            part.child
+                .filter(|_| map.rect(part.bounds).contains(mouse))
+                .map(Hit::Sheet)
+        });
+    }
     let probe = |net: &str| signal(sheet, net, mode, signals).map_or(Hit::Unknown, Hit::Signal);
     for c in &sheet.captions {
         if let Some(net) = &c.net
@@ -148,6 +156,7 @@ pub(super) fn pick(
             if d < nearest || (d <= nearest && mode == Mode::Logic) {
                 nearest = d;
                 hit = Some(match mode {
+                    Mode::Select => unreachable!("selection handled before probing"),
                     Mode::Logic => pin
                         .digital
                         .clone()

@@ -670,7 +670,95 @@ FLAG 160 96 0";
 }
 
 #[test]
-fn right_click_inspects_a_component_without_toggling_current() {
+fn compact_toolbar_menu_and_escape_share_the_same_tool() {
+    let ctx = Context::default();
+    crate::design::setup(&ctx);
+    let mut app = crate::App::default();
+    app.preferences.selected = Some(Language::English);
+    app.load_job(Path::new("../examples/mixed/simulation.yacs_sim"))
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    yacs::run(&app.run.job().unwrap(), dir.path(), &AtomicBool::new(false)).unwrap();
+    app.open(dir.path());
+    app.hide_left = false;
+    app.desktop.panes.layout = crate::panes::Layout::Left;
+    let visible = app.run.visible.clone();
+    let frame = |app: &mut crate::App, events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 500.))),
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        )
+    };
+    let click = |app: &mut crate::App, key: &str| {
+        frame(app, vec![]);
+        let output = frame(app, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == key => {
+                    let r = t.visual_bounding_rect();
+                    assert!(s.clip_rect.expand(1.).contains_rect(r), "clipped {key}");
+                    Some(r.center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {key}"));
+        for pressed in [true, false] {
+            frame(
+                app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    };
+    click(&mut app, "0/1");
+    assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Logic);
+    click(&mut app, "ΔV");
+    let viewer = app.run.drawing.as_mut().unwrap();
+    assert!(viewer.mode == Mode::Difference);
+    viewer.click(
+        Hit::Signal("V(clk)".into()),
+        &mut app.run.visible,
+        &mut app.data,
+    );
+    assert!(viewer.first.is_some());
+    frame(
+        &mut app,
+        vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+    let viewer = app.run.drawing.as_ref().unwrap();
+    assert!(viewer.mode == Mode::Select && viewer.first.is_none());
+    click(&mut app, "Schematic");
+    click(&mut app, "Probe logic");
+    assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Logic);
+    click(&mut app, "V/A");
+    assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Auto);
+    click(&mut app, "↖");
+    assert!(ctx.fonts(|fonts| fonts.has_glyph(&FontId::proportional(15.), '↖')));
+    assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Select);
+    assert_eq!(app.run.visible, visible);
+}
+
+#[test]
+fn right_click_and_selection_inspect_a_component_without_toggling_current() {
     let mut app = crate::App::default();
     app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
         .unwrap();
@@ -700,26 +788,39 @@ fn right_click_inspects_a_component_without_toggling_current() {
             _ => None,
         })
         .unwrap();
-    app.run.channels.selected = None;
-    for pressed in [true, false] {
-        let _ = ctx.run(
-            RawInput {
-                events: vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Secondary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-                ..Default::default()
-            },
-            |ctx| app.show(ctx),
-        );
+    assert!(
+        !output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "0/1"))
+    );
+    let visible = app.run.visible.clone();
+    for button in [PointerButton::Secondary, PointerButton::Primary] {
+        if button == PointerButton::Primary {
+            app.run.drawing.as_mut().unwrap().select_tool();
+        }
+        app.run.channels.selected = None;
+        for pressed in [true, false] {
+            let _ = ctx.run(
+                RawInput {
+                    events: vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| app.show(ctx),
+            );
+        }
+        assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
+        assert_eq!(app.run.spec, before);
+        assert_eq!(app.run.visible, visible);
     }
-    assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
-    assert_eq!(app.run.spec, before);
 }
 
 #[test]
