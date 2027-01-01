@@ -239,7 +239,8 @@ mod tests {
                                 "⚙  Settings"
                             },
                             "F5",
-                            "1 µs",
+                            "1",
+                            "µs",
                             if locale == "de" {
                                 "Messkanäle (9)"
                             } else {
@@ -384,6 +385,55 @@ mod tests {
         assert!(ctx.fonts(|fonts| fonts.has_glyph(&eframe::egui::FontId::proportional(15.), '⚙')));
     }
 
+    fn replace_duration(ctx: &eframe::egui::Context, app: &mut crate::App, value: &str) {
+        use eframe::egui::{Event, Key, Modifiers, RawInput};
+        let _ = ctx.run(
+            RawInput {
+                events: vec![
+                    Event::Key {
+                        key: Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::COMMAND,
+                    },
+                    Event::Text(value.to_owned()),
+                ],
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        );
+    }
+
+    #[test]
+    fn duration_toolbar_converts_minutes_and_hours_and_rejects_bad_input() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::Example("counter")).unwrap();
+        let labels = click(&ctx, &mut app, &["µs"]);
+        for unit in ["ps", "ns", "µs", "ms", "s", "Minuten", "Stunden"] {
+            assert!(labels.contains_key(unit), "missing {unit}");
+        }
+        click(&ctx, &mut app, &["Minuten", "1"]);
+        replace_duration(&ctx, &mut app, "1,5");
+        assert_eq!(app.run.spec["analysis"]["stop"], "90 s");
+        click(&ctx, &mut app, &["min", "Stunden"]);
+        assert_eq!(app.run.spec["analysis"]["stop"], "5400 s");
+        click(&ctx, &mut app, &["1,5"]);
+        replace_duration(&ctx, &mut app, "0");
+        assert_eq!(
+            app.perform(crate::Action::Start).unwrap_err().to_string(),
+            "invalid_duration"
+        );
+        assert!(app.run.worker.is_none());
+        replace_duration(&ctx, &mut app, "0.5");
+        assert_eq!(app.run.spec["analysis"]["stop"], "1800 s");
+    }
+
     #[test]
     fn example_opens_ready_to_run_and_duration_updates_the_job() {
         let ctx = eframe::egui::Context::default();
@@ -406,12 +456,15 @@ mod tests {
         app.run.automatic = true;
         let dir = tempfile::tempdir().unwrap();
         app.results = dir.path().to_owned();
-        click(&ctx, &mut app, &["1 µs", "500 ns"]);
+        click(&ctx, &mut app, &["1"]);
+        replace_duration(&ctx, &mut app, "500");
+        click(&ctx, &mut app, &["µs", "ns"]);
         assert_eq!(app.run.spec["analysis"]["stop"], "500 ns");
         assert!((app.run.job().unwrap().max_step - 5e-9).abs() < 1e-18);
         assert_eq!(app.run.original["analysis"]["stop"], "1 us");
-        click(&ctx, &mut app, &["500 ns", "Eigene Dauer…"]);
+        let dialog = click(&ctx, &mut app, &["⚙  Einstellungen"]);
         assert!(app.dialog.is_some());
+        assert!(!dialog.contains_key("Endzeit"));
         click(
             &ctx,
             &mut app,
@@ -482,6 +535,121 @@ mod tests {
             app.data.selection(),
             crate::channels::initial(&app.run.original)
         );
+    }
+
+    #[test]
+    fn result_actions_are_in_the_file_and_view_menus() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::ResultDir(
+            "../examples/divider/results".into(),
+        ))
+        .unwrap();
+        let labels = click(&ctx, &mut app, &[]);
+        for key in [
+            "Meldungen  0",
+            "Warnungen  0",
+            "Simulationsprotokoll",
+            "Laufstatistik",
+        ] {
+            assert!(labels.contains_key(key));
+        }
+        for key in ["Ergebnisse neu laden", "Neu laden", "Schrittdiagnose"] {
+            assert!(!labels.contains_key(key));
+        }
+
+        app.desktop.panes.layout = crate::panes::Layout::Sheet;
+        let toggle = ["Ansicht", "Schrittdiagnose"];
+        click(&ctx, &mut app, &toggle);
+        assert!(app.run.diagnostics);
+        assert_eq!(app.desktop.panes.layout, crate::panes::Layout::Left);
+        click(&ctx, &mut app, &toggle);
+        assert!(!app.run.diagnostics);
+
+        let visible = app.data.selection();
+        app.data.stats = serde_json::Value::Null;
+        click(&ctx, &mut app, &["Datei", "Ergebnisse neu laden"]);
+        assert!(app.data.stats.is_object());
+        assert_eq!(app.data.selection(), visible);
+    }
+
+    #[test]
+    fn run_statistics_toggle_and_show_only_available_measurements() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.open(Path::new("../examples/divider/results"));
+        let tab = "Laufstatistik";
+        let labels = click(&ctx, &mut app, &[tab]);
+        assert_eq!(app.console, Some("statistics"));
+        assert!(labels.contains_key("2.0000 ms"));
+        assert!(labels.contains_key("1.0000 ms"));
+        assert!(labels["Akzeptierte Schritte"].x > labels["Berechnungsdauer"].x);
+        click(&ctx, &mut app, &[tab]);
+        assert_eq!(app.console, None);
+        app.open(Path::new("../examples/digital/results"));
+        let labels = click(&ctx, &mut app, &[tab]);
+        assert!(labels.contains_key("—"));
+        assert!(labels.contains_key("4"));
+        assert!(!labels.contains_key("null"));
+        click(&ctx, &mut app, &["Simulationsprotokoll"]);
+        assert_eq!(app.console, Some("log"));
+        app.data.stats = serde_json::Value::Null;
+        click(&ctx, &mut app, &[tab]);
+        assert_eq!(app.console, Some("log"));
+    }
+
+    #[test]
+    fn run_statistics_fit_the_smallest_window() {
+        use eframe::egui::{Context, Pos2, RawInput, Rect, Shape, vec2};
+        for locale in ["de", "en"] {
+            let ctx = Context::default();
+            crate::design::setup(&ctx);
+            let mut app = crate::App {
+                preferences: Preferences::load(None, locale),
+                ..Default::default()
+            };
+            app.open(Path::new("../examples/divider/results"));
+            let l = app.preferences.language();
+            app.console = Some("statistics");
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(760., 500.));
+            let mut frame = || {
+                ctx.run(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        ..Default::default()
+                    },
+                    |ctx| app.show(ctx),
+                )
+            };
+            frame();
+            frame();
+            let output = frame();
+            for key in [
+                "statistics",
+                "runtime",
+                "simulated_time",
+                "min_step",
+                "max_step",
+                "accepted",
+                "rejected",
+                "iterations",
+                "convergence_failures",
+                "events",
+            ] {
+                let name = l.t(key);
+                assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                    Shape::Text(t) if t.galley.text() == name && screen.intersect(s.clip_rect).expand(1.).contains_rect(t.visual_bounding_rect())
+                )), "missing or clipped {name}");
+            }
+        }
     }
 
     #[test]
@@ -653,6 +821,78 @@ mod tests {
         assert!(labels.contains_key("Vorher · V(out)"));
         assert_eq!(app.view.cursor, cursors);
         assert_eq!(app.run.spec, spec);
+    }
+
+    #[test]
+    fn simulation_settings_use_the_window_width_and_keep_actions_visible() {
+        use eframe::egui::{Context, Pos2, RawInput, Rect, Shape, vec2};
+        for locale in ["de", "en"] {
+            let ctx = Context::default();
+            crate::design::setup(&ctx);
+            let mut app = crate::App {
+                preferences: Preferences::load(None, locale),
+                ..Default::default()
+            };
+            app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
+                .unwrap();
+            app.simulation_settings();
+            let lang = app.preferences.language();
+            for size in [
+                vec2(1180., 650.),
+                vec2(760., 500.),
+                vec2(540., 650.),
+                vec2(1600., 900.),
+            ] {
+                let screen = Rect::from_min_size(Pos2::ZERO, size);
+                let mut frame = || {
+                    ctx.run(
+                        RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| app.show(ctx),
+                    )
+                };
+                frame();
+                frame();
+                let output = frame();
+                let bounds = |key: &str| {
+                    let label = lang.t(key);
+                    let (rect, clip) = output
+                        .shapes
+                        .iter()
+                        .rev()
+                        .find_map(|s| match &s.shape {
+                            Shape::Text(t) if t.galley.text() == label => {
+                                Some((t.visual_bounding_rect(), s.clip_rect))
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("missing {label} at {size:?}"));
+                    assert!(
+                        screen.intersect(clip).expand(1.).contains_rect(rect),
+                        "{label} clipped at {size:?} {rect:?} {clip:?}"
+                    );
+                    rect
+                };
+                let parameters = bounds("job");
+                bounds("auto_step");
+                let recording = bounds("recording");
+                let apply = bounds("apply");
+                bounds("record_selected");
+                bounds("choose_output");
+                bounds("dismiss");
+                bounds("OK");
+                if size.x >= 760. {
+                    assert!(recording.left() > parameters.left() + 300.);
+                    assert!((recording.top() - parameters.top()).abs() < 5.);
+                    assert!(apply.right() - parameters.left() > 0.75 * size.x.min(1180.));
+                } else {
+                    assert!(recording.top() > parameters.bottom());
+                    assert!((recording.left() - parameters.left()).abs() < 5.);
+                }
+            }
+        }
     }
 
     #[test]

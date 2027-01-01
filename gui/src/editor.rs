@@ -127,6 +127,8 @@ pub struct Editor {
     undo: Vec<String>,
     error: String,
     selected: usize,
+    jump_to: Option<usize>,
+    reset_scroll: bool,
     tab: Tab,
     function: String,
     vectors: Option<Result<TruthTable>>,
@@ -147,6 +149,52 @@ impl Editor {
     pub fn open_file(&mut self, file: &Path, lang: Language) -> Result<()> {
         if self.can_discard(lang) {
             self.load(file)?;
+        }
+        Ok(())
+    }
+
+    fn is_current(&self, file: &Path) -> bool {
+        self.file == file
+            || matches!((self.file.canonicalize(), file.canonicalize()), (Ok(a), Ok(b)) if a == b)
+    }
+
+    /// Jump within an open draft without replacing its text or undo history.
+    pub fn open_model(&mut self, source: &input::ModelSource, lang: Language) -> Result<bool> {
+        let file = &source.file;
+        if !self.is_current(file) {
+            if !self.can_discard(lang) {
+                return Ok(false);
+            }
+            let mut next = Self::default();
+            next.load(file)?;
+            next.focus_model(&source.name)?;
+            *self = next;
+        } else {
+            self.focus_model(&source.name)?;
+        }
+        Ok(true)
+    }
+
+    fn focus_model(&mut self, name: &str) -> Result<()> {
+        ensure!(self.doc["models"].get(name).is_some(), "model_missing");
+        self.open = true;
+        self.picker = None;
+        self.open_error.clear();
+        self.dragging = None;
+        self.reset_scroll = true;
+        let prefix = format!("/models/{name}/");
+        if self.error.is_empty()
+            && let Some(index) = library::paths(&self.doc)
+                .iter()
+                .position(|p| p.starts_with(&prefix))
+        {
+            self.selected = index;
+            self.tab = Tab::Curves;
+            self.jump_to = None;
+        } else {
+            self.tab = Tab::Source;
+            self.jump_to = library::model_offset(&self.raw, self.toml(), name)
+                .map(|byte| self.raw[..byte].chars().count());
         }
         Ok(())
     }
@@ -486,6 +534,20 @@ impl Editor {
                 })
                 .response
                 .on_hover_text(lang.tip("menu_edit"));
+                if !browsing && !self.file.as_os_str().is_empty() && !libraries.is_empty() {
+                    ui.menu_button(lang.t("library_current"), |ui| {
+                        for file in libraries {
+                            if picker::link(ui, file) {
+                                ui.close_menu();
+                                if !self.is_current(file)
+                                    && let Err(e) = self.open_file(file, lang)
+                                {
+                                    self.open_error = format!("{e:#}");
+                                }
+                            }
+                        }
+                    });
+                }
             });
         });
         if close {
@@ -551,69 +613,81 @@ impl Editor {
         CentralPanel::default()
             .frame(crate::design::panel(ctx))
             .show(ctx, |ui| {
-                ScrollArea::vertical()
-                    .id_salt(("editor", self.picker.is_some()))
-                    .show(ui, |ui| {
-                        if !self.open_error.is_empty() {
-                            ui.colored_label(
-                                ui.visuals().error_fg_color,
-                                lang.t("library_open_failed"),
-                            );
-                            ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
-                        }
-                        if self.picker.is_some() || self.file.as_os_str().is_empty() {
-                            if let Some(file) =
-                                picker::choose(ui, lang, libraries, self.picker.as_mut())
-                            {
-                                self.open_error.clear();
-                                if let Err(e) = self.open_file(&file, lang) {
-                                    self.open_error = format!("{e:#}");
-                                }
+                let mut scroll = ScrollArea::vertical().id_salt(("editor", self.picker.is_some()));
+                if std::mem::take(&mut self.reset_scroll) {
+                    scroll = scroll.vertical_scroll_offset(0.);
+                }
+                scroll.show(ui, |ui| {
+                    if !self.open_error.is_empty() {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            lang.t("library_open_failed"),
+                        );
+                        ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
+                    }
+                    if self.picker.is_some() || self.file.as_os_str().is_empty() {
+                        if let Some(file) =
+                            picker::choose(ui, lang, libraries, self.picker.as_mut())
+                        {
+                            self.open_error.clear();
+                            if let Err(e) = self.open_file(&file, lang) {
+                                self.open_error = format!("{e:#}");
                             }
-                            return;
                         }
-                        ui.label(home::display_path(&self.file));
-                        if !self.error.is_empty() {
-                            ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
+                        return;
+                    }
+                    ui.label(home::display_path(&self.file));
+                    if !self.error.is_empty() {
+                        ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
+                    }
+                    if self.changed_table {
+                        ui.label(lang.t("reformat"));
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        if !library::paths(&self.doc).is_empty() {
+                            ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"))
+                                .on_hover_text(lang.tip("curve"));
                         }
-                        if self.changed_table {
-                            ui.label(lang.t("reformat"));
+                        if self.doc["functions"].is_object() {
+                            ui.selectable_value(
+                                &mut self.tab,
+                                Tab::TruthTable,
+                                lang.t("truth_table"),
+                            )
+                            .on_hover_text(lang.tip("truth_table"));
                         }
-                        ui.horizontal_wrapped(|ui| {
-                            if !library::paths(&self.doc).is_empty() {
-                                ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"))
-                                    .on_hover_text(lang.tip("curve"));
-                            }
-                            if self.doc["functions"].is_object() {
-                                ui.selectable_value(
-                                    &mut self.tab,
-                                    Tab::TruthTable,
-                                    lang.t("truth_table"),
-                                )
-                                .on_hover_text(lang.tip("truth_table"));
-                            }
-                            ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"))
-                                .on_hover_text(lang.tip("source"));
-                        });
-                        if self.tab == Tab::TruthTable {
-                            self.truth_table(ui, lang);
-                        } else if self.tab == Tab::Source {
-                            let mut draft = self.raw.clone();
-                            if ui
-                                .add(
-                                    TextEdit::multiline(&mut draft)
-                                        .code_editor()
-                                        .desired_rows(25)
-                                        .desired_width(f32::INFINITY),
-                                )
-                                .changed()
-                            {
-                                self.change(draft);
-                            }
-                        } else if let Err(e) = self.table(ui, lang) {
-                            self.error = format!("{e:#}");
-                        }
+                        ui.selectable_value(&mut self.tab, Tab::Source, lang.t("source"))
+                            .on_hover_text(lang.tip("source"));
                     });
+                    if self.tab == Tab::TruthTable {
+                        self.truth_table(ui, lang);
+                    } else if self.tab == Tab::Source {
+                        let mut draft = self.raw.clone();
+                        let mut edit = TextEdit::multiline(&mut draft)
+                            .code_editor()
+                            .desired_rows(25)
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
+                        if let Some(position) = self.jump_to.take() {
+                            let cursor = eframe::egui::text::CCursor::new(position);
+                            edit.state.cursor.set_char_range(Some(
+                                eframe::egui::text::CCursorRange::one(cursor),
+                            ));
+                            edit.state.store(ui.ctx(), edit.response.id);
+                            edit.response.request_focus();
+                            let rect = edit
+                                .galley
+                                .pos_from_ccursor(cursor)
+                                .translate(edit.galley_pos.to_vec2());
+                            ui.scroll_to_rect(rect, Some(Align::Center));
+                        }
+                        if edit.response.changed() {
+                            self.change(draft);
+                        }
+                    } else if let Err(e) = self.table(ui, lang) {
+                        self.error = format!("{e:#}");
+                    }
+                });
             });
         if let Some(error) = &self.save_error
             && crate::dialogs::error_dialog(ctx, lang, error, false)
@@ -625,6 +699,47 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn component_models_open_the_right_definition_and_preserve_drafts() {
+        let mut run = crate::run::Run::default();
+        run.load(Path::new("../examples/counter/simulation.yacs_sim"))
+            .unwrap();
+        let mut editor = Editor::default();
+        let lang = Language::English;
+        assert!(run.channels.model("R1").is_none());
+        editor
+            .open_model(run.channels.model("D1").unwrap(), lang)
+            .unwrap();
+        assert!(editor.file.ends_with("active.yacs_lib"));
+        assert!(editor.tab == Tab::Curves);
+        assert!(library::paths(&editor.doc)[editor.selected].starts_with("/models/LED_demo/"));
+        let draft = format!("  {}", editor.raw);
+        editor.change(draft.clone());
+        editor
+            .open_model(run.channels.model("U1").unwrap(), lang)
+            .unwrap();
+        assert!(editor.tab == Tab::Source);
+        assert_eq!(editor.raw, draft);
+        assert_eq!(editor.jump_to, Some(draft.find("\"TTL_demo\"").unwrap()));
+        editor.undo();
+        assert_eq!(editor.raw, editor.original);
+
+        for (project, id, key) in [
+            ("quad", "U1A", "\"74HC00\""),
+            ("digital", "U1", "NAND_ideal"),
+        ] {
+            run.load(Path::new(&format!(
+                "../examples/{project}/simulation.yacs_sim"
+            )))
+            .unwrap();
+            let source = run.channels.model(id).unwrap();
+            editor.open_model(source, lang).unwrap();
+            assert!(editor.tab == Tab::Source);
+            let start = editor.raw.find(&format!("[models.{key}]")).unwrap() + "[models.".len();
+            assert_eq!(editor.jump_to, Some(editor.raw[..start].chars().count()));
+        }
+    }
+
     #[test]
     fn invalid_library_preserves_draft() {
         let mut editor = Editor::default();

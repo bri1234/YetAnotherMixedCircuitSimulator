@@ -8,6 +8,29 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// Locate a model in the original document without reformatting it. References
+/// and other categories can have the same name as a model.
+pub fn model_offset(raw: &str, is_toml: bool, name: &str) -> Option<usize> {
+    use std::collections::BTreeMap;
+    if is_toml {
+        #[derive(serde::Deserialize)]
+        struct Library {
+            models: BTreeMap<toml::Spanned<String>, serde::de::IgnoredAny>,
+        }
+        let doc = toml::from_str::<Library>(raw).ok()?;
+        Some(doc.models.get_key_value(name)?.0.span().start)
+    } else {
+        // Borrow the exact value slice so even identical models are distinguishable.
+        type Fields<'a> = BTreeMap<String, &'a serde_json::value::RawValue>;
+        let root = serde_json::from_str::<Fields>(raw).ok()?;
+        let models = serde_json::from_str::<Fields>(root.get("models")?.get()).ok()?;
+        let value = models.get(name)?.get();
+        let start = value.as_ptr() as usize - raw.as_ptr() as usize;
+        let key = raw[..start].trim_end().strip_suffix(':')?.trim_end();
+        key.strip_suffix('"')?.rfind('"')
+    }
+}
+
 /// Find all editable curves by JSON pointer, including pin profile tables.
 pub fn paths(doc: &Value) -> Vec<String> {
     let mut result = Vec::new();

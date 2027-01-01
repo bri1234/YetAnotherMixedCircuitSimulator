@@ -129,7 +129,14 @@ impl App {
         let response = Modal::new(Id::new(key))
             .frame(Frame::popup(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
-                ui.set_width(470.);
+                let screen = ctx.screen_rect();
+                let simulation = matches!(dialog, Dialog::Simulation { .. });
+                let width = if simulation {
+                    (screen.width() - 64.).clamp(260., 980.)
+                } else {
+                    470.
+                };
+                ui.set_width(width);
                 ui.heading(l.t(key).trim_end_matches('…'));
                 ui.separator();
                 ScrollArea::vertical()

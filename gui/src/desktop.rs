@@ -17,7 +17,7 @@ pub fn menu_item(ui: &mut Ui, l: Language, enabled: bool, key: &str, shortcut: &
     }
 }
 
-fn activate(ctx: &Context, id: &str, open: &mut bool) {
+pub(crate) fn activate(ctx: &Context, id: &str, open: &mut bool) {
     if *open {
         let id = ViewportId::from_hash_of(id);
         ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
@@ -74,61 +74,59 @@ impl App {
         self.step = None;
     }
 
-    /// Common durations are one selection away. The dialog accepts arbitrary values.
-    fn duration_picker(&mut self, ui: &mut Ui, l: Language) -> bool {
-        let stop = &self.run.spec["analysis"]["stop"];
-        let current = crate::text(stop).replace("us", "µs");
-        let seconds = yacs::input::positive(stop, "s").unwrap_or(1.);
-        let mut custom = false;
-        let mut choice = None;
-        ui.label(l.t("duration"));
-        ComboBox::from_id_salt("duration")
-            .selected_text(&current)
-            .width(96.)
-            .height(350.)
-            .truncate()
+    fn duration_input(&mut self, ui: &mut Ui, l: Language) {
+        let duration = &mut self.run.duration;
+        ui.label(l.t("duration")).on_hover_text(l.tip("duration"));
+        let field = ui.add(
+            TextEdit::singleline(&mut duration.value)
+                .id_salt("duration_value")
+                .desired_width(68.)
+                .clip_text(true),
+        );
+        let mut changed = field.changed();
+        let unit_label = |unit| match unit {
+            "min" => l.t("minutes"),
+            "h" => l.t("hours"),
+            _ => unit,
+        };
+        ComboBox::from_id_salt("duration_unit")
+            .selected_text(duration.unit)
+            .width(58.)
+            .height(320.)
             .show_ui(ui, |ui| {
-                custom = ui
-                    .button(l.t("custom_duration"))
-                    .on_hover_text(l.tip("custom_duration"))
-                    .clicked();
-                ui.separator();
-                for unit in crate::run::TIME_UNITS {
-                    let scale = yacs::input::scale(unit, "s").unwrap();
-                    for value in [1, 2, 5, 10, 20, 50, 100, 200, 250, 500] {
-                        let ratio = value as f64 * scale / seconds;
-                        if !(0.1 - 1e-12..=10. + 1e-12).contains(&ratio) {
-                            continue;
-                        }
-                        let duration = format!("{value} {unit}");
-                        let active = (ratio - 1.).abs() < 1e-12;
-                        if ui
-                            .selectable_label(active, duration.replace("us", "µs"))
-                            .clicked()
-                            && !active
-                        {
-                            choice = Some(duration);
-                        }
-                    }
+                for unit in crate::run::DURATION_UNITS {
+                    changed |= ui
+                        .selectable_value(&mut duration.unit, unit, unit_label(unit))
+                        .changed();
                 }
             })
             .response
-            .on_hover_text(format!("{current} · {}", l.tip("duration")));
-        if let Some(duration) = choice {
-            if let Err(e) = self.run.set_duration(duration) {
-                self.failure = Some(format!("{e:#}"));
-            } else if self.message == "valid_job" {
+            .on_hover_text(unit_label(duration.unit));
+        if !duration.valid() {
+            ui.painter().rect_stroke(
+                field.rect,
+                3.,
+                Stroke::new(1.5_f32, ui.visuals().error_fg_color),
+                StrokeKind::Inside,
+            );
+            field.on_hover_text(l.t("invalid_duration"));
+        } else {
+            field.on_hover_text(l.t("stop_hint"));
+        }
+        if changed {
+            self.run.update_duration();
+            if self.message == "valid_job" || self.message == "invalid_duration" {
                 self.message.clear();
             }
         }
-        custom
     }
 
     pub fn toolbar(&mut self, ctx: &Context, l: Language) {
         let idle = self.run.worker.is_none();
         let work = self.page == Page::Work;
         let job = !self.run.spec.is_null();
-        let has_workspace = job || !self.data.meta.is_null();
+        let results = !self.data.meta.is_null();
+        let has_workspace = job || results;
         let mut channels_visible =
             !self.hide_left && !(self.run.channels.properties && ctx.screen_rect().width() < 980.);
         let channels_tip = l.tip(if channels_visible {
@@ -136,7 +134,7 @@ impl App {
         } else {
             "show_channels"
         });
-        let can_split = work && self.run.drawing.is_some() && !self.data.meta.is_null();
+        let can_split = work && self.run.drawing.is_some() && results;
         let mut action = None;
         let mut editor = false;
         let mut help = false;
@@ -167,6 +165,9 @@ impl App {
                     }
                     if menu_item(ui, l, idle, "open_results", "") {
                         action = Some(Action::Results);
+                    }
+                    if menu_item(ui, l, idle && results, "reload", "") {
+                        action = Some(Action::Reload);
                     }
                     ui.separator();
                     if menu_item(ui, l, idle, "import_any", "") {
@@ -241,6 +242,20 @@ impl App {
                         self.toggle_channels(ctx);
                         ui.close_menu();
                     }
+                    if ui
+                        .add_enabled(
+                            work && results,
+                            Checkbox::new(&mut self.run.diagnostics, l.t("diagnostics")),
+                        )
+                        .on_hover_text(l.t("diagnostics_hint"))
+                        .on_disabled_hover_text(l.t("no_attempts"))
+                        .changed()
+                    {
+                        if self.run.diagnostics {
+                            self.reveal_plots();
+                        }
+                        ui.close_menu();
+                    }
                 })
                 .response
                 .on_hover_text(l.tip("menu_view"));
@@ -309,7 +324,7 @@ impl App {
                                     action = Some(Action::Start);
                                 }
                                 ui.separator();
-                                simulation |= self.duration_picker(ui, l);
+                                self.duration_input(ui, l);
                             } else {
                                 self.run.playback(ui, l);
                             }

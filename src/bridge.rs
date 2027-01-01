@@ -89,13 +89,26 @@ pub struct Sensor {
     down: f64,
 }
 impl Sensor {
-    /// Choose a switching threshold from the last accepted input level.
-    fn threshold(&self, d: &Digital) -> f64 {
-        if d.sensors.get(&self.signal).is_some_and(|s| s == "1") {
-            self.down
-        } else {
-            self.up
+    /// Only accepted logic levels arm the opposite edge. Both detection and
+    /// sampling use the same voltage band, including for a Schmitt input.
+    fn edge(&self, high: bool, before: f64, after: f64) -> Option<f64> {
+        const BAND: f64 = 1e-8; // volts
+        // Positive distance means the input has entered the opposite state.
+        let distance = |v| if high { self.down - v } else { v - self.up };
+        let (a, b) = (distance(before), distance(after));
+        if b.abs() <= BAND {
+            // Entering the band reaches the threshold. Staying there retains
+            // the sampled value even if the last few floating-point bits vary.
+            return (a < -BAND).then_some(1.);
         }
+        if b < 0. {
+            return None;
+        }
+        Some(if a < 0. { -a / (b - a) } else { 0. })
+    }
+
+    fn voltage(&self, state: &[f64]) -> f64 {
+        state[self.p] - state[self.n]
     }
 }
 impl Analog {
@@ -183,34 +196,30 @@ impl Analog {
         }
         Ok(())
     }
+    /// None means no transition. Some(1) means one lands at the endpoint.
+    pub(crate) fn first_edge(&self, d: &Digital, prev: &[f64], x: &[f64]) -> Option<f64> {
+        self.sensors
+            .iter()
+            .filter_map(|s| {
+                let high = d.sensors.get(&s.signal).is_some_and(|v| v == "1");
+                s.edge(high, s.voltage(prev), s.voltage(x))
+            })
+            .min_by(f64::total_cmp)
+    }
+
     /// Return the earliest estimated crossing fraction in a trial segment.
     pub fn crossing(&self, d: &Digital, prev: &[f64], x: &[f64]) -> f64 {
-        let mut fraction = 1_f64;
-        for s in &self.sensors {
-            let threshold = s.threshold(d);
-            let a = prev[s.p] - prev[s.n] - threshold;
-            let b = x[s.p] - x[s.n] - threshold;
-            if a * b < 0. && b.abs() > 1e-8 && a.abs() > 1e-12 {
-                fraction = fraction.min(a / (a - b))
-            }
-        }
-        fraction
+        self.first_edge(d, prev, x).unwrap_or(1.)
     }
-    /// Sample inputs only at accepted time points, retaining hysteresis in the dead band.
+
+    /// Only commit transitions after the analog solution has been accepted.
     pub fn sense(&self, d: &mut Digital, x: &[f64], prev: Option<&[f64]>) {
         for s in &self.sensors {
-            let u = x[s.p] - x[s.n];
-            let high = if let Some(before) = prev
-                && (u - s.threshold(d)).abs() < 1e-8
-                && (u - (before[s.p] - before[s.n])).abs() > 1e-11
-            {
-                u > before[s.p] - before[s.n]
-            } else if s.up == s.down {
-                u >= s.up
-            } else if d.sensors.contains_key(&s.signal) {
-                u > s.down && (u >= s.up || d.sensors[&s.signal] == "1")
-            } else {
-                u >= s.up
+            let u = s.voltage(x);
+            let last = d.sensors.get(&s.signal).is_some_and(|v| v == "1");
+            let high = match prev {
+                Some(before) => last ^ s.edge(last, s.voltage(before), u).is_some(),
+                None => u >= s.up || (last && u > s.down),
             };
             d.sensors
                 .insert(s.signal.clone(), if high { "1" } else { "0" }.into());
@@ -265,5 +274,42 @@ impl Analog {
         }
         ensure!(found, "unknown current {id}.{pin}");
         Ok(sum)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn million_clock_edges_with_roundoff_at_the_threshold() {
+        let net = Analog {
+            names: vec![],
+            parts: vec![],
+            sensors: vec![Sensor {
+                signal: "CLK".into(),
+                p: 1,
+                n: 0,
+                up: 1.4,
+                down: 1.4,
+            }],
+        };
+        let mut digital = Digital::default();
+        let mut start = [0., 0.];
+        net.sense(&mut digital, &start, None);
+        for i in 0..1_000_000 {
+            let rising = i % 2 == 0;
+            let end = [0., if rising { 5. } else { 0. }];
+            let near = [0., 1.4 + if rising { -1.59e-12 } else { 1.59e-12 }];
+            let expected = if rising { "1" } else { "0" };
+            let fraction = net.first_edge(&digital, &start, &end).unwrap();
+            assert!((fraction - if rising { 0.28 } else { 0.72 }).abs() < 1e-14);
+            net.sense(&mut digital, &near, Some(&start));
+            assert_eq!(digital.sensors["CLK"], expected);
+            assert_eq!(net.first_edge(&digital, &near, &end), None);
+            net.sense(&mut digital, &end, Some(&near));
+            assert_eq!(digital.sensors["CLK"], expected);
+            start = end;
+        }
     }
 }

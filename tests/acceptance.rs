@@ -170,6 +170,77 @@ fn mixed_edges() {
     let rows = samples(&path);
     assert!(rows.iter().any(|r| r[2] < 0.1) && rows.iter().any(|r| r[2] > 4.9));
 }
+/// The TTL clock previously retriggered at 8.21112 us and forced a 1 fs step.
+#[test]
+fn counter_clock_edges_are_processed_once() {
+    let mut job = project("counter");
+    job.stop = 10e-6;
+    job.digital.push("U1.CLK".into());
+    let path = execute(&job, true);
+    let stats = report(&path, "statistics");
+    assert_eq!(stats["simulated_time_s"], job.stop);
+    assert_eq!(stats["convergence_failures"], 0);
+    assert_eq!(report(&path, "diagnostics")["entries"], json!([]));
+    let trace = fs::read_to_string(path.join("digital.csv")).unwrap();
+    let mut edges = 0;
+    let mut toggles = 0;
+    for row in trace.lines().skip(1) {
+        let mut fields = row.split(',');
+        let t: f64 = fields.next().unwrap().parse().unwrap();
+        if t == 0. {
+            continue;
+        }
+        let (ns, index) = match fields.nth(1).unwrap() {
+            "U1.CLK" => {
+                let i = edges;
+                edges += 1;
+                (
+                    (i / 2) as f64 * 200. + if i % 2 == 0 { 11.12 } else { 96.88 },
+                    i,
+                )
+            }
+            "U1.Q0" => {
+                // Reset masks the first rising edge. Q0 then follows after 8 ns.
+                toggles += 1;
+                (toggles as f64 * 200. + 19.12, toggles - 1)
+            }
+            _ => continue,
+        };
+        assert!((t - ns * 1e-9).abs() < 1e-15, "{row}");
+        assert_eq!(
+            fields.next().unwrap(),
+            if index % 2 == 0 { "1" } else { "0" }
+        );
+    }
+    assert_eq!((edges, toggles), (100, 49));
+}
+
+/// An edge 0.4 fs after the source breakpoint cannot be resolved at min_step.
+#[test]
+fn sub_minimum_edge_uses_valid_endpoint_and_warns() {
+    let mut job = project("mixed");
+    job.stop = 12e-9;
+    job.lib["families"]["CMOS_demo_5V"]["input"]["threshold"] = json!("1 uV");
+    job.digital = vec!["U1A.A".into()];
+    let path = execute(&job, true);
+    let trace = fs::read_to_string(path.join("digital.csv")).unwrap();
+    let rows: Vec<_> = trace.lines().skip(1).collect();
+    assert_eq!(rows.len(), 2, "{trace}");
+    assert!(rows[0].ends_with(",U1A.A,0") && rows[1].ends_with(",U1A.A,1"));
+    let t: f64 = rows[1].split(',').next().unwrap().parse().unwrap();
+    assert!(t > 10e-9 + 1e-15 && t <= 11e-9);
+    let diagnostics = report(&path, "diagnostics");
+    let warning = &diagnostics["entries"][0];
+    assert_eq!(warning["code"], "THRESHOLD_FALLBACK");
+    assert_eq!(warning["severity"], "warning");
+    assert!((warning["time_s"].as_f64().unwrap() - t).abs() < 1e-21);
+    assert!(
+        fs::read_to_string(path.join("simulation.log"))
+            .unwrap()
+            .contains("THRESHOLD_FALLBACK")
+    );
+}
+
 /// A feedback oscillator needs an explicit capacitor initial condition.
 #[test]
 fn schmitt_feedback() {

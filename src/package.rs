@@ -51,6 +51,9 @@ pub fn expand(job: &mut Job) -> Result<()> {
                 && used.len() == c["pins"].as_object().unwrap().len(),
             "{id}: incomplete package"
         );
+        if let Some(source) = job.model_sources.get(text(&c["model"])).cloned() {
+            job.model_sources.insert(key.clone(), source);
+        }
         job.lib["models"][&key] =
             json!({"kind":"gate","family":family,"delay":delay,"logic":{"function":function}});
     }

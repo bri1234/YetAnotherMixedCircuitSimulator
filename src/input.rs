@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs,
     path::{Path, PathBuf},
 };
@@ -185,6 +185,13 @@ pub fn seconds(v: &Value, default: f64) -> Result<f64> {
         positive(v, "s")
     }
 }
+/// Original library definition, also retained for synthesized package gates.
+#[derive(Clone, Debug)]
+pub struct ModelSource {
+    pub file: PathBuf,
+    pub name: String,
+}
+
 /// Project snapshot with libraries merged by category.
 #[derive(Clone, Debug)]
 pub struct Job {
@@ -193,6 +200,7 @@ pub struct Job {
     pub spec: Value,
     pub circuit: Value,
     pub lib: Value,
+    pub model_sources: BTreeMap<String, ModelSource>,
     pub stop: f64,
     pub max_step: f64,
     pub interval: Option<f64>,
@@ -218,6 +226,7 @@ impl Job {
             .canonicalize()?;
         let circuit = read(&circuit_file, "circuit")?;
         let mut lib = json!({});
+        let mut model_sources = BTreeMap::new();
         for entry in list(&circuit["libraries"]) {
             let p = circuit_file.parent().unwrap().join(text(entry));
             let doc = read(&p, "model")?;
@@ -228,6 +237,15 @@ impl Job {
                         "{}: duplicate {cat}.{key}",
                         p.display()
                     );
+                    if cat == "models" {
+                        model_sources.insert(
+                            key.clone(),
+                            ModelSource {
+                                file: p.clone(),
+                                name: key.clone(),
+                            },
+                        );
+                    }
                     lib[cat][key] = value.clone();
                 }
             }
@@ -249,6 +267,7 @@ impl Job {
             spec,
             circuit,
             lib,
+            model_sources,
             stop,
             max_step,
             interval,

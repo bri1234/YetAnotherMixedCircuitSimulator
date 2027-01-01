@@ -1,6 +1,11 @@
 //! Docked simulation workspace and contextual guidance.
 use crate::{
-    Action, App, Page, channels::Selection, design::*, home, i18n::Language, list, panes, text,
+    Action, App, Page,
+    channels::{PartAction, Selection, part_menu},
+    design::*,
+    home,
+    i18n::Language,
+    list, panes, text,
     view::HideTrace,
 };
 use eframe::egui::*;
@@ -109,6 +114,27 @@ impl App {
         ui.label(l.t("drop_hint"));
     }
 
+    fn handle_part(&mut self, ctx: &Context, l: Language, action: PartAction) {
+        match action {
+            PartAction::Properties(id) => {
+                self.run.channels.selected = Some(id);
+                self.run.channels.properties = true;
+            }
+            PartAction::EditModel(id) => {
+                if let Some(source) = self.run.channels.model(&id) {
+                    let was_open = self.editor.open;
+                    match self.editor.open_model(source, l) {
+                        Ok(true) if was_open => {
+                            crate::desktop::activate(ctx, "model_editor", &mut self.editor.open)
+                        }
+                        Ok(_) => {}
+                        Err(e) => self.failure = Some(format!("{e:#}")),
+                    }
+                }
+            }
+        }
+    }
+
     fn channels_panel(&mut self, ui: &mut Ui, l: Language) {
         let job = !self.run.spec.is_null();
         if job {
@@ -118,36 +144,30 @@ impl App {
                     .size(17.),
             )
             .on_hover_text(home::display_path(&self.run.file));
+            let mut action = None;
             ui.collapsing(l.t("parts"), |ui| {
-                let channels = &mut self.run.channels;
+                let channels = &self.run.channels;
                 for (id, part) in &channels.parts {
-                    let kind = part["model"].as_str().unwrap_or(text(&part["kind"]));
-                    if ui
+                    let source = channels.model(id);
+                    let kind = source.map_or_else(|| text(&part["kind"]), |m| m.name.as_str());
+                    let row = ui
                         .selectable_label(
                             channels.properties && channels.selected.as_ref() == Some(id),
                             format!("{id}   {kind}"),
                         )
-                        .on_hover_text(l.tip("properties"))
-                        .clicked()
+                        .on_hover_text(l.tip("properties"));
+                    if row.clicked() {
+                        action = Some(PartAction::Properties(id.clone()));
+                    }
+                    if source.is_some()
+                        && let Some(chosen) = part_menu(&row, l, id)
                     {
-                        channels.selected = Some(id.clone());
-                        channels.properties = true;
+                        action = Some(chosen);
                     }
                 }
             });
-            if !self.run.channels.libraries.is_empty() {
-                ui.collapsing(l.t("models"), |ui| {
-                    for file in &self.run.channels.libraries {
-                        if ui
-                            .link(file.file_name().unwrap_or_default().to_string_lossy())
-                            .on_hover_text(l.tip("open_library"))
-                            .clicked()
-                            && let Err(e) = self.editor.open_file(file, l)
-                        {
-                            self.message = format!("{e:#}");
-                        }
-                    }
-                });
+            if let Some(action) = action {
+                self.handle_part(ui.ctx(), l, action);
             }
             ui.separator();
         }
@@ -167,7 +187,7 @@ impl App {
         }
     }
 
-    fn reveal_plots(&mut self) {
+    pub(crate) fn reveal_plots(&mut self) {
         if !self.data.meta.is_null() && self.desktop.panes.layout == panes::Layout::Sheet {
             self.desktop.panes.layout = panes::Layout::Left;
         }
@@ -244,7 +264,11 @@ impl App {
                 _ => key,
             };
             ui.strong(name);
-            if let Some(fields) = value.as_object() {
+            if key == "model"
+                && let Some(source) = c.model(id)
+            {
+                ui.monospace(&source.name);
+            } else if let Some(fields) = value.as_object() {
                 for (k, v) in fields {
                     ui.monospace(format!(
                         "{k}  {}",
@@ -366,9 +390,8 @@ impl App {
                             &mut self.data,
                             &mut self.view,
                         );
-                        if let Some(id) = drawing.inspect.take() {
-                            self.run.channels.properties = true;
-                            self.run.channels.selected = Some(id);
+                        if let Some(action) = drawing.part_action.take() {
+                            self.handle_part(ctx, l, action);
                         }
                     } else {
                         drawing.hidden(&self.run.visible, &mut self.data);

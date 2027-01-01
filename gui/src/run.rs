@@ -22,7 +22,73 @@ use yacs::{
     kicad,
 };
 
-pub const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
+const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
+
+pub const DURATION_UNITS: [&str; 7] = ["ps", "ns", "µs", "ms", "s", "min", "h"];
+
+/// Keep in-progress input separate from the last valid simulation request.
+#[derive(Clone, Default)]
+pub struct DurationInput {
+    pub value: String,
+    pub unit: &'static str,
+}
+
+impl DurationInput {
+    fn from_stop(stop: &Value, seconds: f64) -> Self {
+        let (number, unit) = text(stop).split_once(' ').unwrap();
+        let unit = if unit == "us" { "µs" } else { unit };
+        if let Some(unit) = DURATION_UNITS.into_iter().find(|&u| u == unit) {
+            Self {
+                value: number.to_owned(),
+                unit,
+            }
+        } else if unit == "fs" {
+            Self {
+                value: (seconds / 1e-12).to_string(),
+                unit: "ps",
+            }
+        } else {
+            // Older projects can also use ks, Ms or Gs.
+            Self {
+                value: seconds.to_string(),
+                unit: "s",
+            }
+        }
+    }
+
+    /// The file format uses SI units even when the toolbar shows minutes or hours.
+    fn parsed(&self) -> Option<(f64, &'static str)> {
+        let text = self.value.trim();
+        let value = if text.contains(',') {
+            text.replace(',', ".").parse::<f64>().ok()?
+        } else {
+            text.parse::<f64>().ok()?
+        };
+        let (value, unit) = match self.unit {
+            "min" => (value * 60., "s"),
+            "h" => (value * 3600., "s"),
+            "µs" => (value, "us"),
+            unit => (value, unit),
+        };
+        let seconds = value * input::scale(unit, "s").ok()?;
+        (seconds.is_finite() && seconds > 0.).then_some((value, unit))
+    }
+
+    pub fn valid(&self) -> bool {
+        self.parsed().is_some()
+    }
+}
+
+/// The solver adapts its time step within the specified limits.
+fn auto_limit(a: &mut Value, cap: &Value) {
+    if let Ok(stop) = input::positive(&a["stop"], "s") {
+        let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
+        let initial = input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
+        let cap = input::positive(cap, "s").unwrap_or(stop);
+        let step = (stop / 100.).min(cap).max(initial).max(min);
+        a["max_step"] = json!(format!("{step:e} s"));
+    }
+}
 
 /// Mutable request for the next run and transient state for the current one.
 #[derive(Default)]
@@ -32,6 +98,7 @@ pub struct Run {
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
+    pub duration: DurationInput,
     /// Only the presentation changes when the user clicks a probe.
     pub visible: Value,
     pub drawing: Option<crate::schematic::Viewer>,
@@ -59,10 +126,16 @@ impl Run {
         }
     }
 
-    pub fn set_duration(&mut self, stop: String) -> Result<()> {
-        let mut draft = SimulationSettings::new(self);
-        draft.analysis["stop"] = json!(stop);
-        draft.apply(self)
+    pub fn update_duration(&mut self) {
+        if let Some((value, unit)) = self.duration.parsed() {
+            self.spec["analysis"]["stop"] = json!(format!("{value} {unit}"));
+            if self.automatic {
+                auto_limit(
+                    &mut self.spec["analysis"],
+                    &self.original["analysis"]["max_step"],
+                );
+            }
+        }
     }
 
     /// Build the channel list before replacing the current job.
@@ -79,6 +152,7 @@ impl Run {
                 Some(crate::schematic::Viewer::from_netlist(&job, &channels))
             }
         };
+        self.duration = DurationInput::from_stop(&spec["analysis"]["stop"], job.stop);
         self.file = file;
         self.channels = channels;
         self.visible = channels::initial(&spec);
@@ -93,6 +167,7 @@ impl Run {
     }
 
     pub fn job(&self) -> Result<Job> {
+        ensure!(self.duration.valid(), "invalid_duration");
         let mut spec = self.spec.clone();
         if spec["recording"] != "selected" {
             self.channels.record_all(&mut spec["output"]);
@@ -230,7 +305,7 @@ impl SimulationSettings {
 
     pub fn apply(&mut self, run: &mut Run) -> Result<()> {
         if self.automatic {
-            self.auto_limit();
+            auto_limit(&mut self.analysis, &self.cap);
         }
         let mut candidate = run.spec.clone();
         candidate["analysis"] = self.analysis.clone();
@@ -257,12 +332,26 @@ impl SimulationSettings {
         Ok(())
     }
 
+    /// Align inputs within each section, stacking only when the label would crowd the editor.
+    fn field(ui: &mut Ui, label: &str, hint: &str, editor: impl FnOnce(&mut Ui)) {
+        if ui.available_width() < 340. {
+            ui.label(label).on_hover_text(hint);
+            ui.horizontal(editor);
+        } else {
+            ui.horizontal(|ui| {
+                let input_x = ui.cursor().left() + 154.;
+                ui.label(label).on_hover_text(hint);
+                ui.add_space((input_x - ui.cursor().left()).max(0.));
+                editor(ui);
+            });
+        }
+    }
+
     fn time(ui: &mut Ui, a: &mut Value, key: &str, label: &str, hint: &str) {
         let current = text(&a[key]).to_owned();
         let (v, u) = current.split_once(' ').unwrap_or(("1", "fs"));
         let (mut value, mut unit) = (v.to_owned(), u.to_owned());
-        ui.label(label).on_hover_text(hint);
-        ui.horizontal(|ui| {
+        Self::field(ui, label, hint, |ui| {
             let edited = ui
                 .add(TextEdit::singleline(&mut value).desired_width(95.))
                 .on_hover_text(hint)
@@ -283,18 +372,6 @@ impl SimulationSettings {
                 a[key] = json!(format!("{} {unit}", value.replace(',', ".")));
             }
         });
-    }
-
-    /// The solver adapts its time step within the specified limits.
-    fn auto_limit(&mut self) {
-        let a = &mut self.analysis;
-        if let Ok(stop) = input::positive(&a["stop"], "s") {
-            let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
-            let initial = input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
-            let cap = input::positive(&self.cap, "s").unwrap_or(stop);
-            let step = (stop / 100.).min(cap).max(initial).max(min);
-            a["max_step"] = json!(format!("{step:e} s"));
-        }
     }
 
     fn count(&self) -> usize {
@@ -329,7 +406,7 @@ impl SimulationSettings {
         );
         ScrollArea::vertical()
             .id_salt("recorded_signals")
-            .max_height(190.)
+            .max_height((ui.ctx().screen_rect().height() - 410.).clamp(140., 360.))
             .show(ui, |ui| {
                 channels.picker(
                     ui,
@@ -342,17 +419,43 @@ impl SimulationSettings {
     }
 
     pub fn show(&mut self, ui: &mut Ui, lang: Language, channels: &Channels) {
-        Self::time(
-            ui,
-            &mut self.analysis,
-            "stop",
-            lang.t("stop_time"),
-            lang.t("stop_hint"),
+        if ui.available_width() < 680. {
+            self.parameters(ui, lang);
+            ui.separator();
+            self.recording(ui, lang, channels);
+            ui.separator();
+            self.results(ui, lang);
+            return;
+        }
+
+        let spacing = ui.spacing().item_spacing.x;
+        ui.spacing_mut().item_spacing.x = 28.;
+        ui.columns(2, |cols| {
+            for col in &mut *cols {
+                col.spacing_mut().item_spacing.x = spacing;
+            }
+            cols[0].vertical(|ui| {
+                self.parameters(ui, lang);
+                ui.separator();
+                self.results(ui, lang);
+            });
+            cols[1].vertical(|ui| self.recording(ui, lang, channels));
+        });
+        ui.spacing_mut().item_spacing.x = spacing;
+        let rect = ui.min_rect();
+        ui.painter().vline(
+            rect.center().x,
+            rect.y_range(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
         );
+    }
+
+    fn parameters(&mut self, ui: &mut Ui, lang: Language) {
+        ui.strong(lang.t("job"));
         ui.checkbox(&mut self.automatic, lang.t("auto_step"))
             .on_hover_text(lang.t("step_hint"));
         if self.automatic {
-            self.auto_limit();
+            auto_limit(&mut self.analysis, &self.cap);
         }
         ui.small(format!(
             "{}   {}",
@@ -397,31 +500,32 @@ impl SimulationSettings {
                 ("atol_v", "voltage_tol", "1 uV"),
                 ("atol_i", "current_tol", "1 nA"),
             ] {
-                ui.label(lang.t(label)).on_hover_text(lang.t("tol_hint"));
-                let mut value = solver[key].as_str().unwrap_or(default).to_owned();
-                if ui
-                    .add(TextEdit::singleline(&mut value).desired_width(145.))
-                    .changed()
-                {
-                    solver[key] = json!(value);
-                }
+                Self::field(ui, lang.t(label), lang.t("tol_hint"), |ui| {
+                    let mut value = solver[key].as_str().unwrap_or(default).to_owned();
+                    if ui
+                        .add(TextEdit::singleline(&mut value).desired_width(145.))
+                        .changed()
+                    {
+                        solver[key] = json!(value);
+                    }
+                });
             }
             let mut rtol = solver["rtol"].as_f64().unwrap_or(4e-5);
-            ui.label(lang.t("relative_tol"))
-                .on_hover_text(lang.t("tol_hint"));
-            if ui
-                .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
-                .changed()
-            {
-                solver["rtol"] = json!(rtol);
-            }
+            Self::field(ui, lang.t("relative_tol"), lang.t("tol_hint"), |ui| {
+                if ui
+                    .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
+                    .changed()
+                {
+                    solver["rtol"] = json!(rtol);
+                }
+            });
             if solver != json!({}) {
                 a["solver"] = solver;
             }
         });
-        ui.separator();
-        self.recording(ui, lang, channels);
-        ui.separator();
+    }
+
+    fn results(&mut self, ui: &mut Ui, lang: Language) {
         ui.strong(lang.t("output"));
         if ui
             .button(lang.t("choose_output"))
@@ -584,7 +688,8 @@ mod tests {
         saved.load(&file).unwrap();
         assert_eq!(saved.visible, json!({"analog":["V(out_n)"], "digital":[]}));
         assert!(SimulationSettings::new(&saved).selected_only);
-        saved.set_duration("160 ns".into()).unwrap();
+        saved.duration.value = "160".into();
+        saved.update_duration();
         saved.launch(dir.path()).unwrap();
         let worker = saved.worker.take().unwrap();
         worker.handle.join().unwrap().unwrap();
@@ -603,6 +708,61 @@ mod tests {
                 .skip(1)
                 .all(|row| row.split(',').nth(2) == Some("U1A.Y"))
         );
+    }
+
+    #[test]
+    fn duration_units_preserve_physical_time_and_reject_invalid_values() {
+        for (unit, seconds) in DURATION_UNITS
+            .into_iter()
+            .zip([1e-12, 1e-9, 1e-6, 1e-3, 1., 60., 3600.])
+        {
+            let input = DurationInput {
+                value: "2,5".into(),
+                unit,
+            };
+            let (n, stored) = input.parsed().unwrap();
+            assert_eq!(n * input::scale(stored, "s").unwrap(), seconds * 2.5);
+        }
+        for (old, number, unit) in [
+            ("1 us", "1", "µs"),
+            ("1 fs", "0.001", "ps"),
+            ("1 ks", "1000", "s"),
+        ] {
+            let stop = json!(old);
+            let d = DurationInput::from_stop(&stop, input::positive(&stop, "s").unwrap());
+            assert_eq!((d.value.as_str(), d.unit), (number, unit));
+        }
+        for value in ["", "0", "-1", "NaN", "inf", "1e308", "1,2.3"] {
+            assert!(
+                !DurationInput {
+                    value: value.into(),
+                    unit: "h"
+                }
+                .valid()
+            );
+        }
+    }
+
+    #[test]
+    fn duration_survives_settings_and_saving() {
+        let mut run = Run::default();
+        run.load(Path::new("../examples/divider/simulation.yacs_sim"))
+            .unwrap();
+        run.duration = DurationInput {
+            value: "0,25".into(),
+            unit: "h",
+        };
+        run.update_duration();
+        SimulationSettings::new(&run).apply(&mut run).unwrap();
+        assert_eq!(run.duration.unit, "h");
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("duration.yacs_sim");
+        run.save_as(&file).unwrap();
+        let mut reopened = Run::default();
+        reopened.load(&file).unwrap();
+        assert_eq!(reopened.job().unwrap().stop, 900.);
+        assert_eq!(reopened.duration.value, "900");
+        assert_eq!(reopened.duration.unit, "s");
     }
 
     #[test]

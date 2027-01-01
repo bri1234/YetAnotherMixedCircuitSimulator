@@ -22,7 +22,9 @@ Die Ereignissimulation verarbeitet die NAND-Referenz, Zustands- und Wahrheitstab
 
 ## M4 – Kopplung
 
-Die beiden 5-V-Profile unter `examples/models/families.yacs_lib` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Schwellendurchgänge werden über Teilintervalle eingegrenzt. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger. Sehr kurze Pulse zwischen Stützstellen erfordern eine angepasste maximale Schrittweite.
+Die beiden 5-V-Profile unter `examples/models/families.yacs_lib` sind illustrative Näherungen. Es gibt keine Garantie für Strombelastbarkeit oder Timing realer ICs. Der DC-Start verwendet einen vorläufigen LOW-Treiber und löst die Kopplung bis zum stabilen Zustand. Rückgekoppelte Oszillatoren benötigen ggf. eine Initialspannung. Verifiziert sind CMOS-Pulsfolge, zwei Lastkennlinien, Tristate, Open Collector mit Pull-up und ein rückgekoppelter Schmitt-Trigger.
+
+Die Flankenerkennung prüft beide Hälften eines gültigen Analogschritts. Der zuletzt übernommene Logikpegel bestimmt die nächste mögliche Schaltrichtung. Erkennung und Übernahme verwenden dieselbe Toleranz von 10 nV. Die Simulation interpoliert den Schaltzeitpunkt und prüft höchstens drei kürzere Schritte. Bei numerischen Problemen oder erreichten Grenzen wertet sie den Logikpegel am Ende des letzten gültigen Schritts mit erkanntem Schwellendurchgang aus und meldet `THRESHOLD_FALLBACK`. Der Schaltzeitpunkt kann sich dadurch verschieben. Sehr kurze Pulse zwischen Stützstellen können unentdeckt bleiben. Die Fehlergrenzen für den Analogschritt gelten weiterhin.
 
 ## M5 – Demonstrator
 

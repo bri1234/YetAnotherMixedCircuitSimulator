@@ -5,7 +5,7 @@ mod geometry;
 mod model;
 mod sexpr;
 use crate::{
-    channels::{Channels, domain},
+    channels::{Channels, PartAction, domain, part_menu},
     data::Data,
     i18n::Language,
     view::{View, si, signal_color},
@@ -119,7 +119,8 @@ pub struct Viewer {
     drawing: Drawing,
     page: usize,
     camera: Camera,
-    pub inspect: Option<String>,
+    menu_part: Option<String>,
+    pub part_action: Option<PartAction>,
     mode: Mode,
     first: Option<String>,
     differences: Vec<[String; 2]>,
@@ -149,7 +150,8 @@ impl Viewer {
             drawing,
             page: 0,
             camera: Camera::default(),
-            inspect: None,
+            menu_part: None,
+            part_action: None,
             mode: Mode::Auto,
             first: None,
             differences: serde_json::from_value(job.spec["voltage_differences"].clone())
@@ -610,10 +612,23 @@ impl Viewer {
                     && channels.parts.contains_key(&p.name)
             })
         });
-        if response.secondary_clicked()
-            && let Some(p) = part
-        {
-            self.inspect = Some(p.name.clone());
+        // The entire sheet shares one response. Keep the original target while the
+        // pointer moves from the component into the context menu.
+        if response.secondary_clicked() {
+            self.menu_part = None;
+            if let Some(p) = part {
+                if channels.model(&p.name).is_some() {
+                    self.menu_part = Some(p.name.clone());
+                } else {
+                    self.part_action = Some(PartAction::Properties(p.name.clone()));
+                }
+            }
+        }
+        if let Some(id) = &self.menu_part {
+            self.part_action = part_menu(&response, l, id);
+            if !response.context_menu_opened() {
+                self.menu_part = None;
+            }
         }
         let clicked = response.clicked();
         if part.is_some() || compact && !self.hover.is_empty() {

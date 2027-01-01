@@ -189,6 +189,7 @@ impl App {
                 }
             }
             Save => {
+                ensure!(self.run.duration.valid(), "invalid_duration");
                 if let Some(mut p) = dialog("save_as")
                     .set_file_name("simulation.yacs_sim")
                     .add_filter(l.t("job"), &[input::SIMULATION_EXT])
@@ -278,6 +279,7 @@ impl App {
                 {
                     if refresh {
                         let pending = self.run.spec.clone();
+                        let duration = self.run.duration.clone();
                         let mut visible = self.run.visible.clone();
                         let previous = self.run.drawing.take();
                         self.load_job(&file)?;
@@ -292,6 +294,7 @@ impl App {
                         self.run.visible = visible;
                         self.run.channels.update_recording(&pending);
                         self.run.spec = pending;
+                        self.run.duration = duration;
                         self.run.restrict_visibility();
                     } else {
                         self.load_job(&file)?;

@@ -7,19 +7,40 @@ use std::collections::{BTreeMap, BTreeSet};
 use yacs::{
     analog::Analog,
     digital::Digital,
-    input::{self, Job, text},
+    input::{self, Job, ModelSource, text},
 };
 
 #[derive(Default)]
 pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
     pub parts: BTreeMap<String, Value>,
+    model_sources: BTreeMap<String, ModelSource>,
     pub selected: Option<String>,
     pub properties: bool,
     pub libraries: Vec<std::path::PathBuf>,
     query: String,
     /// Availability before a run. Open results use their own metadata instead.
     recording: Option<BTreeSet<String>>,
+}
+
+pub enum PartAction {
+    Properties(String),
+    EditModel(String),
+}
+
+pub fn part_menu(response: &Response, lang: Language, id: &str) -> Option<PartAction> {
+    let mut action = None;
+    response.context_menu(|ui| {
+        ui.strong(id);
+        ui.separator();
+        if crate::desktop::menu_item(ui, lang, true, "properties", "") {
+            action = Some(PartAction::Properties(id.to_owned()));
+        }
+        if crate::desktop::menu_item(ui, lang, true, "edit_model", "") {
+            action = Some(PartAction::EditModel(id.to_owned()));
+        }
+    });
+    action
 }
 
 pub enum Selection {
@@ -83,9 +104,15 @@ impl Channels {
             }
             choices.parts.insert(id.into(), part.clone());
         }
+        choices.model_sources = job.model_sources;
         choices.recording = recording(&job.spec);
         Ok(choices)
     }
+    pub fn model(&self, id: &str) -> Option<&ModelSource> {
+        self.model_sources
+            .get(self.parts.get(id)?["model"].as_str()?)
+    }
+
     fn add(&mut self, group: &str, name: String) {
         self.groups.entry(group.into()).or_default().insert(name);
     }

@@ -113,6 +113,7 @@ Das folgende Beispiel zeigt eine erfolgreiche Gegenmaßnahme. Die letzte fatale 
 | `INVALID_INPUT`, `UNSUPPORTED_FEATURE` | Eingabe oder fehlende Fähigkeit an der betroffenen Stelle melden |
 | `SINGULAR_MATRIX` | Unbestimmte oder widersprüchliche Gleichungen eingrenzen |
 | `NEWTON_STAGNATION`, `TIME_ERROR` | Versuch verwerfen, kleinere Schrittweite testen |
+| `THRESHOLD_FALLBACK` | Warnung bei ungenauer Flankenzeit. Die Simulation verwendet das gültige Schrittende und fasst die Fälle pro Ursache mit Anzahl und erstem Zeitpunkt zusammen. |
 | `STEP_UNDERFLOW`, `BUDGET_EXCEEDED` | Lauf mit letztem gültigem Zustand beenden |
 | `DELTA_LIMIT`, `DRIVER_CONFLICT` | Beteiligte Netze und Treiber aufführen |
 | `MODEL_RANGE`, `TIMING_VIOLATION` | Modellgrenze oder verletztes Zeitfenster benennen |

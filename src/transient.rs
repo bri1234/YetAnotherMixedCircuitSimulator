@@ -2,8 +2,9 @@
 use crate::control::{Attempt, Control};
 use crate::{
     analog::{Analog, Step},
+    digital::Digital,
     input::{Job, positive, seconds, text},
-    output::Output,
+    output::{Output, Stats},
 };
 use anyhow::{Result, ensure};
 
@@ -123,6 +124,147 @@ impl Grid {
         out.commit(t)
     }
 }
+/// A solution is provisional until the error test and event localization finish.
+/// No digital state, integration history or output is modified by a trial.
+struct Trial {
+    end: f64,
+    fine: Vec<f64>,
+    error: f64,
+    variable: usize,
+    factor: f64,
+    edge: Option<f64>,
+    iterations: u64,
+}
+
+fn solve_trial(
+    net: &Analog,
+    digital: &Digital,
+    start: f64,
+    step: Step<'_>,
+    lim: &Limits,
+    stats: &mut Stats,
+) -> Result<Trial> {
+    let before = stats.iterations;
+    let full = net.implicit(step, lim, stats)?;
+    let half = step.h / 2.;
+    let mid = net.implicit(
+        Step {
+            time: start + half,
+            h: half,
+            ..step
+        },
+        lim,
+        stats,
+    )?;
+    let fine = net.implicit(
+        Step {
+            time: step.time,
+            h: half,
+            prev: &mid,
+            history: step.history.map(|_| (half, step.prev)),
+        },
+        lim,
+        stats,
+    )?;
+    let (error, variable) = lim.worst(net, &full, &fine);
+    let factor = (0.9
+        / if step.history.is_some() {
+            error.cbrt()
+        } else {
+            error.sqrt()
+        })
+    .clamp(0.2, 2.);
+    // Check both halves in order, even if the endpoints have the same level.
+    let edge = net
+        .first_edge(digital, step.prev, &mid)
+        .map(|a| a / 2.)
+        .or_else(|| net.first_edge(digital, &mid, &fine).map(|b| 0.5 + b / 2.));
+    Ok(Trial {
+        end: step.time,
+        fine,
+        error,
+        variable,
+        factor,
+        edge,
+        iterations: stats.iterations - before,
+    })
+}
+
+/// Refine only inside an already valid step. Keep the last valid solution
+/// containing the edge as a safe endpoint if an optional probe fails.
+fn localize(
+    mut best: Trial,
+    start: f64,
+    lim: &Limits,
+    out: &mut Output,
+    cancel: &dyn Control,
+    mut solve: impl FnMut(f64, &mut Stats) -> Result<Trial>,
+    interpolate: impl Fn(&[f64], &[f64]) -> f64,
+) -> Trial {
+    const MAX_REFINEMENTS: usize = 3;
+    let Some(fraction) = best.edge else {
+        return best;
+    };
+    let mut target = start + (best.end - start) * fraction;
+    let mut lower = start;
+    let mut refinements = 0;
+    while best.edge.is_some_and(|f| f < 1.) {
+        let floor = (2. * lim.min).max(16. * f64::EPSILON * best.end);
+        let limit = if refinements >= MAX_REFINEMENTS {
+            Some("refinement limit")
+        } else if !(target - lower >= floor && best.end - target >= floor) {
+            Some("time resolution")
+        } else if out.stats.accepted + out.stats.rejected + 2 >= lim.budget {
+            Some("step budget")
+        } else {
+            None
+        };
+        if let Some(reason) = limit {
+            out.threshold_fallback(best.end, reason);
+            break;
+        }
+        let before = out.stats.iterations;
+        let probe = solve(target, &mut out.stats);
+        let iterations = out.stats.iterations - before;
+        refinements += 1;
+        out.stats.rejected += 1;
+        let reject = |target, iterations, reason| {
+            cancel.attempt(Attempt {
+                start,
+                target,
+                iterations,
+                rejection: Some(reason),
+            })
+        };
+        match probe {
+            Ok(trial) if trial.error <= 1. => {
+                if let Some(f) = trial.edge {
+                    reject(best.end, best.iterations, "THRESHOLD");
+                    best = trial;
+                    target = start + (best.end - start) * f;
+                } else {
+                    // A nonlinear waveform can undershoot. Interpolate within
+                    // the tighter bracket without committing this intermediate point.
+                    reject(target, iterations, "THRESHOLD");
+                    lower = target;
+                    target += (best.end - lower) * interpolate(&trial.fine, &best.fine);
+                }
+            }
+            other => {
+                let reason = match other {
+                    Ok(_) => "TIME_ERROR",
+                    Err(e) if e.to_string().starts_with("NEWTON_STAGNATION") => "NEWTON_STAGNATION",
+                    Err(_) => "SOLVER_ERROR",
+                };
+                reject(target, iterations, reason);
+                out.threshold_fallback(best.end, reason);
+                break;
+            }
+        }
+    }
+    best
+}
+
 /// Integrate with step doubling, respecting source boundaries and user budgets.
 pub fn simulate(
     job: &Job,
@@ -201,53 +343,41 @@ pub fn simulate(
         out.attempt_time = Some(end);
         h = end - t;
         ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
-        let old = history
-            .as_ref()
-            .filter(|(dt, _)| h <= 2. * dt)
-            .map(|(dt, state)| (*dt, state.as_slice()));
-        let before = out.stats.iterations;
-        let mut solve = |time, h, prev: &[f64], history: Option<(f64, &[f64])>| {
-            net.implicit(
+        let solve = |time: f64, stats: &mut Stats| {
+            let h = time - t;
+            let history = history
+                .as_ref()
+                .filter(|(dt, _)| h <= 2. * dt)
+                .map(|(dt, state)| (*dt, state.as_slice()));
+            solve_trial(
+                net,
+                &digital,
+                t,
                 Step {
                     time,
                     h,
-                    prev,
+                    prev: &x,
                     history,
                 },
                 &lim,
-                &mut out.stats,
+                stats,
             )
         };
-        let trial = (|| -> Result<_> {
-            let full = solve(end, h, &x, old)?;
-            let mid = solve(t + h / 2., h / 2., &x, old)?;
-            let fine = solve(end, h / 2., &mid, old.map(|_| (h / 2., x.as_slice())))?;
-            let a = net.crossing(&digital, &x, &mid);
-            let b = net.crossing(&digital, &mid, &fine);
-            let fraction = if a < 1. {
-                a / 2.
-            } else if b < 1. {
-                0.5 + b / 2.
-            } else if net.crossing(&digital, &x, &fine) < 1. {
-                0.5
-            } else {
-                1.
-            };
-            Ok((lim.worst(net, &full, &fine), fine, fraction))
-        })();
+        let before = out.stats.iterations;
+        let trial = solve(end, &mut out.stats);
         let iterations = out.stats.iterations - before;
-        let record = |rejection| {
+        let record = |target, iterations, rejection| {
             cancel.attempt(Attempt {
                 start: t,
-                target: end,
+                target,
                 iterations,
                 rejection,
             })
         };
-        let ((error, variable), fine, fraction) = match trial {
+        let trial = match trial {
             Ok(a) => a,
             Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
-                record(Some("NEWTON_STAGNATION"));
+                record(end, iterations, Some("NEWTON_STAGNATION"));
                 retries += 1;
                 out.stats.rejected += 1;
                 if retries > lim.retries || h <= lim.min {
@@ -257,33 +387,37 @@ pub fn simulate(
                 continue;
             }
             Err(err) => {
-                record(Some("SOLVER_ERROR"));
+                record(end, iterations, Some("SOLVER_ERROR"));
                 return Err(err);
             }
         };
-        if fraction < 1. && h > lim.min * 2. {
-            record(Some("THRESHOLD"));
-            h = (h * fraction).max(lim.min);
-            out.stats.rejected += 1;
-            continue;
-        }
-        let factor = (0.9
-            / if old.is_some() {
-                error.cbrt()
-            } else {
-                error.sqrt()
-            })
-        .clamp(0.2, 2.);
-        record((error > 1.).then_some("TIME_ERROR"));
-        if error > 1. {
+        let factor;
+        if trial.error > 1. {
+            factor = trial.factor;
+            record(end, iterations, Some("TIME_ERROR"));
             out.stats.rejected += 1;
             retries += 1;
             ensure!(
                 retries <= lim.retries && h > lim.min,
-                "TIME_ERROR: {} at t={end} h={h} error={error}",
-                net.names[variable]
+                "TIME_ERROR: {} at t={end} h={h} error={}",
+                net.names[trial.variable],
+                trial.error
             );
         } else {
+            let trial = localize(trial, t, &lim, out, cancel, solve, |a, b| {
+                net.crossing(&digital, a, b)
+            });
+            let Trial {
+                end,
+                iterations,
+                fine,
+                variable,
+                ..
+            } = trial;
+            h = end - t;
+            factor = trial.factor;
+            out.attempt_time = Some(end);
+            record(end, iterations, None);
             retries = 0;
 
             let old = std::mem::replace(&mut x, fine);
@@ -314,4 +448,71 @@ pub fn simulate(
         h = (h * factor).clamp(lim.min, job.max_step);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{path::Path, sync::atomic::AtomicBool};
+
+    fn crossing(end: f64) -> Trial {
+        Trial {
+            end,
+            fine: vec![end],
+            error: 0.,
+            variable: 0,
+            factor: 2.,
+            edge: Some(0.5),
+            iterations: 1,
+        }
+    }
+
+    fn refine(budget: u64, probe: impl FnMut(f64, &mut Stats) -> Result<Trial>) -> (Trial, u64) {
+        let job = Job::load(Path::new("examples/mixed/simulation.yacs_sim")).unwrap();
+        let mut lim = Limits::new(&job).unwrap();
+        lim.budget = budget;
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = Output::create(&job, dir.path()).unwrap();
+        let trial = localize(
+            crossing(1e-9),
+            0.,
+            &lim,
+            &mut out,
+            &AtomicBool::new(false),
+            probe,
+            |_, _| 0.5,
+        );
+        (trial, out.stats.rejected)
+    }
+
+    #[test]
+    fn failed_refinement_keeps_last_valid_solution() {
+        for newton in [true, false] {
+            let (trial, rejected) = refine(100, |t, _| {
+                if t == 0.5e-9 {
+                    return Ok(crossing(t));
+                }
+                if newton {
+                    anyhow::bail!("NEWTON_STAGNATION: test probe");
+                }
+                Ok(Trial {
+                    error: 2.,
+                    ..crossing(t)
+                })
+            });
+            assert_eq!(trial.end, 0.5e-9);
+            assert_eq!(trial.fine, [trial.end]);
+            assert_eq!(rejected, 2);
+        }
+    }
+
+    #[test]
+    fn refinements_are_bounded_and_respect_remaining_budget() {
+        let (trial, rejected) = refine(100, |t, _| Ok(crossing(t)));
+        assert_eq!(rejected, 3);
+        assert_eq!(trial.end, 0.125e-9);
+        let (trial, rejected) = refine(1, |_, _| panic!("no budget for probes"));
+        assert_eq!(rejected, 0);
+        assert_eq!(trial.end, 1e-9);
+    }
 }

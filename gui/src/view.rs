@@ -250,7 +250,7 @@ impl View {
         changed
     }
 
-    /// Show channel visibility, trace options and statistics.
+    /// Show channel visibility and trace options.
     pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language, query: &str) -> bool {
         let mut changed = false;
         let mut matched = false;
@@ -314,19 +314,6 @@ impl View {
         }
         if !matched {
             ui.weak(lang.t("no_channels"));
-        }
-        ui.separator();
-        if !d.stats.is_null() {
-            ui.collapsing(lang.t("statistics"), |ui| {
-                for (field, title) in [
-                    ("accepted_steps", lang.t("accepted")),
-                    ("rejected_steps", lang.t("rejected")),
-                    ("newton_iterations", lang.t("iterations")),
-                    ("digital_events", lang.t("events")),
-                ] {
-                    ui.label(format!("{title}   {}", d.stats[field]));
-                }
-            });
         }
         changed
     }
@@ -860,6 +847,7 @@ mod tests {
             }
         }
         assert_eq!(colors, [0, 1, 0, 1, 2].map(signal_color));
+        assert!(!labels.contains(&Language::English.t("statistics")));
         for name in ["V(out)", "I(R1.p)", "a", "b", "y"] {
             assert!(labels.contains(&name));
         }

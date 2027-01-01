@@ -50,6 +50,7 @@ pub struct Output {
     pending: usize,
     staged_events: Vec<u8>,
     ranges: std::collections::BTreeMap<String, (f64, usize, f64, f64)>,
+    threshold_fallbacks: std::collections::BTreeMap<&'static str, (f64, u64)>,
     last_sample: Option<f64>,
     pub off_grid: Option<(f64, Vec<f64>)>,
     pub attempt_time: Option<f64>,
@@ -96,6 +97,7 @@ impl Output {
             pending: 0,
             staged_events: Vec::new(),
             ranges: Default::default(),
+            threshold_fallbacks: Default::default(),
             last_sample: None,
             off_grid: None,
             attempt_time: None,
@@ -130,6 +132,14 @@ impl Output {
         self.meta["last_time_s"] = json!(self.time);
         save(&self.dir, "metadata.json", &self.meta)
     }
+    /// Bound diagnostic storage even if many transitions need endpoint sampling.
+    pub(crate) fn threshold_fallback(&mut self, time: f64, reason: &'static str) {
+        self.threshold_fallbacks
+            .entry(reason)
+            .or_insert((time, 0))
+            .1 += 1;
+    }
+
     /// Count out-of-range voltages only on accepted states.
     pub fn extrapolation(&mut self, part: &str, u: f64) {
         let e = self
@@ -261,6 +271,14 @@ impl Output {
                 "message":format!("{part}: {count} extrapolations, {low} to {high} V"),
                 "components":[id],"nodes":[],"action":"tangent"}),
             );
+        }
+        for (reason, (first, count)) in self.threshold_fallbacks {
+            let msg = format!(
+                "Sampled logic at the accepted step endpoint {count} time(s) ({reason}). Edge timing may be less precise."
+            );
+            writeln!(self.log, "THRESHOLD_FALLBACK at {first} s: {msg}")?;
+            self.diagnostics.push(json!({"severity":"warning","code":"THRESHOLD_FALLBACK",
+                "time_s":first, "message":msg, "components":[], "nodes":[], "action":"sample endpoint"}));
         }
         if self.meta["diagnostics"] == true {
             save(

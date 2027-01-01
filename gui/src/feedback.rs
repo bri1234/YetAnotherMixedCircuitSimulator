@@ -1,5 +1,5 @@
 //! Localized advice belongs to the diagnostic that actually occurred.
-use crate::{Action, App, design::*, i18n::Language, list, text, view::si};
+use crate::{App, design::*, i18n::Language, list, text, view::si};
 use eframe::egui::*;
 use serde_json::json;
 use yacs::input;
@@ -13,6 +13,7 @@ fn advice(code: &str) -> &'static str {
         "SINGULAR_MATRIX" => "tip_matrix",
         "DRIVER_CONFLICT" | "UNKNOWN_DRIVER" | "SIMULTANEOUS_RELEASE" => "tip_driver",
         "EXTRAPOLATION" => "tip_curve",
+        "THRESHOLD_FALLBACK" => "tip_threshold_fallback",
         "SETUP" | "HOLD" | "MIN_PULSE" => "tip_timing",
         "DELTA_LIMIT" => "tip_delta",
         "CANCELLED" => "cancelled",
@@ -72,6 +73,8 @@ pub fn explanation(l: Language, msg: &str, failed: bool) -> String {
         l.t("tip_model")
     } else if msg.contains(".pins") || msg.contains("electrical node") {
         l.t("tip_pin")
+    } else if msg.contains("uniform output exceeds max_samples") {
+        l.t("tip_sample_limit")
     } else if msg.contains("max_step") || msg.contains("positive value") || msg.contains("stop") {
         l.t("tip_step")
     } else if msg.contains("removed probe:")
@@ -196,81 +199,116 @@ impl App {
         if self.data.meta.is_null() {
             return;
         }
-        TopBottomPanel::bottom(if self.console.is_some() {
-            "console_open"
-        } else {
-            "console"
-        })
-        .resizable(self.console.is_some())
-        .default_height(if self.console.is_some() { 160. } else { 30. })
-        .height_range(30. ..=(ctx.available_rect().height() * 0.42).clamp(30., 310.))
-        .show(ctx, |ui| {
-            ui.spacing_mut().button_padding = vec2(6., 3.);
-            ui.spacing_mut().interact_size.y = 22.;
-            ui.horizontal_wrapped(|ui| {
-                for key in ["messages", "warnings", "log"] {
-                    let selected = self.console == Some(key);
-                    let n = if key == "warnings" {
-                        warnings
-                    } else {
-                        list(&self.data.diagnostics["entries"]).count()
-                    };
-                    let label = if key == "log" {
-                        l.t(key).into()
-                    } else {
-                        format!("{}  {n}", l.t(key))
-                    };
-                    if ui
-                        .selectable_label(
-                            selected,
-                            RichText::new(label).color(if key == "warnings" && warnings > 0 {
-                                warning(ui)
-                            } else {
-                                ui.visuals().text_color()
-                            }),
-                        )
-                        .on_hover_text(l.tip(key))
-                        .clicked()
-                    {
-                        self.console = (!selected).then_some(key);
-                        if key == "log" {
-                            self.logs();
+        let open = self.console.is_some();
+        TopBottomPanel::bottom(if open { "console_open" } else { "console" })
+            .resizable(open)
+            .default_height(if open { 160. } else { 30. })
+            .height_range(30. ..=(ctx.available_rect().height() * 0.42).clamp(30., 310.))
+            .show(ctx, |ui| {
+                // Preserve the expanded height even on the frame that closes the tab.
+                if open {
+                    ui.set_min_height(ui.available_height());
+                }
+                ui.spacing_mut().button_padding = vec2(6., 3.);
+                ui.spacing_mut().interact_size.y = 22.;
+                ui.horizontal_wrapped(|ui| {
+                    let entries = list(&self.data.diagnostics["entries"]).count();
+                    for key in ["messages", "warnings", "log", "statistics"] {
+                        let selected = self.console == Some(key);
+                        let label = match key {
+                            "messages" => format!("{}  {entries}", l.t(key)),
+                            "warnings" => format!("{}  {warnings}", l.t(key)),
+                            _ => l.t(key).to_owned(),
+                        };
+                        let mut label = RichText::new(label);
+                        if key == "warnings" && warnings > 0 {
+                            label = label.color(warning(ui));
                         }
-                    }
-                }
-                ui.toggle_value(&mut self.run.diagnostics, l.t("diagnostics"))
-                    .on_hover_text(l.t("diagnostics_hint"));
-                if ui
-                    .add_enabled(!busy, Button::new(l.t("reload")))
-                    .on_hover_text(l.tip("reload"))
-                    .on_disabled_hover_text(l.tip("reload"))
-                    .clicked()
-                {
-                    self.action(Action::Reload);
-                }
-            });
-            if let Some(tab) = self.console {
-                ScrollArea::vertical().id_salt(tab).show(ui, |ui| {
-                    if tab == "log" {
                         if ui
-                            .small_button(l.t("refresh_log"))
-                            .on_hover_text(l.tip("refresh_log"))
+                            .add_enabled(
+                                key != "statistics" || self.data.stats.is_object(),
+                                SelectableLabel::new(selected, label),
+                            )
+                            .on_hover_text(l.tip(key))
+                            .on_disabled_hover_text(l.t(if busy {
+                                "statistics_pending"
+                            } else {
+                                "statistics_missing"
+                            }))
                             .clicked()
                         {
-                            self.logs();
+                            self.console = (!selected).then_some(key);
+                            if key == "log" {
+                                self.logs();
+                            }
                         }
-                        if self.log.is_empty() {
-                            ui.label(l.t("no_log"));
-                        } else {
-                            ui.monospace(&self.log);
-                        }
-                    } else {
-                        self.messages(ui, l, tab == "warnings");
                     }
                 });
+                if let Some(tab) = self.console {
+                    ScrollArea::vertical().id_salt(tab).show(ui, |ui| {
+                        if tab == "statistics" {
+                            self.statistics(ui, l);
+                        } else if tab == "log" {
+                            if ui
+                                .small_button(l.t("refresh_log"))
+                                .on_hover_text(l.tip("refresh_log"))
+                                .clicked()
+                            {
+                                self.logs();
+                            }
+                            if self.log.is_empty() {
+                                ui.label(l.t("no_log"));
+                            } else {
+                                ui.monospace(&self.log);
+                            }
+                        } else {
+                            self.messages(ui, l, tab == "warnings");
+                        }
+                    });
+                }
+            });
+    }
+    fn statistics(&self, ui: &mut Ui, l: Language) {
+        let stats = &self.data.stats;
+        let times = [
+            ("runtime_s", "runtime"),
+            ("simulated_time_s", "simulated_time"),
+            ("minimum_step_s", "min_step"),
+            ("maximum_step_s", "max_step"),
+        ];
+        let counts = [
+            ("accepted_steps", "accepted"),
+            ("rejected_steps", "rejected"),
+            ("newton_iterations", "iterations"),
+            ("convergence_failures", "convergence_failures"),
+            ("digital_events", "events"),
+        ];
+        ui.set_max_width(ui.available_width().min(800.));
+        let columns = if ui.available_width() >= 600. { 2 } else { 1 };
+        ui.columns(columns, |cols| {
+            for (index, fields) in [times.as_slice(), counts.as_slice()]
+                .into_iter()
+                .enumerate()
+            {
+                Grid::new(("statistics", index))
+                    .spacing(vec2(18., 2.))
+                    .min_row_height(18.)
+                    .show(&mut cols[index % columns], |ui| {
+                        for &(field, label) in fields {
+                            let value = if field.ends_with("_s") {
+                                stats[field].as_f64().map(|t| si(t, "s"))
+                            } else {
+                                stats[field].as_u64().map(|n| n.to_string())
+                            };
+                            ui.label(l.t(label));
+                            ui.monospace(value.as_deref().unwrap_or("—"));
+                            ui.end_row();
+                        }
+                    });
             }
         });
     }
+
     fn messages(&mut self, ui: &mut Ui, l: Language, warnings: bool) {
         let mut found = false;
         for (i, d) in list(&self.data.diagnostics["entries"]).enumerate() {

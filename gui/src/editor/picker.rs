@@ -162,7 +162,7 @@ impl Picker {
     }
 }
 
-fn link(ui: &mut Ui, path: &Path) -> bool {
+pub(super) fn link(ui: &mut Ui, path: &Path) -> bool {
     ui.link(path.file_name().unwrap_or_default().to_string_lossy())
         .on_hover_text(home::display_path(path))
         .clicked()

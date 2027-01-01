@@ -721,3 +721,77 @@ fn right_click_inspects_a_component_without_toggling_current() {
     assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
     assert_eq!(app.run.spec, before);
 }
+
+#[test]
+fn schematic_context_opens_model_without_changing_probes() {
+    let mut app = crate::App::default();
+    app.load_job(Path::new("../examples/diode-rc/simulation.yacs_sim"))
+        .unwrap();
+    let ctx = Context::default();
+    app.hide_left = false;
+    app.run.channels.selected = Some("D1".into());
+    app.run.channels.properties = true;
+    let visible = app.run.visible.clone();
+    let mut frame = |events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1300., 800.))),
+                ..Default::default()
+            },
+            |ctx| app.workspace(ctx, Language::English),
+        )
+    };
+    frame(vec![]);
+    let output = frame(vec![]);
+    assert!(
+        !output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Model libraries"))
+    );
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Rect(r) if r.stroke.color == Color32::from_rgb(0, 137, 166) => {
+                Some(r.rect.center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut click = |pos, button| {
+        for pressed in [true, false] {
+            frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        frame(vec![]);
+        frame(vec![])
+    };
+    let menu = click(pos, PointerButton::Secondary);
+    let edit = menu
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Edit model…" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    click(edit, PointerButton::Primary);
+    assert!(app.editor.open);
+    assert!(
+        app.editor
+            .title(Language::English)
+            .contains("analog.yacs_lib")
+    );
+    assert_eq!(app.run.visible, visible);
+}
