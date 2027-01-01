@@ -20,6 +20,11 @@ pub struct Channels {
     query: String,
 }
 
+pub enum Selection {
+    Restore,
+    Clear,
+}
+
 pub fn domain(name: &str) -> &'static str {
     if name.starts_with("V(") || name.starts_with("I(") {
         "analog"
@@ -92,31 +97,53 @@ impl Channels {
     pub fn contains(&self, name: &str) -> bool {
         self.groups.values().any(|g| g.contains(name))
     }
-    pub fn select(&mut self, ui: &mut Ui, out: &mut Value, default: &Value, lang: Language) {
+    /// Keep the file's order for existing channels, then append every other probe once.
+    pub fn record_all(&self, out: &mut Value) {
+        for kind in ["analog", "digital"] {
+            let entries = out[kind].as_array_mut().unwrap();
+            let known: BTreeSet<_> = entries.iter().map(|v| text(v).to_owned()).collect();
+            entries.extend(
+                self.groups
+                    .values()
+                    .flatten()
+                    .filter(|n| domain(n) == kind && !known.contains(*n))
+                    .map(|n| json!(n)),
+            );
+        }
+    }
+
+    pub fn controls(&mut self, ui: &mut Ui, lang: Language) -> Option<Selection> {
+        let mut reset = None;
         ui.add(
             TextEdit::singleline(&mut self.query)
                 .hint_text(lang.t("search"))
                 .desired_width(f32::INFINITY),
         )
         .on_hover_text(lang.t("channel_hint"));
-        let query = self.query.trim().to_lowercase();
+
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(lang.t("recommended"))
                 .on_hover_text(lang.t("restore_channels"))
                 .clicked()
             {
-                restore(out, default);
+                reset = Some(Selection::Restore);
             }
             if ui
                 .button(lang.t("clear_channels"))
                 .on_hover_text(lang.tip("clear_channels"))
                 .clicked()
             {
-                out["analog"] = json!([]);
-                out["digital"] = json!([]);
+                reset = Some(Selection::Clear);
             }
         });
+        reset
+    }
+    pub fn filter(&self) -> String {
+        self.query.trim().to_lowercase()
+    }
+    pub fn select(&self, ui: &mut Ui, out: &mut Value, lang: Language) {
+        let query = self.filter();
         let mut any = false;
         let mut groups = self.groups.iter().collect::<Vec<_>>();
         groups.sort_by_key(|(name, _)| !matches!(name.as_str(), "voltages" | "digital"));
@@ -163,10 +190,10 @@ impl Channels {
     }
 }
 
-pub fn restore(out: &mut Value, original: &Value) {
-    for k in ["analog", "digital"] {
-        out[k] = original[k].clone();
-    }
+/// Project files predating the separate view use their output list as the initial view.
+pub fn initial(spec: &Value) -> Value {
+    let source = spec.get("visible").unwrap_or(&spec["output"]);
+    json!({"analog":source["analog"], "digital":source["digital"]})
 }
 
 #[cfg(test)]

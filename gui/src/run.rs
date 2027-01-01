@@ -25,6 +25,8 @@ pub struct Run {
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
+    /// Only the presentation changes when the user clicks a probe.
+    pub visible: Value,
     pub drawing: Option<crate::schematic::Viewer>,
     pub drawing_issue: String,
     pub channels: crate::channels::Channels,
@@ -38,7 +40,7 @@ impl Run {
     pub fn channel_count(&self) -> usize {
         ["analog", "digital"]
             .iter()
-            .map(|key| self.spec["output"][key].as_array().map_or(0, Vec::len))
+            .map(|key| self.visible[key].as_array().map_or(0, Vec::len))
             .sum()
     }
 
@@ -64,6 +66,7 @@ impl Run {
         };
         self.file = file;
         self.channels = channels;
+        self.visible = crate::channels::initial(&spec);
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;
@@ -75,7 +78,13 @@ impl Run {
     }
 
     pub fn job(&self) -> Result<Job> {
-        let job = Job::from_spec(self.file.clone(), self.spec.clone())?;
+        let mut spec = self.spec.clone();
+        self.channels.record_all(&mut spec["output"]);
+        spec["visible"] = self.visible.clone();
+        if let Some(drawing) = &self.drawing {
+            drawing.sync(&mut spec);
+        }
+        let job = Job::from_spec(self.file.clone(), spec)?;
         yacs::check(&job)?;
         Ok(job)
     }
@@ -398,7 +407,8 @@ impl App {
         let update = if self.data.dir == w.dir {
             self.data.refresh()
         } else if w.dir.join("metadata.json").is_file() {
-            Data::open(&w.dir).map(|d| {
+            Data::open(&w.dir).map(|mut d| {
+                d.apply_visibility(&self.run.visible);
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);
@@ -488,7 +498,8 @@ mod tests {
         let mut run = Run::default();
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
-        let old = run.job().unwrap();
+        let old = Job::load(&run.file).unwrap();
+        run.visible["analog"] = json!(["I(R1.n)"]);
         let legacy = dir.path().join("copy.json");
         assert!(run.save_as(&legacy).is_err());
         assert!(!legacy.exists());
@@ -503,6 +514,12 @@ mod tests {
         let saved = Job::load(&copy).unwrap();
         assert!((saved.max_step - 2e-5).abs() < 1e-18);
         assert_eq!(saved.circuit_file, old.circuit_file);
+        assert!(saved.analog.len() > old.analog.len());
+        assert_eq!(saved.spec["visible"], run.visible);
+        let mut reopened = Run::default();
+        reopened.load(&copy).unwrap();
+        assert_eq!(reopened.visible, run.visible);
+        assert_eq!(reopened.job().unwrap().analog, saved.analog);
         assert_eq!(Job::load(&old.file).unwrap().spec, old.spec);
         yacs::check(&saved).unwrap();
     }

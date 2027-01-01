@@ -39,9 +39,15 @@ impl Signals<'_> {
     fn index(&self, name: &str) -> Option<usize> {
         list(&self.out[domain(name)]).position(|v| v == name)
     }
-    /// Use the next-run list as the authoritative set of probes.
+    /// The same selection drives schematic markers and visible plots.
     fn selected(&self, name: &str) -> bool {
         self.index(name).is_some()
+    }
+    /// Earlier results may contain only a subset of the circuit's probes.
+    fn recorded(&self, name: &str) -> bool {
+        self.data.meta.is_null()
+            || self.data.analog.iter().any(|c| c.name == name)
+            || self.data.digital.iter().any(|c| c.name == name)
     }
     /// Display a dash for unrecorded channels and times outside the committed range.
     fn label(&self, name: &str) -> (String, Color32) {
@@ -57,16 +63,9 @@ impl Signals<'_> {
             .iter()
             .enumerate()
             .find(|(_, c)| c.name == name)
-            && let Some((v, interp)) = c.at(t)
+            && let Some(v) = c.at(t)
         {
-            return (
-                format!(
-                    "{name}  {}{}",
-                    if interp { "≈" } else { "" },
-                    si(v, &c.unit)
-                ),
-                signal_color(i),
-            );
+            return (format!("{name}  {}", si(v, &c.unit)), signal_color(i));
         }
         if let Some((i, c)) = self
             .data
@@ -87,7 +86,7 @@ impl Signals<'_> {
     fn heat(&self, name: &str) -> Option<Color32> {
         let t = self.view.cursor[self.view.active];
         if let Some(c) = self.data.analog.iter().find(|c| c.name == name) {
-            let v = c.at(t)?.0;
+            let v = c.at(t)?;
             let f = (v.abs() / 5.).min(1.) as f32;
             return Some(Color32::from_gray(104).lerp_to_gamma(
                 if v < 0. {
@@ -232,6 +231,11 @@ impl Viewer {
                         if a != name {
                             Self::select(out, &a, true);
                             Self::select(out, &name, true);
+                            for c in &mut data.analog {
+                                if c.name == a || c.name == name {
+                                    c.visible = true;
+                                }
+                            }
                             let curve = format!("{a} − {name}");
                             if let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
                                 c.visible = true
@@ -248,33 +252,42 @@ impl Viewer {
                 } else {
                     let enable = !list(&out[domain(&name)]).any(|v| v == &name);
                     Self::select(out, &name, enable);
-                    for c in &mut data.analog {
-                        if c.name == name {
-                            c.visible = enable
-                        }
-                    }
-                    for c in &mut data.digital {
-                        if c.name == name {
-                            c.visible = enable
-                        }
-                    }
+                    data.set_visible(&name, enable);
                 }
             }
         }
     }
     /// Resolve derived traces as soon as both underlying curves have been recorded.
     fn derive(&mut self, out: &Value, data: &mut Data) {
-        self.differences
-            .retain(|pair| pair.iter().all(|n| list(&out["analog"]).any(|v| v == n)));
-        for pair in &self.differences {
+        self.differences.retain(|pair| {
+            if !pair.iter().all(|n| list(&out["analog"]).any(|v| v == n)) {
+                return false;
+            }
             if let [Some(a), Some(b)] = pair
                 .each_ref()
                 .map(|n| data.analog.iter().position(|c| &c.name == n))
             {
-                data.difference(a, b)
+                if let Some(curve) = data.analog.iter().find(|c| c.difference == Some((a, b))) {
+                    return curve.visible;
+                }
+                data.difference(a, b);
+            }
+            true
+        });
+    }
+    /// Restore saved probes even if their derived samples are already cached.
+    pub fn reset_differences(&mut self, spec: &Value, data: &mut Data) {
+        self.first = None;
+        self.differences =
+            serde_json::from_value(spec["voltage_differences"].clone()).unwrap_or_default();
+        for [a, b] in &self.differences {
+            let name = format!("{a} − {b}");
+            if let Some(c) = data.analog.iter_mut().find(|c| c.name == name) {
+                c.visible = true;
             }
         }
     }
+
     /// Persist ordered voltage pairs with the job and run snapshot.
     pub fn sync(&self, spec: &mut Value) {
         if self.differences.is_empty() {
@@ -543,7 +556,9 @@ impl Viewer {
             _ => None,
         };
         canvas::paint(&painter, sheet, &map, &signals, highlight, self.heat);
+        let missing = matches!(&hit, Some(Hit::Signal(n)) if !signals.recorded(n));
         self.hover = match &hit {
+            Some(Hit::Signal(n)) if missing => format!("{n}  ·  {}", l.t("probe_missing")),
             Some(Hit::Signal(n)) => format!(
                 "{}  ·  {}",
                 signals.label(n).0,
@@ -602,8 +617,24 @@ impl Viewer {
                 }
             });
         }
-        if clicked && let Some(hit) = hit {
-            edited = matches!(hit, Hit::Signal(_));
+        if clicked
+            && !missing
+            && let Some(hit) = hit
+        {
+            if let Hit::Signal(name) = &hit {
+                let added = match self.mode {
+                    Mode::Difference => self
+                        .first
+                        .as_ref()
+                        .filter(|a| *a != name)
+                        .map(|a| format!("{a} − {name}")),
+                    _ => (!signals.selected(name)).then(|| name.clone()),
+                };
+                edited = self.mode != Mode::Difference || added.is_some();
+                if ready {
+                    view.reveal = added;
+                }
+            }
             self.click(hit, out, data);
             self.derive(out, data);
         }

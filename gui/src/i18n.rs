@@ -404,6 +404,8 @@ mod tests {
             assert!(!labels.contains_key(absent));
         }
         app.run.automatic = true;
+        let dir = tempfile::tempdir().unwrap();
+        app.results = dir.path().to_owned();
         click(&ctx, &mut app, &["1 µs", "500 ns"]);
         assert_eq!(app.run.spec["analysis"]["stop"], "500 ns");
         assert!((app.run.job().unwrap().max_step - 5e-9).abs() < 1e-18);
@@ -416,9 +418,36 @@ mod tests {
             &["Abbrechen", "Messkanäle (9)", "Alle abwählen"],
         );
         assert_eq!(app.run.channel_count(), 0);
-        let labels = click(&ctx, &mut app, &["Messkanäle (0)", "▶ Simulieren"]);
-        assert!(labels.contains_key("Kanäle wählen"));
-        assert!(!app.hide_left && app.select_channels && app.run.worker.is_none());
+        click(&ctx, &mut app, &["▶ Simulieren"]);
+        let start = std::time::Instant::now();
+        while app.run.worker.is_some() {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            click(&ctx, &mut app, &[]);
+        }
+        assert_eq!(app.data.meta["status"], "completed");
+        assert!(
+            app.data
+                .analog
+                .iter()
+                .all(|c| !c.visible && !c.points.is_empty())
+        );
+        assert!(
+            app.data
+                .digital
+                .iter()
+                .all(|c| !c.visible && !c.events.is_empty())
+        );
+        let result = app.data.dir.clone();
+        click(&ctx, &mut app, &["V(clk)"]);
+        assert_eq!(app.run.channel_count(), 1);
+        assert!(
+            app.data
+                .analog
+                .iter()
+                .any(|c| c.visible && c.name == "V(clk)")
+        );
+        assert_eq!(app.data.dir, result);
         click(&ctx, &mut app, &["Auswahl zurücksetzen"]);
         assert_eq!(app.run.channel_count(), 9);
     }
@@ -447,9 +476,12 @@ mod tests {
         }
         assert!(app.step.is_none() && app.dialog.is_none() && app.failure.is_none());
         assert_eq!(app.data.meta["status"], "completed");
-        assert_eq!(app.desktop.panes.layout, crate::panes::Layout::Plots);
-        assert_eq!((app.data.analog.len(), app.data.digital.len()), (5, 4));
-        assert!(!app.select_channels);
+        assert_eq!(app.desktop.panes.layout, crate::panes::Layout::Left);
+        assert!(app.data.analog.len() > 5 && app.data.digital.len() > 4);
+        assert_eq!(
+            app.data.selection(),
+            crate::channels::initial(&app.run.original)
+        );
     }
 
     #[test]
@@ -538,6 +570,47 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
+        for fixture in ["divider", "digital"] {
+            let ctx = eframe::egui::Context::default();
+            crate::design::setup(&ctx);
+            let dir = Path::new("../examples").join(fixture).join("results");
+            let mut app = crate::App::default();
+            app.perform(crate::Action::ResultDir(dir.clone())).unwrap();
+            app.desktop.panes.layout = crate::panes::Layout::Plots;
+            app.hide_left = true;
+            let original = app.data.selection();
+            let cursors = app.view.cursor;
+            let count = app.run.channel_count();
+            let last_visible = |d: &crate::Data| {
+                if fixture == "divider" {
+                    let c = d.analog.last().unwrap();
+                    assert!(!c.points.is_empty());
+                    c.visible
+                } else {
+                    let c = d.digital.last().unwrap();
+                    assert!(!c.events.is_empty());
+                    c.visible
+                }
+            };
+            // The last × belongs to the last comparison row, then to its current signal.
+            app.comparison = Some(crate::Data::open(&dir).unwrap());
+            click(&ctx, &mut app, &["×"]);
+            assert!(!last_visible(app.comparison.as_ref().unwrap()));
+            assert!(last_visible(&app.data));
+            assert_eq!(app.run.visible, original);
+            click(&ctx, &mut app, &["×"]);
+            assert!(!last_visible(&app.data));
+            assert_eq!(app.run.channel_count(), count - 1);
+            assert_eq!(app.run.visible, app.data.selection());
+            assert_eq!(app.view.cursor, cursors);
+            app.perform(crate::Action::Recommend).unwrap();
+            assert!(last_visible(&app.data));
+            assert_eq!(app.data.selection(), original);
         }
     }
 

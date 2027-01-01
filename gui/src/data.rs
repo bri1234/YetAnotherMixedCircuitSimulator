@@ -19,14 +19,14 @@ pub struct Curve {
 }
 impl Curve {
     /// Look up the measured value or interpolate between adjacent distinct samples.
-    pub fn at(&self, t: f64) -> Option<(f64, bool)> {
+    pub fn at(&self, t: f64) -> Option<f64> {
         let i = self.points.partition_point(|p| p[0] <= t);
         let [a, x] = *self.points.get(i.checked_sub(1)?)?;
         if a == t {
-            return Some((x, false));
+            return Some(x);
         }
         let [b, y] = *self.points.get(i)?;
-        Some((x + (y - x) * (t - a) / (b - a), true))
+        Some(x + (y - x) * ((t - a) / (b - a)))
     }
 }
 /// One digital event stream, ordered by time and event round.
@@ -61,12 +61,32 @@ pub fn display(bits: &str, base: u32) -> String {
 }
 /// Retain the four representative indices per pixel, in original time order.
 pub fn reduce(points: &[[f64; 2]], start: f64, span: f64, pixels: usize) -> Vec<[f64; 2]> {
-    let first = points.partition_point(|p| p[0] < start).saturating_sub(1);
-    let last = (points.partition_point(|p| p[0] <= start + span) + 1).min(points.len());
-    let p = &points[first..last];
-    if p.len() <= pixels * 4 {
-        return p.to_vec();
+    let end = start + span;
+    if points.is_empty() || points[0][0] > end || points[points.len() - 1][0] < start {
+        return Vec::new();
     }
+    let first = points.partition_point(|p| p[0] < start).saturating_sub(1);
+    let last = (points.partition_point(|p| p[0] <= end) + 1).min(points.len());
+    let p = &points[first..last];
+    let mut result = if p.len() <= pixels * 4 {
+        p.to_vec()
+    } else {
+        reduce_columns(p, start, span, pixels)
+    };
+    // Clip in time before mapping to pixels. At high zoom both neighbouring
+    // samples may lie far outside the viewport.
+    let interpolate =
+        |[a, x]: [f64; 2], [b, y]: [f64; 2], t| [t, x + (y - x) * ((t - a) / (b - a))];
+    if p[0][0] < start {
+        result[0] = interpolate(p[0], p[1], start);
+    }
+    if p[p.len() - 1][0] > end {
+        *result.last_mut().unwrap() = interpolate(p[p.len() - 2], p[p.len() - 1], end);
+    }
+    result
+}
+
+fn reduce_columns(p: &[[f64; 2]], start: f64, span: f64, pixels: usize) -> Vec<[f64; 2]> {
     let column = |i: usize| ((p[i][0] - start) / span * pixels as f64).floor() as i64;
     let mut result = Vec::new();
     let mut i = 0;
@@ -142,6 +162,47 @@ impl Data {
         data.refresh()?;
         Ok(data)
     }
+    /// Apply a view once, leaving the sample buffers and time axis untouched.
+    pub fn apply_visibility(&mut self, visible: &Value) {
+        let names = |kind: &str| {
+            list(&visible[kind])
+                .map(text)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let analog = names("analog");
+        let digital = names("digital");
+        for c in &mut self.analog {
+            c.visible = analog.contains(c.name.as_str());
+        }
+        for c in &mut self.digital {
+            c.visible = digital.contains(c.name.as_str());
+        }
+    }
+
+    pub fn set_visible(&mut self, name: &str, visible: bool) {
+        if let Some(c) = self.analog.iter_mut().find(|c| c.name == name) {
+            c.visible = visible;
+        } else if let Some(c) = self.digital.iter_mut().find(|c| c.name == name) {
+            c.visible = visible;
+        }
+    }
+
+    pub fn meta_selection(&self) -> Value {
+        let names = |kind: &str| {
+            list(&self.meta[kind])
+                .map(|c| &c["signal"])
+                .collect::<Vec<_>>()
+        };
+        serde_json::json!({"analog":names("analog"),"digital":names("digital")})
+    }
+
+    pub fn selection(&self) -> Value {
+        serde_json::json!({
+            "analog": self.analog.iter().filter(|c| c.visible && c.difference.is_none()).map(|c| &c.name).collect::<Vec<_>>(),
+            "digital": self.digital.iter().filter(|c| c.visible).map(|c| &c.name).collect::<Vec<_>>()
+        })
+    }
+
     /// Return the last committed time or zero before initialization.
     pub fn last(&self) -> f64 {
         self.meta["last_time_s"].as_f64().unwrap_or(0.)
@@ -258,12 +319,30 @@ mod tests {
     #[test]
     fn cursor() {
         let d = Data::open(Path::new("../examples/divider/results")).unwrap();
-        assert_eq!(d.analog[0].at(0.001), Some((2.5, false)));
+        assert_eq!(d.analog[0].at(0.001), Some(2.5));
         assert!(d.analog[0].at(0.003).is_none());
         let d = Data::open(Path::new("../examples/digital/results")).unwrap();
         assert!((d.digital[2].events[1].0 - d.digital[0].events[1].0 - 1e-9).abs() < 1e-20);
         assert_eq!(d.digital[2].at(6e-9, 0, 2), "0");
         assert_eq!(display("01ZX", 16), "01ZX");
+    }
+    #[test]
+    fn cursor_interpolates_between_samples_and_respects_jumps() {
+        let c = Curve {
+            points: vec![[0., 0.], [1., 2.], [1., 5.], [2., 9.]],
+            ..Default::default()
+        };
+        assert_eq!(c.at(0.25), Some(0.5));
+        assert_eq!(c.at(1.), Some(5.));
+        assert_eq!(c.at(1.5), Some(7.));
+        assert_eq!(c.at(2.1), None);
+    }
+
+    #[test]
+    fn zoom_between_samples_interpolates_both_edges() {
+        let points = [[0., 0.], [100., 100.]];
+        assert_eq!(reduce(&points, 10., 1., 800), [[10., 10.], [11., 11.]]);
+        assert!(reduce(&points, 101., 1., 800).is_empty());
     }
     /// Ensure isolated spikes survive pixel aggregation.
     #[test]

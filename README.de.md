@@ -12,8 +12,8 @@ YetAnotherCircuitSim simuliert analoge und digitale Schaltungen im Zeitverlauf. 
 Beim ersten Start erstellt Cargo das Programm, falls es noch fehlt. Dafür brauchst du eine Rust-Toolchain mit Cargo und einen nativen Linker. Danach verwenden die Startskripte die vorhandene Programmdatei.
 
 1. Klicke auf der Startseite auf **▶ Beispiel ausprobieren – TTL-Zähler mit LED**. YACS prüft die Schaltung, simuliert 1 µs und zeigt die Messkurven.
-2. Klicke auf **Messkanäle (9)**, um die Messwerte einzublenden. Unter **Nächster Lauf** kannst du die Kanäle ändern. Wähle bei Bedarf eine andere **Dauer** und klicke auf **▶ Simulieren** oder drücke **F5**.
-3. Wähle Cursor **A** oder **B** und klicke ins Diagramm. Die Messkanäle zeigen die Werte beider Zeitpunkte. Zoome mit dem Mausrad oder verschiebe den Ausschnitt mit gedrückter rechter Maustaste. **Zeitachse zurücksetzen** (bei wenig Platz **Einpassen**) zeigt den ganzen Verlauf und setzt die Cursor auf 25 % und 75 % der Simulationsdauer.
+2. Klicke auf **Messkanäle (9)**, um die Messwerte einzublenden. Klicke auf ein Signal, um seine Kurve sofort ein- oder auszublenden. Wähle bei Bedarf eine andere **Dauer** und klicke auf **▶ Simulieren** oder drücke **F5**.
+3. Wähle Cursor **A** oder **B** und klicke ins Diagramm. Jede Kurve zeigt beide Messwerte direkt neben ihrem Namen. Mit **×** neben dem Kurvennamen blendest du die Kurve aus. Unter **Messkanäle** kannst du sie wieder einblenden. Bewege den Mauszeiger zum gewünschten Zeitpunkt und drehe das Mausrad nach oben zum Hineinzoomen oder nach unten zum Herauszoomen. Mit gedrückter rechter Maustaste verschiebst du den Ausschnitt. **Zeitachse zurücksetzen** (bei wenig Platz **Einpassen**) zeigt den ganzen Verlauf und setzt die Cursor auf 25 % und 75 % der Simulationsdauer.
 
 Über **Ansicht → Startseite** kommst du zurück. Unter **Hilfe → Einführung starten** kannst du die sechs Schritte einzeln ausprobieren. Unter **Bearbeiten → Programmeinstellungen…** wählst du die Sprache, das Design und die Seite der Messkanäle. Dort kannst du auch die letzte Simulation beim Programmstart öffnen lassen. Sprache und Design folgen zunächst den Systemeinstellungen. In der englischen Oberfläche führt **Edit → Application settings… → Deutsch → OK** zurück.
 
@@ -24,7 +24,7 @@ Mit **Strg+O** öffnest du eine Simulation, mit **Strg+Umschalt+S** speicherst d
 ## Eigene Simulation starten
 
 1. Klicke auf **Simulation öffnen…** und wähle eine Datei mit der Endung `.yacs_sim` aus. Alternativ kannst du die Datei in das Fenster ziehen. Unter **Beispiele erkunden** findest du acht vorbereitete Schaltungen.
-2. Klicke auf **Messkanäle**, um die Seitenleiste zu öffnen. Mit **×** schließt du sie wieder. Suche nach dem Namen eines Signals oder Bauteils und wähle die gewünschten Kanäle aus. **Auswahl zurücksetzen** stellt die in der Simulationsdatei gespeicherte Auswahl wieder her. Nach einem Lauf trennt die Seitenleiste **Messwerte** und **Nächster Lauf**.
+2. Klicke auf **Messkanäle**, um die Seitenleiste zu öffnen. Mit **×** schließt du sie wieder. Suche nach dem Namen eines Signals oder Bauteils und wähle die gewünschten Kanäle aus. **Auswahl zurücksetzen** stellt die in der Simulationsdatei gespeicherte Auswahl wieder her. Die Oberfläche zeichnet alle verfügbaren Spannungen, Pinströme und Logiksignale auf, auch bei leerer Auswahl. Du kannst die Anzeige vor, während und nach dem Lauf ändern. Die Zahl in Klammern gibt an, wie viele Messkanäle eingeblendet sind.
 3. Wähle die **Dauer** direkt in der Leiste. Über **Eigene Dauer…** oder **⚙ Einstellungen** (bei wenig Platz **⚙**) erreichst du die Simulationseinstellungen für freie Werte, Einheiten, Solver und Ausgabeordner. **Max. Schrittweite automatisch** begrenzt die Schrittweite auf ein Hundertstel der Dauer oder den kleineren Vorgabewert, soweit die Mindest- und Anfangsschritte dies erlauben. Unter **Solver-Einstellungen** kannst du das Verfahren und die Toleranzen einstellen.
 4. Klicke auf **▶ Simulieren**. Die Prüfung erfolgt automatisch. **Simulation → Simulation prüfen** prüft ohne Start. Mit **Simulation speichern unter…** kannst du eine eigene `.yacs_sim`-Datei anlegen. Mit **Pausieren**, **Fortsetzen** und **Simulation abbrechen** steuerst du den Lauf.
 
@@ -36,9 +36,11 @@ Vor dem ersten Lauf nutzt der Schaltplan die ganze Arbeitsfläche. Sobald Messda
 - **Plan oben** gibt den Kurven die volle Breite.
 - **Nur Kurven** und **Nur Schaltplan** nutzen jeweils die gesamte Arbeitsfläche.
 
-Ziehe den Trenner zum Anpassen der Größe. Ein Doppelklick stellt die Standardaufteilung mit rund zwei Dritteln für die Kurven wieder her. Standardmäßig erscheinen nach dem Start die Kurven. YACS merkt sich die Aufteilungen. Bei **Nur Schaltplan** wechselt der nächste Lauf mit Messkanälen zurück zu **Nur Kurven**. Bei wenig Platz zeigt die Werkzeugleiste nur die Symbole. Halte den Mauszeiger darüber, um die Beschriftung zu lesen.
+Ziehe den Trenner zum Anpassen der Größe. Ein Doppelklick stellt die Standardaufteilung mit rund zwei Dritteln für die Kurven wieder her. Standardmäßig steht der Schaltplan links neben den Kurven. YACS merkt sich die Aufteilungen. Bei **Nur Schaltplan** öffnet die Auswahl eines Signals nach dem Lauf auch das Diagramm. Bei wenig Platz zeigt die Werkzeugleiste nur die Symbole. Halte den Mauszeiger darüber, um die Beschriftung zu lesen.
 
 Ein Rechtsklick auf ein Bauteil oder die Auswahl unter **Bauteile und Anschlüsse** öffnet die schreibgeschützten **Eigenschaften**. Mit **Im Schaltplan zeigen** springst du zum Bauteil. Die Messkanäle und die Eigenschaften lassen sich unter **Ansicht** ausblenden. Bei schmalen Fenstern wechseln sich beide Seitenleisten ab.
+
+**Cursor ablesen** – Oben im Diagramm stehen die Zeiten von A und B, die Zeitdifferenz Δt und die Frequenz 1/|Δt|. Die farbigen Punkte zeigen, wo A (gelb) und B (blau) die jeweilige Kurve schneiden. Bei analogen Signalen zeigt Δ die Differenz B − A in Volt oder Ampere. Bei digitalen Signalen siehst du die beiden Zustände. Ein Strich bedeutet, dass kein Wert verfügbar ist oder sich keine Differenz angeben lässt. Mit **Y-Hilfslinien** blendest du horizontale Linien auf Höhe der Messwerte ein.
 
 Nach einem weiteren Lauf zeigt **Ansicht → Mit vorigem Lauf vergleichen** die passenden Signale des vorigen abgeschlossenen Laufs unter den aktuellen Kurven. Beide verwenden dieselbe Zeitachse. Jede Kurve hat eine eigene Werteskala. Die Cursorwerte in der Seitenleiste gehören zum aktuellen Lauf.
 
@@ -118,7 +120,7 @@ Probier es mit dem [KiCad-Spannungsteiler](examples/kicad/divider.kicad_sch) aus
 
 - **Navigation** – Zoome mit dem Mausrad und verschiebe die Zeichnung durch Ziehen. **Blatt einpassen** zeigt das gesamte Blatt. Über die Blattliste oder einen Blattkasten wechselst du zu einem Unterblatt. **Bauteil suchen** findet auch Bauteile auf anderen Blättern.
 - **ΔV** – Klicke zuerst auf die positive, dann auf die negative Messstelle. **Logik messen** wählt bei unterstützten Gattern den digitalen Zustand eines Pins aus.
-- **Leitungen einfärben** – Die Leitungen zeigen die Messwerte am aktiven Cursor. Erneutes Anklicken stellt die KiCad-Farben wieder her. Ein Strich am Messpunkt bedeutet, dass für diesen Zeitpunkt kein Messwert vorliegt. Starte für neu hinzugefügte Kanäle einen weiteren Lauf.
+- **Leitungen einfärben** – Die Leitungen zeigen die Messwerte am aktiven Cursor. Erneutes Anklicken stellt die KiCad-Farben wieder her. Ein Strich am Messpunkt bedeutet, dass für diesen Zeitpunkt kein Messwert vorliegt. Ein neuer Lauf ist nur dann nötig, wenn in älteren Ergebnissen das gewünschte Signal fehlt.
 - **Simulation speichern unter…** – Speichere deine Messauswahl und Differenzspannungen in der Simulationsdatei. Die Datei `kicad-view.json` neben `circuit.yacs_ckt` verweist auf den Originalschaltplan. Bei älteren oder aus XML erstellten Projekten kannst du über **Werkzeuge → KiCad → Schaltplan verknüpfen…** den passenden Schaltplan hinzufügen.
 
 Ändere die Verdrahtung in KiCad. Öffne zum Aktualisieren die zugehörige Simulation und wähle **Werkzeuge → KiCad → Schaltung aktualisieren…** für den Schaltplan oder die XML-Netzliste. Prüfe die angezeigten Änderungen, bevor du die Schaltung ersetzt.

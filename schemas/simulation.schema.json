@@ -35,6 +35,15 @@
         "items": {"type":"string","pattern":"^V\\([A-Za-z0-9_-]+\\)$"}
       }
     },
+    "visible": {
+      "type": "object",
+      "properties": {
+        "analog": {"type":"array","uniqueItems":true,"items":{"type":"string"}},
+        "digital": {"type":"array","uniqueItems":true,"items":{"type":"string"}}
+      },
+      "required": ["analog","digital"],
+      "additionalProperties": false
+    },
     "output": {"$ref":"#/$defs/output"}
   },
   "required": ["schema_version","circuit","analysis","output"],

@@ -50,7 +50,6 @@ enum Action {
     Library(PathBuf),
     Check,
     Start,
-    StartWithoutTraces,
     Recommend,
     Drop(PathBuf),
 }
@@ -67,7 +66,6 @@ struct App {
     page: Page,
     step: Option<u8>,
     hide_left: bool,
-    select_channels: bool,
     help: bool,
     dialog: Option<dialogs::Dialog>,
     failure: Option<String>,
@@ -86,7 +84,6 @@ impl App {
                 self.view.fit(&self.data);
                 self.run.attempts.clear();
                 self.page = Page::Work;
-                self.select_channels = false;
                 self.message.clear();
                 self.console = None;
             }
@@ -111,7 +108,6 @@ impl App {
         self.page = Page::Work;
         self.data = Data::default();
         self.view = View::default();
-        self.select_channels = true;
         self.hide_left = self.run.channel_count() > 0;
         self.console = None;
         self.message.clear();
@@ -138,7 +134,6 @@ impl App {
             a,
             Action::Save
                 | Action::Start
-                | Action::StartWithoutTraces
                 | Action::TryCounter
                 | Action::ImportFile(_, true)
                 | Action::Import(true)
@@ -283,11 +278,18 @@ impl App {
                 {
                     if refresh {
                         let pending = self.run.spec.clone();
+                        let mut visible = self.run.visible.clone();
                         let previous = self.run.drawing.take();
                         self.load_job(&file)?;
                         if let (Some(new), Some(old)) = (&mut self.run.drawing, previous) {
                             new.restore(old);
                         }
+                        for kind in ["analog", "digital"] {
+                            if let Some(names) = visible[kind].as_array_mut() {
+                                names.retain(|name| self.run.channels.contains(text(name)));
+                            }
+                        }
+                        self.run.visible = visible;
                         self.run.spec = pending;
                     } else {
                         self.load_job(&file)?;
@@ -311,11 +313,18 @@ impl App {
                     if let Some(path) = self.data.meta["simulation"].as_str() {
                         let _ = self.run.load(&dir.join(path));
                     }
+                    if !self.run.spec.is_null() {
+                        self.data.apply_visibility(&self.run.visible);
+                    }
+                    self.run.visible = self.data.selection();
                     self.hide_left = false;
                     self.step = self.step.map(|_| 6);
                 }
             }
-            Reload => self.open(&self.data.dir.clone()),
+            Reload => {
+                self.open(&self.data.dir.clone());
+                self.data.apply_visibility(&self.run.visible);
+            }
             Library(file) => self.editor.open_file(&file, l)?,
             Check => {
                 self.run.job()?;
@@ -325,12 +334,13 @@ impl App {
                     self.message = "valid_job".into();
                 }
             }
-            Start if self.run.channel_count() == 0 => self.choose_channels(),
-            Start | StartWithoutTraces => {
+            Start => {
                 self.run.launch(&self.results)?;
-                if self.desktop.panes.layout == panes::Layout::Sheet && self.run.channel_count() > 0
+                if self.desktop.panes.layout == panes::Layout::Sheet
+                    || self.run.channel_count() == 0
+                        && self.desktop.panes.layout == panes::Layout::Plots
                 {
-                    self.desktop.panes.layout = panes::Layout::Plots;
+                    self.desktop.panes.layout = panes::Layout::Left;
                 }
                 if self.data.meta["status"] == "completed" {
                     self.previous = Some(self.data.dir.clone());
@@ -338,14 +348,11 @@ impl App {
                 self.comparison = None;
                 self.data = Data::default();
                 self.view = View::default();
-                self.select_channels = false;
                 self.message.clear();
                 self.console = None;
                 self.step = self.step.map(|_| 5);
             }
-            Recommend => {
-                channels::restore(&mut self.run.spec["output"], &self.run.original["output"])
-            }
+            Recommend => self.reset_channels(channels::Selection::Restore),
             Drop(file) => {
                 if file.is_dir() {
                     return self.perform(if file.join("metadata.json").is_file() {
@@ -541,9 +548,10 @@ mod workflow {
         let original = app.run.spec.clone();
         app.perform(Action::Check).unwrap();
         assert_eq!(app.step, Some(3));
-        app.run.spec["output"]["analog"] = json!([]);
+        app.run.visible["analog"] = json!([]);
         app.perform(Action::Recommend).unwrap();
         assert_eq!(app.run.spec, original);
+        assert_eq!(app.run.visible, channels::initial(&original));
         app.set_step(4);
         for theme in [Theme::Light, Theme::Dark] {
             ctx.set_theme(theme);
@@ -565,8 +573,9 @@ mod workflow {
         let results = app.data.dir.clone();
         app.perform(Action::Drop(results)).unwrap();
         assert!(!app.run.spec.is_null());
-        assert_eq!(app.data.digital.len(), 4);
-        assert_eq!(app.data.analog.len(), 5);
+        assert_eq!(app.data.selection(), channels::initial(&original));
+        assert!(app.data.digital.len() > 4);
+        assert!(app.data.analog.len() > 5);
     }
     #[test]
     fn recent_jobs_and_preferences_round_trip() {

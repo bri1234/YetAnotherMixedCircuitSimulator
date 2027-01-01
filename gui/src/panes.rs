@@ -37,7 +37,7 @@ impl Panes {
             layout: MODES
                 .iter()
                 .find(|(_, key)| v["layout"] == *key)
-                .map_or(Plots, |m| m.0),
+                .map_or(Left, |m| m.0),
             width: ratio("width"),
             height: ratio("height"),
         }

@@ -108,6 +108,8 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 
 `output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Das optionale Feld `voltage_differences` auf oberster Ebene speichert geordnete Paare für die Anzeige, etwa `[["V(in)", "V(out)"]]`. Beide Spannungen müssen in `output.analog` vorkommen. Die GUI subtrahiert jeweils den zweiten Wert vom ersten. Die CSV-Datei enthält die beiden Ausgangsgrößen. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
 
+Die Desktopanwendung ergänzt für die Simulation alle verfügbaren Messkanäle in einer Kopie von `output`. Beim Speichern und im Laufordner enthält `visible` die Startansicht, zum Beispiel `"visible": {"analog": ["V(out)"], "digital": []}`. Beide Listen dürfen leer sein und enthalten nur Namen aus der jeweiligen Ausgabeliste. Ohne `visible` zeigt die Oberfläche anfangs die in der Datei unter `output` aufgeführten Signale. Die CLI zeichnet die in `output` genannten Kanäle auf.
+
 Die CLI akzeptiert folgende Aufrufe.
 
 ~~~text

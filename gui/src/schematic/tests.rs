@@ -93,7 +93,7 @@ fn divider_probes_and_results() {
     assert_eq!(data.analog.len(), 4);
     assert_eq!(data.analog[3].difference, Some((1, 2)));
     for (c, v) in data.analog.iter().zip([0.0025, 5., 2.5, 2.5]) {
-        assert!((c.at(0.).unwrap().0 - v).abs() < 1e-10);
+        assert!((c.at(0.).unwrap() - v).abs() < 1e-10);
     }
     let mut view = View::default();
     view.fit(&data);
@@ -104,7 +104,7 @@ fn divider_probes_and_results() {
         out,
     };
     assert!(signals.label("I(R1.p)").0.contains("2.5000 mA"));
-    assert!(signals.label("V(out)").0.contains("2.5000 V"));
+    assert_eq!(signals.label("V(out)").0, "V(out)  2.5000 V");
     assert!(signals.label("I(R2.n)").0.ends_with('—'));
 }
 
@@ -446,6 +446,71 @@ fn generated_counter_probes() {
     });
 }
 
+/// Probes selected after the simulation use the same samples as the initial view.
+#[test]
+fn post_run_probes_use_recorded_signals() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = crate::run::Run::default();
+    run.load(Path::new("../examples/mixed/simulation.yacs_sim"))
+        .unwrap();
+    let original = run.spec.clone();
+    let job = run.job().unwrap();
+    yacs::run(&job, dir.path(), &AtomicBool::new(false)).unwrap();
+    let mut data = Data::open(dir.path()).unwrap();
+    data.apply_visibility(&run.visible);
+    let viewer = run.drawing.as_mut().unwrap();
+    for name in ["V(v5)", "I(C1.p)", "U1A.A"] {
+        let hit = || Hit::Signal(name.to_owned());
+        let before = data.selection();
+        viewer.click(hit(), &mut run.visible, &mut data);
+        assert!(list(&data.selection()[domain(name)]).any(|n| n == name));
+        assert!(
+            data.analog
+                .iter()
+                .any(|c| c.name == name && !c.points.is_empty())
+                || data
+                    .digital
+                    .iter()
+                    .any(|c| c.name == name && !c.events.is_empty())
+        );
+        data.refresh().unwrap();
+        viewer.click(hit(), &mut run.visible, &mut data);
+        assert_eq!(data.selection(), before);
+        assert_eq!(run.visible, before);
+    }
+    viewer.mode = Mode::Difference;
+    for name in ["V(v5)", "V(out_n)"] {
+        viewer.click(Hit::Signal(name.into()), &mut run.visible, &mut data);
+    }
+    viewer.derive(&run.visible, &mut data);
+    let diff = data.analog.last().unwrap();
+    assert_eq!(diff.name, "V(v5) − V(out_n)");
+    assert!(diff.visible && !diff.points.is_empty());
+    let saved = run.job().unwrap().spec;
+    let mut app = crate::App {
+        run,
+        data,
+        ..Default::default()
+    };
+    assert_eq!(app.run.spec, original);
+    app.run.original = saved;
+    app.data.set_visible("V(v5) − V(out_n)", false);
+    let drawing = app.run.drawing.as_mut().unwrap();
+    drawing.hidden(&app.run.visible, &mut app.data);
+    assert!(drawing.differences.is_empty());
+    assert!(!app.data.analog.last().unwrap().visible);
+    assert!(
+        app.data
+            .analog
+            .iter()
+            .any(|c| c.visible && c.name == "V(v5)")
+    );
+    app.reset_channels(crate::channels::Selection::Clear);
+    assert!(app.data.analog.iter().all(|c| !c.visible));
+    app.reset_channels(crate::channels::Selection::Restore);
+    assert!(app.data.analog.last().unwrap().visible);
+}
+
 /// The native SPICE import path opens a generated sheet with the requested probes.
 #[test]
 fn spice_sheet() {
@@ -460,15 +525,22 @@ fn spice_sheet() {
     assert_eq!(sheet.parts.len(), 3);
     assert!(sheet.wires.iter().any(|w| w.net.as_deref() == Some("out")));
     assert_eq!(
-        app.run.job().unwrap().analog,
-        ["V(in)", "V(out)", "I(R1.p)"]
+        app.run.visible["analog"],
+        json!(["V(in)", "V(out)", "I(R1.p)"])
     );
     let ctx = Context::default();
     let frame = ctx.run(Default::default(), |ctx| app.show(ctx));
     assert!(app.message.is_empty() && frame.shapes.len() > 20);
     app.action(crate::Action::Drop(dir.path().join("missing.SPICE")));
     assert!(app.message.contains("missing.SPICE"));
-    assert_eq!(app.run.job().unwrap().analog.len(), 3);
+    assert_eq!(app.run.channel_count(), 3);
+    assert!(
+        app.run
+            .job()
+            .unwrap()
+            .analog
+            .contains(&"I(C1.p)".to_owned())
+    );
 }
 
 /// The LTspice sheet is an independent snapshot with physical probe targets.
@@ -497,7 +569,7 @@ fn ltspice_placement_and_probes() {
     let signals = Signals {
         view: &app.view,
         data: &app.data,
-        out: &app.run.spec["output"],
+        out: &app.run.visible,
         channels: &app.run.channels,
     };
     let _ = Context::default().run(Default::default(), |ctx| {

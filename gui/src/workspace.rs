@@ -1,11 +1,13 @@
 //! Docked simulation workspace and contextual guidance.
-use crate::{Action, App, Page, design::*, home, i18n::Language, list, panes, text};
+use crate::{
+    Action, App, Page, channels::Selection, design::*, home, i18n::Language, list, panes, text,
+    view::HideTrace,
+};
 use eframe::egui::*;
 
 impl App {
     pub fn choose_channels(&mut self) {
         self.hide_left = false;
-        self.select_channels = true;
         self.run.channels.properties = false;
     }
 
@@ -19,7 +21,6 @@ impl App {
             3 => self.choose_channels(),
             6 => {
                 self.hide_left = false;
-                self.select_channels = false;
             }
             _ => {}
         }
@@ -149,24 +150,46 @@ impl App {
                 });
             }
             ui.separator();
-            if !self.data.meta.is_null() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.select_channels, false, l.t("traces"))
-                        .on_hover_text(l.t("traces_hint"));
-                    ui.selectable_value(&mut self.select_channels, true, l.t("next_run"))
-                        .on_hover_text(l.t("next_run_hint"));
-                });
-            }
         }
-        if job && (self.select_channels || self.data.meta.is_null()) {
-            self.run.channels.select(
-                ui,
-                &mut self.run.spec["output"],
-                &self.run.original["output"],
-                l,
-            );
-        } else {
-            self.view.side(ui, &mut self.data, l);
+        if let Some(reset) = self.run.channels.controls(ui, l) {
+            self.reset_channels(reset);
+        }
+        if self.data.meta.is_null() {
+            if job {
+                self.run.channels.select(ui, &mut self.run.visible, l);
+            }
+        } else if self
+            .view
+            .side(ui, &mut self.data, l, &self.run.channels.filter())
+        {
+            self.run.visible = self.data.selection();
+            self.reveal_plots();
+        }
+    }
+
+    fn reveal_plots(&mut self) {
+        if !self.data.meta.is_null() && self.desktop.panes.layout == panes::Layout::Sheet {
+            self.desktop.panes.layout = panes::Layout::Left;
+        }
+    }
+
+    pub fn reset_channels(&mut self, action: Selection) {
+        self.run.visible = match action {
+            Selection::Clear => serde_json::json!({"analog": [], "digital": []}),
+            Selection::Restore if self.run.original.is_null() => self.data.meta_selection(),
+            Selection::Restore => crate::channels::initial(&self.run.original),
+        };
+        if !self.data.meta.is_null() {
+            self.data.apply_visibility(&self.run.visible);
+            self.run.visible = self.data.selection();
+            self.reveal_plots();
+        }
+        if let Some(drawing) = &mut self.run.drawing {
+            let spec = match action {
+                Selection::Clear => &serde_json::Value::Null,
+                Selection::Restore => &self.run.original,
+            };
+            drawing.reset_differences(spec, &mut self.data);
         }
     }
 
@@ -286,11 +309,7 @@ impl App {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.heading(l.t("channels"))
-                            .on_hover_text(l.t(if self.select_channels {
-                                "next_run_hint"
-                            } else {
-                                "traces_hint"
-                            }));
+                            .on_hover_text(l.t("traces_hint"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
                                 .small_button("×")
@@ -333,27 +352,28 @@ impl App {
                     !self.data.meta.is_null(),
                     l,
                 );
+                let mut probe_changed = false;
                 if let Some(drawing) = &mut self.run.drawing {
                     if let Some(rect) = sheet {
                         let mut sheet_ui = panes::pane(ui, "schematic", rect);
-                        if drawing.show(
+                        probe_changed = drawing.show(
                             &mut sheet_ui,
                             l,
                             &self.run.channels,
-                            &mut self.run.spec["output"],
+                            &mut self.run.visible,
                             &mut self.data,
                             &mut self.view,
-                        ) {
-                            self.select_channels = true;
-                        }
+                        );
                         if let Some(id) = drawing.inspect.take() {
                             self.run.channels.properties = true;
                             self.run.channels.selected = Some(id);
                         }
                     } else {
-                        drawing.hidden(&self.run.spec["output"], &mut self.data);
+                        drawing.hidden(&self.run.visible, &mut self.data);
                     }
-                    drawing.sync(&mut self.run.spec);
+                }
+                if probe_changed {
+                    self.reveal_plots();
                 }
                 if let Some(rect) = plots {
                     let mut scope = panes::pane(ui, "plots", rect);
@@ -368,8 +388,23 @@ impl App {
                             ui.small(l.t("compare_active"));
                         });
                     }
-                    self.view
-                        .show(&mut scope, &self.data, self.comparison.as_ref(), l);
+                    if let Some(hidden) =
+                        self.view
+                            .show(&mut scope, &self.data, self.comparison.as_ref(), l)
+                    {
+                        match hidden {
+                            HideTrace::Current(name) => {
+                                self.data.set_visible(&name, false);
+                                self.run.visible = self.data.selection();
+                            }
+                            HideTrace::Previous(name) => {
+                                if let Some(old) = &mut self.comparison {
+                                    old.set_visible(&name, false);
+                                }
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
                 } else if sheet.is_none() {
                     if self.run.worker.is_some() {
                         ui.spinner();
@@ -417,9 +452,7 @@ impl App {
                     ));
                 });
                 for key in ["analog", "digital"] {
-                    let selected = list(&self.run.spec["output"][key])
-                        .map(text)
-                        .collect::<Vec<_>>();
+                    let selected = list(&self.run.visible[key]).map(text).collect::<Vec<_>>();
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(format!("{}  ({})", l.t(key), selected.len()));
                         for name in selected {

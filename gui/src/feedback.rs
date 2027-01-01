@@ -137,30 +137,6 @@ impl App {
         TopBottomPanel::bottom("status")
             .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 3)))
             .show(ctx, |ui| {
-                let empty = !busy && !self.run.spec.is_null() && self.run.channel_count() == 0;
-                if empty {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().interact_size.y = 18.;
-                        ui.colored_label(warning(ui), l.t("no_selected"));
-                        if ui
-                            .small_button(l.t("choose_channels"))
-                            .on_hover_text(l.tip("choose_channels"))
-                            .clicked()
-                        {
-                            self.choose_channels();
-                        }
-                        if ui
-                            .small_button(l.t("without_traces"))
-                            .on_hover_text(l.tip("without_traces"))
-                            .clicked()
-                        {
-                            self.action(Action::StartWithoutTraces);
-                        }
-                    });
-                    if !data || self.run.worker.is_some() {
-                        return;
-                    }
-                }
                 ui.horizontal(|ui| {
                     ui.spacing_mut().interact_size.y = 18.;
                     let status = if !data {

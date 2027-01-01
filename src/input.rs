@@ -323,6 +323,12 @@ impl Job {
                 );
             }
         }
+        for (kind, recorded) in [("analog", &self.analog), ("digital", &self.digital)] {
+            let names: BTreeSet<_> = recorded.iter().map(String::as_str).collect();
+            for signal in list(&self.spec["visible"][kind]).map(text) {
+                ensure!(names.contains(signal), "visible.{kind}: unknown {signal}");
+            }
+        }
         for pair in list(&self.spec["voltage_differences"]) {
             for probe in list(pair).map(text) {
                 ensure!(
