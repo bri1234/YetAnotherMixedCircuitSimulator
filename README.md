@@ -39,6 +39,8 @@ YACS requires these extensions for its inputs. When renaming older files, update
 3. Enter a positive **Duration** in the toolbar and choose the unit next to it (ps, ns, µs, ms, s, minutes or hours). Use a decimal point or comma. Minutes and hours are saved as seconds. Open **⚙ Settings** (**⚙** in narrow windows) for solver options, signal recording and output folders. **Automatic maximum step size** caps the step at 1% of the duration or the original limit, whichever is smaller, subject to the minimum and initial steps. Use **Solver settings** to adjust the method and tolerances.
 4. Click **▶ Run**. YACS validates the simulation automatically. Choose **Simulation → Validate simulation** to check without running. **Save simulation as…** creates a separate `.yacs_sim` file. Use **Pause**, **Resume**, or **Cancel simulation** to control the simulation.
 
+Channels are grouped by voltage, current and digital signal. **3/15** means that three of the 15 available channels are visible. The sidebar remembers which groups you collapse. Search temporarily reveals matches in collapsed groups. Sorting the list preserves the order and colors of the plots.
+
 ### Workspace and waveforms
 
 Before a run, the schematic fills the workspace. Once readings are available, use the four buttons on the right of the toolbar or the **View** menu.
@@ -49,7 +51,7 @@ Before a run, the schematic fills the workspace. Once readings are available, us
 
 Drag the divider to resize the panes. Double-click it to restore the default split, which gives the plots about two thirds of the space. By default the schematic appears to the left of the plots. YACS remembers both split positions. In **Schematic only**, selecting a signal after a run also opens the plots. On narrow screens, hover over the icons for their labels.
 
-Select a component under **Components and pins** to see its **Properties**. For components with a library model, right-click the component on the schematic or in the list and choose **Properties** or **Edit model…**. The model editor jumps to the curve or the model definition in the source. Library changes apply to all circuits that use the library. Use **Show on schematic** to locate it. Toggle the channels and properties panels in **View**. On narrow screens the panels share space and appear one at a time.
+The title bar shows the project name. Hover over the simulation status to see the full file path. Open **View → Properties** and search **Components and pins** by reference, model or value. Select a component to see its values and connections below the list. For components with a library model, right-click the component on the schematic or in the list and choose **Properties** or **Edit model…**. The model editor jumps to the curve or the model definition in the source. Library changes apply to all circuits that use the library. Use **Show on schematic** to locate it. Toggle the channels and properties panels in **View**. On narrow screens the panels share space and appear one at a time.
 
 **Reading the cursors** – The plot toolbar shows both cursor times, their difference Δt and the frequency 1/|Δt|. The dots mark where A (gold) and B (blue) intersect each trace. For analog signals, Δ shows B − A in volts or amperes. Digital traces show the two logic states. A dash indicates a missing reading or an unavailable difference. Enable **Y guides** to show horizontal lines at the cursor readings.
 

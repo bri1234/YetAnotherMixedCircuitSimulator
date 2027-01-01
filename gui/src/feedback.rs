@@ -147,7 +147,7 @@ impl App {
                     } else {
                         text(&self.data.meta["status"])
                     };
-                    ui.colored_label(
+                    let state = ui.colored_label(
                         if status == "failed" {
                             ui.visuals().error_fg_color
                         } else {
@@ -155,10 +155,8 @@ impl App {
                         },
                         l.t(status),
                     );
-                    if !data && !busy && self.hide_left {
-                        ui.separator();
-                        ui.add(Label::new(crate::home::title(&self.run.file, l)).truncate())
-                            .on_hover_text(crate::home::display_path(&self.run.file));
+                    if !self.run.spec.is_null() {
+                        state.on_hover_text(crate::home::display_path(&self.run.file));
                     }
                     if let Some(stop) = self.data.meta["stop_s"].as_f64() {
                         ui.monospace(format!("{} / {}", si(self.data.last(), "s"), si(stop, "s")));

@@ -2,7 +2,10 @@
 use crate::{Action, App, Page, design::*, i18n::Language};
 use eframe::egui::*;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 pub const EXAMPLES: [(&str, &str); 8] = [
     ("counter", "beginner"),
@@ -20,6 +23,7 @@ pub struct Desktop {
     pub reopen: bool,
     pub theme: ThemePreference,
     pub reverse: bool,
+    pub collapsed_channels: BTreeSet<String>,
     pub panes: crate::panes::Panes,
     file: Option<PathBuf>,
     saved: Value,
@@ -41,6 +45,8 @@ impl Desktop {
             recent: serde_json::from_value(v["recent"].clone()).unwrap_or_default(),
             reopen: v["reopen"] == true,
             reverse: v["reverse"] == true,
+            collapsed_channels: serde_json::from_value(v["collapsed_channels"].clone())
+                .unwrap_or_default(),
             panes: crate::panes::Panes::load(&v["panes"]),
             theme: match v["theme"].as_str() {
                 Some("dark") => ThemePreference::Dark,
@@ -58,6 +64,7 @@ impl Desktop {
     }
     fn snapshot(&self) -> Value {
         json!({"recent":self.recent,"reopen":self.reopen,"reverse":self.reverse,"panes":self.panes.snapshot(),
+            "collapsed_channels":self.collapsed_channels,
             "theme":match self.theme{ThemePreference::Dark=>"dark",ThemePreference::Light=>"light",ThemePreference::System=>"system"}})
     }
     pub fn persist(&mut self) -> anyhow::Result<()> {

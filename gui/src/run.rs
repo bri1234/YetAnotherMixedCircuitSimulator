@@ -408,12 +408,11 @@ impl SimulationSettings {
             .id_salt("recorded_signals")
             .max_height((ui.ctx().screen_rect().height() - 410.).clamp(140., 360.))
             .show(ui, |ui| {
-                channels.picker(
+                channels.recording_picker(
                     ui,
                     &mut self.signals,
                     lang,
                     &self.query.trim().to_lowercase(),
-                    true,
                 );
             });
     }

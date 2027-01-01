@@ -1,4 +1,5 @@
 //! Synchronized analog and digital waveform display.
+use crate::channels::{Row, grouped};
 use crate::data::{Data, Lane, display, reduce};
 use crate::i18n::Language;
 use eframe::egui::{self, Color32 as Color, *};
@@ -251,16 +252,37 @@ impl View {
     }
 
     /// Show channel visibility and trace options.
-    pub fn side(&mut self, ui: &mut Ui, d: &mut Data, lang: Language, query: &str) -> bool {
+    pub fn side(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Data,
+        lang: Language,
+        query: &str,
+        collapsed: &mut std::collections::BTreeSet<String>,
+    ) -> bool {
         let mut changed = false;
-        let mut matched = false;
-        for (i, c) in d.analog.iter_mut().enumerate() {
-            if !query.is_empty() && !c.name.to_lowercase().contains(query) {
-                continue;
-            }
-            matched = true;
-            changed |= self.channel_row(ui, i, &mut c.visible, &c.name);
-        }
+        let analog = d.analog.iter_mut().enumerate().map(|(i, c)| Row {
+            name: &c.name,
+            active: c.visible,
+            available: true,
+            source: (i, &mut c.visible),
+        });
+        let digital = d.digital.iter_mut().enumerate().map(|(i, c)| Row {
+            name: &c.name,
+            active: c.visible,
+            available: true,
+            source: (i, &mut c.visible),
+        });
+        grouped(
+            ui,
+            lang,
+            query,
+            collapsed,
+            analog.chain(digital),
+            |ui, row| {
+                changed |= self.channel_row(ui, row.source.0, row.source.1, row.name);
+            },
+        );
         if d.analog.len() > 1 {
             ui.collapsing(lang.t("difference"), |ui| {
                 ui.small(lang.t("difference_hint"));
@@ -304,16 +326,6 @@ impl View {
             if !self.all_rounds {
                 ui.add(DragValue::new(&mut self.delta).prefix(format!("{} ", lang.t("round"))));
             }
-        }
-        for (i, c) in d.digital.iter_mut().enumerate() {
-            if !query.is_empty() && !c.name.to_lowercase().contains(query) {
-                continue;
-            }
-            matched = true;
-            changed |= self.channel_row(ui, i, &mut c.visible, &c.name);
-        }
-        if !matched {
-            ui.weak(lang.t("no_channels"));
         }
         changed
     }
@@ -830,11 +842,14 @@ mod tests {
         d.digital = Data::open(std::path::Path::new("../examples/digital/results"))
             .unwrap()
             .digital;
+        // A file can have a different channel order than the sorted sidebar.
+        d.analog.reverse();
+        d.digital.reverse();
         let mut view = View::default();
         view.fit(&d);
         let output = ctx.run(RawInput::default(), |ctx| {
             CentralPanel::default().show(ctx, |ui| {
-                view.side(ui, &mut d, Language::English, "");
+                view.side(ui, &mut d, Language::English, "", &mut Default::default());
             });
         });
         let mut colors = vec![];
@@ -846,7 +861,16 @@ mod tests {
                 _ => {}
             }
         }
-        assert_eq!(colors, [0, 1, 0, 1, 2].map(signal_color));
+        assert_eq!(colors, [1, 0, 2, 1, 0].map(signal_color));
+        assert_eq!(d.analog[0].name, "I(R1.p)");
+        assert_eq!(d.digital[0].name, "y");
+        for group in [
+            "Voltages (V)    1/1",
+            "Currents (A)    1/1",
+            "Digital signals    3/3",
+        ] {
+            assert!(labels.contains(&group));
+        }
         assert!(!labels.contains(&Language::English.t("statistics")));
         for name in ["V(out)", "I(R1.p)", "a", "b", "y"] {
             assert!(labels.contains(&name));

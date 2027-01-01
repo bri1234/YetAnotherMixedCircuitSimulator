@@ -1,7 +1,7 @@
 //! Docked simulation workspace and contextual guidance.
 use crate::{
     Action, App, Page,
-    channels::{PartAction, Selection, part_menu},
+    channels::{PartAction, Selection},
     design::*,
     home,
     i18n::Language,
@@ -117,8 +117,7 @@ impl App {
     fn handle_part(&mut self, ctx: &Context, l: Language, action: PartAction) {
         match action {
             PartAction::Properties(id) => {
-                self.run.channels.selected = Some(id);
-                self.run.channels.properties = true;
+                self.run.channels.inspect(id);
             }
             PartAction::EditModel(id) => {
                 if let Some(source) = self.run.channels.model(&id) {
@@ -136,52 +135,25 @@ impl App {
     }
 
     fn channels_panel(&mut self, ui: &mut Ui, l: Language) {
-        let job = !self.run.spec.is_null();
-        if job {
-            ui.label(
-                RichText::new(home::title(&self.run.file, l))
-                    .strong()
-                    .size(17.),
-            )
-            .on_hover_text(home::display_path(&self.run.file));
-            let mut action = None;
-            ui.collapsing(l.t("parts"), |ui| {
-                let channels = &self.run.channels;
-                for (id, part) in &channels.parts {
-                    let source = channels.model(id);
-                    let kind = source.map_or_else(|| text(&part["kind"]), |m| m.name.as_str());
-                    let row = ui
-                        .selectable_label(
-                            channels.properties && channels.selected.as_ref() == Some(id),
-                            format!("{id}   {kind}"),
-                        )
-                        .on_hover_text(l.tip("properties"));
-                    if row.clicked() {
-                        action = Some(PartAction::Properties(id.clone()));
-                    }
-                    if source.is_some()
-                        && let Some(chosen) = part_menu(&row, l, id)
-                    {
-                        action = Some(chosen);
-                    }
-                }
-            });
-            if let Some(action) = action {
-                self.handle_part(ui.ctx(), l, action);
-            }
-            ui.separator();
-        }
         if let Some(reset) = self.run.channels.controls(ui, l) {
             self.reset_channels(reset);
         }
         if self.data.meta.is_null() {
-            if job {
-                self.run.channels.select(ui, &mut self.run.visible, l);
+            if !self.run.spec.is_null() {
+                self.run.channels.select(
+                    ui,
+                    &mut self.run.visible,
+                    l,
+                    &mut self.desktop.collapsed_channels,
+                );
             }
-        } else if self
-            .view
-            .side(ui, &mut self.data, l, &self.run.channels.filter())
-        {
+        } else if self.view.side(
+            ui,
+            &mut self.data,
+            l,
+            &self.run.channels.filter(),
+            &mut self.desktop.collapsed_channels,
+        ) {
             self.run.visible = self.data.selection();
             self.reveal_plots();
         }
@@ -226,18 +198,24 @@ impl App {
             });
         });
         ui.separator();
-        ComboBox::from_id_salt("inspect_part")
-            .width(ui.available_width())
-            .selected_text(c.selected.as_deref().unwrap_or(l.t("choose_part")))
-            .show_ui(ui, |ui| {
-                for name in c.parts.keys() {
-                    ui.selectable_value(&mut c.selected, Some(name.clone()), name);
-                }
-            });
+        match c.part_list(ui, l) {
+            Some(PartAction::Properties(id)) => c.selected = Some(id),
+            Some(action) => self.handle_part(ui.ctx(), l, action),
+            None => {}
+        }
+        ui.separator();
+        ScrollArea::vertical()
+            .id_salt(("property_scroll", &self.run.channels.selected))
+            .show(ui, |ui| self.part_details(ui, l));
+    }
+
+    fn part_details(&mut self, ui: &mut Ui, l: Language) {
+        let c = &self.run.channels;
         let Some(id) = &c.selected else {
-            ui.label(l.t("inspect_hint"));
+            ui.weak(l.t("choose_part"));
             return;
         };
+        ui.strong(id);
         let Some(part) = c.parts.get(id) else {
             return;
         };
@@ -360,11 +338,7 @@ impl App {
             dock.default_width(220.)
                 .width_range(185. ..=(width * 0.28).clamp(185., 360.))
                 .frame(panel(ctx))
-                .show(ctx, |ui| {
-                    ScrollArea::vertical()
-                        .id_salt("property_scroll")
-                        .show(ui, |ui| self.properties(ui, l));
-                });
+                .show(ctx, |ui| self.properties(ui, l));
         }
         CentralPanel::default()
             .frame(Frame::central_panel(&ctx.style()).inner_margin(7))

@@ -385,7 +385,53 @@ mod tests {
         assert!(ctx.fonts(|fonts| fonts.has_glyph(&eframe::egui::FontId::proportional(15.), '⚙')));
     }
 
-    fn replace_duration(ctx: &eframe::egui::Context, app: &mut crate::App, value: &str) {
+    #[test]
+    fn properties_panel_filters_parts_independently_of_the_channels() {
+        use eframe::egui::{Context, Pos2, RawInput, Rect, vec2};
+        let ctx = Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::Example("counter")).unwrap();
+        let initial = app.run.visible.clone();
+        let resize = |app: &mut crate::App, size| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ctx| app.show(ctx),
+            );
+        };
+        resize(&mut app, vec2(1300., 800.));
+        let channels = click(&ctx, &mut app, &["Messkanäle (9)"]);
+        assert!(!channels.contains_key("TTL-Zähler mit LED"));
+        assert!(!channels.contains_key("Bauteile und Anschlüsse"));
+        let both = click(&ctx, &mut app, &["Ansicht", "Eigenschaften"]);
+        assert!(both["Messkanal suchen"].x < 300.);
+        assert!(both["Bauteile und Anschlüsse"].x > 1000.);
+        click(&ctx, &mut app, &["Bauteil, Modell oder Wert"]);
+        replace_text(&ctx, &mut app, "r1");
+        let labels = click(&ctx, &mut app, &["R1   resistor"]);
+        assert!(!labels.contains_key("C1   capacitor"));
+        assert!(labels.contains_key("Im Schaltplan zeigen"));
+        assert!(labels["Anschlüsse"].y > labels["R1   resistor"].y);
+        assert!(labels.contains_key("1 kOhm"));
+        assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
+        assert_eq!(app.run.channels.filter(), "");
+        resize(&mut app, vec2(760., 500.));
+        let narrow = click(&ctx, &mut app, &[]);
+        assert!(narrow.contains_key("Bauteile und Anschlüsse"));
+        assert!(!narrow.contains_key("Messkanal suchen"));
+        let channels = click(&ctx, &mut app, &["Messkanäle (9)"]);
+        assert!(channels.contains_key("Messkanal suchen"));
+        assert!(!channels.contains_key("Bauteile und Anschlüsse"));
+        assert_eq!(app.run.visible, initial);
+    }
+
+    fn replace_text(ctx: &eframe::egui::Context, app: &mut crate::App, value: &str) {
         use eframe::egui::{Event, Key, Modifiers, RawInput};
         let _ = ctx.run(
             RawInput {
@@ -419,18 +465,18 @@ mod tests {
             assert!(labels.contains_key(unit), "missing {unit}");
         }
         click(&ctx, &mut app, &["Minuten", "1"]);
-        replace_duration(&ctx, &mut app, "1,5");
+        replace_text(&ctx, &mut app, "1,5");
         assert_eq!(app.run.spec["analysis"]["stop"], "90 s");
         click(&ctx, &mut app, &["min", "Stunden"]);
         assert_eq!(app.run.spec["analysis"]["stop"], "5400 s");
         click(&ctx, &mut app, &["1,5"]);
-        replace_duration(&ctx, &mut app, "0");
+        replace_text(&ctx, &mut app, "0");
         assert_eq!(
             app.perform(crate::Action::Start).unwrap_err().to_string(),
             "invalid_duration"
         );
         assert!(app.run.worker.is_none());
-        replace_duration(&ctx, &mut app, "0.5");
+        replace_text(&ctx, &mut app, "0.5");
         assert_eq!(app.run.spec["analysis"]["stop"], "1800 s");
     }
 
@@ -457,7 +503,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         app.results = dir.path().to_owned();
         click(&ctx, &mut app, &["1"]);
-        replace_duration(&ctx, &mut app, "500");
+        replace_text(&ctx, &mut app, "500");
         click(&ctx, &mut app, &["µs", "ns"]);
         assert_eq!(app.run.spec["analysis"]["stop"], "500 ns");
         assert!((app.run.job().unwrap().max_step - 5e-9).abs() < 1e-18);

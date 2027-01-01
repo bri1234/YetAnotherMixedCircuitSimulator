@@ -3,7 +3,10 @@ use crate::i18n::Language;
 use anyhow::Result;
 use eframe::egui::*;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 use yacs::{
     analog::Analog,
     digital::Digital,
@@ -17,6 +20,8 @@ pub struct Channels {
     model_sources: BTreeMap<String, ModelSource>,
     pub selected: Option<String>,
     pub properties: bool,
+    part_query: String,
+    reveal_part: bool,
     pub libraries: Vec<std::path::PathBuf>,
     query: String,
     /// Availability before a run. Open results use their own metadata instead.
@@ -113,6 +118,67 @@ impl Channels {
             .get(self.parts.get(id)?["model"].as_str()?)
     }
 
+    /// Bring an inspection request from the schematic into view, even after filtering.
+    pub fn inspect(&mut self, id: String) {
+        self.part_query.clear();
+        self.selected = Some(id);
+        self.properties = true;
+        self.reveal_part = true;
+    }
+
+    pub fn part_list(&mut self, ui: &mut Ui, lang: Language) -> Option<PartAction> {
+        ui.strong(lang.t("parts"));
+        let search = ui.add(
+            TextEdit::singleline(&mut self.part_query)
+                .hint_text(lang.t("search_parts"))
+                .desired_width(f32::INFINITY),
+        );
+        let query = self.part_query.trim().to_lowercase();
+        let mut rows = Vec::new();
+        for (id, part) in &self.parts {
+            let model = self.model(id);
+            let kind = model.map_or_else(|| text(&part["kind"]), |m| m.name.as_str());
+            if query.is_empty()
+                || [id.as_str(), kind, text(&part["value"])]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&query))
+            {
+                rows.push((id, kind, model.is_some()));
+            }
+        }
+        rows.sort_unstable_by(|a, b| natural_cmp(a.0, b.0));
+        let mut scroll = ScrollArea::vertical()
+            .id_salt("parts_list")
+            .max_height((ui.available_height() * 0.4).clamp(64., 260.))
+            .auto_shrink([false, true]);
+        if search.changed() {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        let mut action = None;
+        scroll.show(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Truncate);
+            if rows.is_empty() {
+                ui.weak(lang.t("no_parts"));
+            }
+            for (id, kind, has_model) in rows {
+                let selected = self.selected.as_ref() == Some(id);
+                let label = format!("{id}   {kind}");
+                let row = ui.selectable_label(selected, &label).on_hover_text(label);
+                if selected && self.reveal_part {
+                    row.scroll_to_me(Some(Align::Center));
+                }
+                if row.clicked() {
+                    action = Some(PartAction::Properties(id.clone()));
+                }
+                if has_model && let Some(chosen) = part_menu(&row, lang, id) {
+                    action = Some(chosen);
+                }
+            }
+        });
+        self.reveal_part = false;
+        action
+    }
+
     fn add(&mut self, group: &str, name: String) {
         self.groups.entry(group.into()).or_default().insert(name);
     }
@@ -182,18 +248,32 @@ impl Channels {
     pub fn filter(&self) -> String {
         self.query.trim().to_lowercase()
     }
-    pub fn select(&self, ui: &mut Ui, out: &mut Value, lang: Language) {
-        self.picker(ui, out, lang, &self.filter(), false);
-    }
-
-    pub fn picker(
+    pub fn select(
         &self,
         ui: &mut Ui,
         out: &mut Value,
         lang: Language,
-        query: &str,
-        recording: bool,
+        collapsed: &mut BTreeSet<String>,
     ) {
+        let checked = names(out);
+        let rows = self.groups.values().flatten().map(|name| Row {
+            name,
+            active: checked.contains(name),
+            available: self.records(name),
+            source: (),
+        });
+        grouped(ui, lang, &self.filter(), collapsed, rows, |ui, row| {
+            let response = ui
+                .add_enabled(row.available, Checkbox::new(&mut row.active, row.name))
+                .on_disabled_hover_text(lang.t("record_disabled"));
+            if response.changed() {
+                set_selected(out, row.name, row.active);
+            }
+        });
+    }
+
+    /// The recording dialog keeps its component-based selection independent of the sidebar.
+    pub fn recording_picker(&self, ui: &mut Ui, out: &mut Value, lang: Language, query: &str) {
         let checked = names(out);
         let mut any = false;
         let mut groups = self.groups.iter().collect::<Vec<_>>();
@@ -212,25 +292,13 @@ impl Channels {
             let count = items.iter().filter(|n| checked.contains(*n)).count();
             CollapsingHeader::new(format!("{name}    {count} / {}", items.len()))
                 .id_salt(("channels", group))
-                .default_open((!recording && count > 0) || self.groups.len() < 6)
+                .default_open(self.groups.len() < 6)
                 .open((!query.is_empty()).then_some(true))
                 .show(ui, |ui| {
                     for signal in items.iter().filter(matches) {
                         let mut enabled = checked.contains(signal);
-                        if ui
-                            .add_enabled(
-                                recording || self.records(signal),
-                                Checkbox::new(&mut enabled, signal),
-                            )
-                            .on_disabled_hover_text(lang.t("record_disabled"))
-                            .changed()
-                        {
-                            let selected = out[domain(signal)].as_array_mut().unwrap();
-                            if enabled {
-                                selected.push(json!(signal))
-                            } else {
-                                selected.retain(|v| v != signal.as_str())
-                            }
+                        if ui.checkbox(&mut enabled, signal).changed() {
+                            set_selected(out, signal, enabled);
                         }
                     }
                 });
@@ -239,6 +307,112 @@ impl Channels {
             ui.weak(lang.t("no_channels"));
         }
     }
+}
+
+fn set_selected(out: &mut Value, signal: &str, enabled: bool) {
+    let selected = out[domain(signal)].as_array_mut().unwrap();
+    if enabled {
+        selected.push(json!(signal));
+    } else {
+        selected.retain(|v| v != signal);
+    }
+}
+
+/// Sort borrowed rows only. The source retains its original plot index and color.
+pub struct Row<'a, T> {
+    pub name: &'a str,
+    pub active: bool,
+    pub available: bool,
+    pub source: T,
+}
+
+pub fn grouped<'a, T>(
+    ui: &mut Ui,
+    lang: Language,
+    query: &str,
+    collapsed: &mut BTreeSet<String>,
+    rows: impl Iterator<Item = Row<'a, T>>,
+    mut draw: impl FnMut(&mut Ui, &mut Row<'a, T>),
+) {
+    let mut groups = [
+        ("voltage_channels", Vec::new()),
+        ("current_channels", Vec::new()),
+        ("digital_channels", Vec::new()),
+    ];
+    for row in rows {
+        let group = if row.name.starts_with("V(") {
+            0
+        } else if row.name.starts_with("I(") {
+            1
+        } else {
+            2
+        };
+        groups[group].1.push(row);
+    }
+    let searching = !query.is_empty();
+    let mut any = false;
+    for (key, mut items) in groups {
+        let available = items.iter().filter(|r| r.available).count();
+        let active = items.iter().filter(|r| r.available && r.active).count();
+        if searching {
+            items.retain(|r| r.name.to_lowercase().contains(query));
+        }
+        if items.is_empty() {
+            continue;
+        }
+        any = true;
+        // A separate search ID leaves the user's normal expansion state intact.
+        let header = CollapsingHeader::new(format!("{}    {active}/{available}", lang.t(key)))
+            .id_salt(("channel_group", key, searching))
+            .default_open(searching || !collapsed.contains(key))
+            .open(searching.then_some(true))
+            .show(ui, |ui| {
+                items.sort_unstable_by(|a, b| natural_cmp(a.name, b.name));
+                for row in &mut items {
+                    draw(ui, row);
+                }
+            });
+        if !searching && header.header_response.clicked() {
+            if collapsed.contains(key) {
+                collapsed.remove(key);
+            } else {
+                collapsed.insert(key.to_owned());
+            }
+        }
+    }
+    if !any {
+        ui.weak(lang.t("no_channels"));
+    }
+}
+
+/// Compare digit runs by magnitude without parsing integers or allocating sort keys.
+fn natural_cmp(left: &str, right: &str) -> Ordering {
+    fn number<'a>(s: &mut &'a [u8]) -> &'a [u8] {
+        let end = s
+            .iter()
+            .position(|b| !b.is_ascii_digit())
+            .unwrap_or(s.len());
+        let (digits, rest) = s.split_at(end);
+        *s = rest;
+        let zeros = digits.iter().take_while(|&&d| d == b'0').count();
+        &digits[zeros..]
+    }
+    let (mut a, mut b) = (left.as_bytes(), right.as_bytes());
+    while let (Some(x), Some(y)) = (a.first(), b.first()) {
+        let order = if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (x, y) = (number(&mut a), number(&mut b));
+            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+        } else {
+            let order = x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase());
+            a = &a[1..];
+            b = &b[1..];
+            order
+        };
+        if !order.is_eq() {
+            return order;
+        }
+    }
+    a.len().cmp(&b.len()).then_with(|| left.cmp(right))
 }
 
 fn names(out: &Value) -> BTreeSet<String> {
@@ -279,6 +453,91 @@ pub fn initial(spec: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sidebar_sorts_by_component_and_pin_then_restores_groups_after_search() {
+        let mut channels = Channels::default();
+        for name in [
+            "I(R10.p)", "R2.Y", "I(R2.10)", "I(R2.2)", "I(R1.n)", "V(r2)", "V(r10)",
+        ] {
+            channels.add("probes", name.into());
+        }
+        let mut visible = json!({"analog":["I(R2.10)"], "digital":[]});
+        let mut collapsed = BTreeSet::new();
+        let ctx = Context::default();
+        ctx.style_mut(|s| s.animation_time = 0.);
+        let mut render = |query: &str, events| {
+            channels.query = query.into();
+            let input = RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    channels.select(ui, &mut visible, Language::German, &mut collapsed);
+                });
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|s| match s.shape {
+                Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.visual_bounding_rect().center(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        let labels = render("", vec![]);
+        assert_eq!(
+            labels.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
+            [
+                "Spannungen (V)    0/2",
+                "V(r2)",
+                "V(r10)",
+                "Ströme (A)    1/4",
+                "I(R1.n)",
+                "I(R2.2)",
+                "I(R2.10)",
+                "I(R10.p)",
+                "Digitale Signale    0/1",
+                "R2.Y",
+            ]
+        );
+        let pos = labels[3].1;
+        for pressed in [true, false] {
+            render(
+                "",
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let currents_hidden =
+            |labels: &[(String, Pos2)]| !labels.iter().any(|(s, _)| s.starts_with("I("));
+        assert!(currents_hidden(&render("", vec![])));
+        let hits = render(" R2 ", vec![]);
+        assert_eq!(
+            hits.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
+            [
+                "Spannungen (V)    0/2",
+                "V(r2)",
+                "Ströme (A)    1/4",
+                "I(R2.2)",
+                "I(R2.10)",
+                "Digitale Signale    0/1",
+                "R2.Y",
+            ]
+        );
+        assert!(currents_hidden(&render("", vec![])));
+        assert_eq!(collapsed, BTreeSet::from(["current_channels".to_owned()]));
+    }
+
     #[test]
     fn omitted_signals_cannot_leave_unusable_voltage_differences() {
         let mut spec = json!({

@@ -72,6 +72,7 @@ struct App {
     console: Option<&'static str>,
     log: String,
     message: String,
+    window_title: String,
     smoke_test: bool,
     results: PathBuf,
 }
@@ -387,6 +388,27 @@ impl App {
         }
         Ok(())
     }
+    fn update_title(&mut self, ctx: &Context) {
+        let name = if self.page != Page::Work {
+            None
+        } else if self.run.file.ends_with("simulation.yacs_sim") {
+            self.run.file.parent().and_then(Path::file_name)
+        } else {
+            self.run
+                .file
+                .file_stem()
+                .or_else(|| self.data.dir.file_name())
+        };
+        let title = name.map_or_else(
+            || "YACS".to_owned(),
+            |s| format!("{} – YACS", s.to_string_lossy()),
+        );
+        if self.window_title != title {
+            ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
+            self.window_title = title;
+        }
+    }
+
     fn show(&mut self, ctx: &Context) {
         let l = self.preferences.language();
         let active = self.run.worker.is_some();
@@ -433,6 +455,7 @@ impl App {
         }
         self.windows(ctx, l);
         self.dialogs(ctx, l);
+        self.update_title(ctx);
         if self.dialog.is_none()
             && self.failure.is_none()
             && ctx.input(|i| !i.raw.hovered_files.is_empty())
@@ -476,6 +499,7 @@ fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
         centered: true,
         viewport: ViewportBuilder::default()
+            .with_title("YACS")
             .with_visible(!smoke_test)
             .with_inner_size([1180., 650.])
             .with_maximized(!smoke_test)
@@ -537,6 +561,27 @@ mod workflow {
     }
 
     #[test]
+    fn window_title_follows_the_open_project() {
+        let ctx = Context::default();
+        let mut app = App::default();
+        let check = |app: &mut App, expected: &str| {
+            let output = ctx.run(RawInput::default(), |ctx| app.show(ctx));
+            assert!(
+                output.viewport_output[&ViewportId::ROOT]
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c, ViewportCommand::Title(title) if title == expected))
+            );
+        };
+        app.perform(Action::Example("counter")).unwrap();
+        check(&mut app, "counter – YACS");
+        app.run.file.set_file_name("test.v2.yacs_sim");
+        check(&mut app, "test.v2 – YACS");
+        app.perform(Action::Home).unwrap();
+        check(&mut app, "YACS");
+    }
+
+    #[test]
     fn tour_runs_and_reopens_a_real_job() {
         let dir = tempfile::tempdir().unwrap();
         let ctx = Context::default();
@@ -589,6 +634,7 @@ mod workflow {
         let mut desktop = home::Desktop::load(config.clone());
         desktop.reopen = true;
         desktop.reverse = true;
+        desktop.collapsed_channels.insert("current_channels".into());
         desktop.panes.layout = panes::Layout::Above;
         desktop.theme = ThemePreference::Dark;
         for id in ["rc", "digital", "rc"] {
@@ -597,6 +643,7 @@ mod workflow {
         desktop.persist().unwrap();
         let loaded = home::Desktop::load(config);
         assert!(loaded.reopen && loaded.reverse);
+        assert_eq!(loaded.collapsed_channels, desktop.collapsed_channels);
         assert_eq!(loaded.panes.layout, panes::Layout::Above);
         assert_eq!(loaded.theme, ThemePreference::Dark);
         assert_eq!(loaded.recent.len(), 2);
