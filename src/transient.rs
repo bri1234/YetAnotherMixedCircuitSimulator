@@ -70,7 +70,8 @@ impl Limits {
     }
     /// Return the controlling error ratio and its physical unknown.
     fn worst(&self, net: &Analog, a: &[f64], b: &[f64]) -> (f64, usize) {
-        net.quantities
+        net.names
+            .quantities()
             .iter()
             .zip(a)
             .zip(b)

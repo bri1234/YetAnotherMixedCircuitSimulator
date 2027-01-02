@@ -1,4 +1,5 @@
 //! Modified nodal analysis with an explicit reference equation.
+mod index;
 use crate::{
     Quantity,
     input::{Job, list, positive, si, text},
@@ -9,6 +10,7 @@ use crate::{
     wave::Wave,
 };
 use anyhow::{Context, Result, bail};
+pub use index::{Branches, Unknowns};
 /// The extra current for a capacitor also enforces its initial voltage when specified.
 pub enum Law {
     Active(Box<crate::active::Active>),
@@ -40,9 +42,8 @@ pub struct Branch {
 }
 /// Compiled node ordering and source-current unknowns.
 pub struct Analog {
-    pub names: Vec<String>,
-    pub(crate) quantities: Vec<Quantity>,
-    pub parts: Vec<Branch>,
+    pub names: Unknowns,
+    pub parts: Branches,
     pub sensors: Vec<crate::bridge::Sensor>,
 }
 /// Immutable accepted state and time discretization for a trial.
@@ -79,28 +80,18 @@ impl Step<'_> {
 impl Analog {
     /// Assign a voltage unknown to an electrical node.
     pub fn node(&mut self, s: &str) -> usize {
-        self.unknown(s, Quantity::Voltage)
+        self.names.intern(s, Quantity::Voltage)
     }
     /// Assign a current unknown to an oriented branch.
     pub(crate) fn current(&mut self, branch: &str) -> usize {
-        self.unknown(&format!("I({branch})"), Quantity::Current)
-    }
-    /// Keep the numerical type alongside the display name for each matrix column.
-    fn unknown(&mut self, s: &str, quantity: Quantity) -> usize {
-        if let Some(i) = self.names.iter().position(|name| name == s) {
-            i
-        } else {
-            self.names.push(s.into());
-            self.quantities.push(quantity);
-            self.names.len() - 1
-        }
+        self.names
+            .intern(&format!("I({branch})"), Quantity::Current)
     }
     /// Validate and compile electrical components.
     pub fn compile(job: &Job) -> Result<Self> {
         let mut net = Self {
-            names: vec![text(&job.circuit["ground"]).into()],
-            quantities: vec![Quantity::Voltage],
-            parts: vec![],
+            names: Unknowns::with_ground(text(&job.circuit["ground"])),
+            parts: Branches::default(),
             sensors: vec![],
         };
         for c in list(&job.circuit["components"]) {
@@ -176,7 +167,7 @@ impl Analog {
     /// Report measured-curve excursions independently of Newton's trial points.
     pub fn check_ranges(&self, x: &[f64], out: &mut crate::output::Output) {
         use crate::active::Active;
-        for b in &self.parts {
+        for b in self.parts.iter() {
             let u = x[b.p] - x[b.n];
             let mut check = |curve: &Curve, v: f64| {
                 if curve.outside(v) {
@@ -226,7 +217,7 @@ impl Analog {
     pub fn assemble(&self, step: Step, x: &[f64]) -> Matrix {
         let size = self.names.len();
         let mut m = Matrix::new(size);
-        for branch in &self.parts {
+        for branch in self.parts.iter() {
             let (p, n) = (branch.p, branch.n);
             let (g, offset, index) = match &branch.law {
                 Law::Active(a) => {
@@ -318,11 +309,12 @@ impl Analog {
             .enumerate()
             .map(|(i, row)| {
                 let sum = row.residual(x);
-                let abs = if i == 0 || self.quantities[i] == Quantity::Current && row[i] == 0. {
-                    lim.volts
-                } else {
-                    lim.amps
-                };
+                let abs =
+                    if i == 0 || self.names.quantities()[i] == Quantity::Current && row[i] == 0. {
+                        lim.volts
+                    } else {
+                        lim.amps
+                    };
                 (sum.abs() / abs, i)
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -341,7 +333,7 @@ impl Analog {
         let mut x = step.prev.to_vec();
         // Seed a newly enabled DC pull-up near its rail to avoid a flat current plateau.
         if step.h == 0. {
-            for b in &self.parts {
+            for b in self.parts.iter() {
                 if let Law::Driver { ramp, .. } = &b.law
                     && ramp.at(0.) > 0.
                 {

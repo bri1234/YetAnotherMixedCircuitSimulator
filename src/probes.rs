@@ -52,11 +52,7 @@ impl Probe {
     fn resolve(net: &Analog, name: &str) -> Result<Self> {
         let signal = name.strip_suffix(')').context("invalid probe")?;
         if let Some(node) = signal.strip_prefix("V(") {
-            let index = net
-                .names
-                .iter()
-                .position(|s| s == node)
-                .context("unknown voltage")?;
+            let index = net.names.position(node).context("unknown voltage")?;
             return Ok(Self::State(Term {
                 index,
                 reverse: false,
@@ -66,7 +62,7 @@ impl Probe {
             .strip_prefix("I(")
             .and_then(|s| s.split_once('.'))
             .context("invalid probe")?;
-        let Some((branch, b)) = net.parts.iter().enumerate().find(|(_, b)| b.id == id) else {
+        let Some((branch, b)) = net.parts.direct(id) else {
             return Ok(Self::Terminal(pin_terms(net, id, pin)?));
         };
         let reverse = !matches!(pin, "p" | "A");
@@ -124,7 +120,7 @@ impl Probe {
 fn pin_terms(net: &Analog, id: &str, pin: &str) -> Result<Vec<Term>> {
     let prefix = format!("{id}.");
     let mut terms = Vec::new();
-    for b in &net.parts {
+    for b in net.parts.terminals(id) {
         let Some(port) = b.id.strip_prefix(&prefix) else {
             continue;
         };
@@ -194,11 +190,7 @@ mod tests {
         let net = Analog::compile(&job).unwrap();
         let mut x = vec![0.; net.names.len()];
         for (port, value) in [("A", 1.), ("B", 2.), ("Y.pull_up", 4.), ("Y.pull_down", 8.)] {
-            let at = net
-                .names
-                .iter()
-                .position(|n| *n == format!("I(U1A.{port})"))
-                .unwrap();
+            let at = net.names.position(&format!("I(U1A.{port})")).unwrap();
             x[at] = value;
         }
         let names = [

@@ -235,8 +235,8 @@ impl Analog {
     /// Apply settled digital commands and signal whether DC needs another solve.
     pub fn drive(&mut self, t: f64, d: &Digital) -> Result<bool> {
         let mut changed = false;
-        for b in &mut self.parts {
-            if let Law::Driver { ramp, .. } = &mut b.law {
+        for law in self.parts.laws_mut() {
+            if let Law::Driver { ramp, .. } = law {
                 changed |= ramp.update(t, d)?
             }
         }
@@ -251,9 +251,8 @@ mod tests {
     #[test]
     fn million_clock_edges_with_roundoff_at_the_threshold() {
         let net = Analog {
-            names: vec![],
-            quantities: vec![],
-            parts: vec![],
+            names: Default::default(),
+            parts: Default::default(),
             sensors: vec![Sensor {
                 signal: "CLK".into(),
                 p: 1,
