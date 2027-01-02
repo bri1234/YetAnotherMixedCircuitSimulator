@@ -40,7 +40,7 @@ impl Control for Session {
             }
             self.paused.store(false, SeqCst);
         }
-        ensure!(!self.stop.load(SeqCst), "CANCELLED: interrupted");
+        ensure!(!self.stop.load(SeqCst), yacs::SimulationError::Cancelled);
         Ok(())
     }
     /// Keep diagnostic samples separate from the persisted output.

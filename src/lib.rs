@@ -5,6 +5,8 @@ pub mod analog;
 pub mod bridge;
 pub mod control;
 pub mod digital;
+mod error;
+pub use error::SimulationError;
 pub mod input;
 pub mod kicad;
 pub mod library;

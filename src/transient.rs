@@ -1,4 +1,5 @@
 //! Implicit integration. Trial states are never visible to result consumers.
+use crate::SimulationError;
 use crate::control::{Attempt, Control};
 use crate::{
     analog::{Analog, Step},
@@ -253,7 +254,7 @@ fn localize(
             other => {
                 let reason = match other {
                     Ok(_) => "TIME_ERROR",
-                    Err(e) if e.to_string().starts_with("NEWTON_STAGNATION") => "NEWTON_STAGNATION",
+                    Err(e) if SimulationError::retryable(&e) => "NEWTON_STAGNATION",
                     Err(_) => "SOLVER_ERROR",
                 };
                 reject(target, iterations, reason);
@@ -298,7 +299,7 @@ pub fn simulate(
         }
         ensure!(
             round + 1 < lim.delta,
-            "DELTA_LIMIT: inconsistent mixed operating point"
+            SimulationError::DeltaLimit("inconsistent mixed operating point".into())
         );
         x = net.implicit(
             Step {
@@ -332,7 +333,7 @@ pub fn simulate(
         cancel.checkpoint(out)?;
         ensure!(
             out.stats.accepted + out.stats.rejected < lim.budget,
-            "BUDGET_EXCEEDED: maximum attempts"
+            SimulationError::BudgetExceeded("maximum attempts".into())
         );
         let boundary = job.stop.min(net.boundary(t)).min(digital.next_time());
         let end = if boundary - (t + h) <= 16. * f64::EPSILON * boundary {
@@ -342,7 +343,7 @@ pub fn simulate(
         };
         out.attempt_time = Some(end);
         h = end - t;
-        ensure!(h > 0., "STEP_UNDERFLOW: at {t} s");
+        ensure!(h > 0., SimulationError::StepUnderflow(format!("at {t} s")));
         let solve = |time: f64, stats: &mut Stats| {
             let h = time - t;
             let history = history
@@ -376,7 +377,7 @@ pub fn simulate(
         };
         let trial = match trial {
             Ok(a) => a,
-            Err(err) if err.to_string().starts_with("NEWTON_STAGNATION") => {
+            Err(err) if SimulationError::retryable(&err) => {
                 record(end, iterations, Some("NEWTON_STAGNATION"));
                 retries += 1;
                 out.stats.rejected += 1;
@@ -399,9 +400,10 @@ pub fn simulate(
             retries += 1;
             ensure!(
                 retries <= lim.retries && h > lim.min,
-                "TIME_ERROR: {} at t={end} h={h} error={}",
-                net.names[trial.variable],
-                trial.error
+                SimulationError::TimeError(format!(
+                    "{} at t={end} h={h} error={}",
+                    net.names[trial.variable], trial.error
+                ))
             );
         } else {
             let trial = localize(trial, t, &lim, out, cancel, solve, |a, b| {
@@ -439,8 +441,10 @@ pub fn simulate(
             if window > 0 && out.stats.accepted.is_multiple_of(window) {
                 ensure!(
                     t == job.stop || t - window_start >= 1e-10 * (job.stop - window_start),
-                    "NO_PROGRESS: {window} steps from {window_start} to {t} s near {}",
-                    net.names[variable]
+                    SimulationError::NoProgress(format!(
+                        "{window} steps from {window_start} to {t} s near {}",
+                        net.names[variable]
+                    ))
                 );
                 window_start = t;
             }
@@ -493,7 +497,7 @@ mod tests {
                     return Ok(crossing(t));
                 }
                 if newton {
-                    anyhow::bail!("NEWTON_STAGNATION: test probe");
+                    anyhow::bail!(SimulationError::NewtonStagnation("test probe".into()));
                 }
                 Ok(Trial {
                     error: 2.,

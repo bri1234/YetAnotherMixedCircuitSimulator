@@ -20,7 +20,10 @@ pub trait Control {
 impl Control for AtomicBool {
     /// Translate the CLI interrupt flag into a structured cancellation.
     fn checkpoint(&self, _output: &mut Output) -> Result<()> {
-        ensure!(!self.load(Ordering::Relaxed), "CANCELLED: interrupted");
+        ensure!(
+            !self.load(Ordering::Relaxed),
+            crate::SimulationError::Cancelled
+        );
         Ok(())
     }
 }

@@ -60,7 +60,10 @@ impl Ramp {
             .nets
             .get(&self.signal)
             .context("missing electrical output")?;
-        ensure!(value != "X", "UNKNOWN_DRIVER: {}", self.signal);
+        ensure!(
+            value != "X",
+            crate::SimulationError::UnknownDriver(self.signal.clone())
+        );
         let target = if (self.high && value == "1") || (!self.high && value == "0") {
             1.
         } else {

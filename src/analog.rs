@@ -371,11 +371,10 @@ impl Analog {
             }
         }
         stats.failures += 1;
-        bail!(
-            "NEWTON_STAGNATION: {} at {} s, scaled residual {norm}",
-            self.names[worst],
-            step.time
-        )
+        bail!(crate::SimulationError::NewtonStagnation(format!(
+            "{} at {} s, scaled residual {norm}",
+            self.names[worst], step.time
+        )))
     }
     /// Resolve all requested analog observations at one accepted state.
     pub fn sample(&self, job: &Job, x: &[f64], t: f64) -> Result<Vec<f64>> {

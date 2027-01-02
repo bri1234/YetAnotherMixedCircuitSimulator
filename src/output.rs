@@ -178,7 +178,7 @@ impl Output {
         }
         ensure!(
             values.iter().all(|v| v.is_finite()),
-            "NONFINITE: invalid sample"
+            crate::SimulationError::Nonfinite("invalid sample".into())
         );
         self.last_sample = Some(t);
         write!(self.analog, "{t}")?;
@@ -216,12 +216,8 @@ impl Output {
                     self.write_row(t, &values)?;
                 }
                 let msg = format!("{err:#}");
-                let code = msg.split(':').next().unwrap_or("");
-                let code = if code.chars().all(|c| c.is_ascii_uppercase() || c == '_') {
-                    code
-                } else {
-                    "SIMULATION_ERROR"
-                };
+                let failure = err.downcast_ref::<crate::SimulationError>();
+                let code = failure.map_or("SIMULATION_ERROR", crate::SimulationError::code);
                 writeln!(self.log, "{msg}")?;
                 let tokens: std::collections::BTreeSet<_> = msg
                     .split(|c: char| !c.is_ascii_alphanumeric() && !"_-[]".contains(c))
@@ -240,13 +236,19 @@ impl Output {
                         components.push(id);
                     }
                 }
-                let when = if matches!(code, "CANCELLED" | "BUDGET_EXCEEDED") {
+                let when = if matches!(
+                    failure,
+                    Some(
+                        crate::SimulationError::Cancelled
+                            | crate::SimulationError::BudgetExceeded(_)
+                    )
+                ) {
                     self.time
                 } else {
                     self.attempt_time.or(self.time)
                 };
                 self.diagnostics.push(json!({"severity":"error","code":code,"time_s":when,"message":msg,"action":"abort","components":components,"nodes":nodes}));
-                if code == "CANCELLED" {
+                if matches!(failure, Some(crate::SimulationError::Cancelled)) {
                     "cancelled"
                 } else {
                     "failed"

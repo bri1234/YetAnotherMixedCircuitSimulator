@@ -100,7 +100,9 @@ impl Matrix {
             let row = &top[k];
             anyhow::ensure!(
                 row[k].abs() > 1e-15,
-                "SINGULAR_MATRIX: check reference paths or ideal sources near {name}"
+                crate::SimulationError::SingularMatrix(format!(
+                    "check reference paths or ideal sources near {name}"
+                ))
             );
             for other in rest {
                 let factor = other[k] / row[k];
@@ -126,7 +128,10 @@ impl Matrix {
         let mut x = vec![0.; n];
         for (k, row) in self.0.iter().enumerate().rev() {
             x[k] = -row.residual(&x) / row[k];
-            anyhow::ensure!(x[k].is_finite(), "NONFINITE: {}", names[k]);
+            anyhow::ensure!(
+                x[k].is_finite(),
+                crate::SimulationError::Nonfinite(names[k].clone())
+            );
         }
         Ok(x)
     }

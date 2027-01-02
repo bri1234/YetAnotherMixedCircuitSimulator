@@ -78,7 +78,10 @@ fn main() -> ExitCode {
             if error.is::<std::io::Error>() {
                 code = 4
             }
-            if error.to_string().starts_with("CANCELLED") {
+            if matches!(
+                error.downcast_ref::<yacs::SimulationError>(),
+                Some(yacs::SimulationError::Cancelled)
+            ) {
                 code = 130
             }
             ExitCode::from(code)

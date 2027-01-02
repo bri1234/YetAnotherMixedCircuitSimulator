@@ -313,7 +313,9 @@ impl Digital {
             .filter(|(_, net)| switching.contains(net))
             .map(|(pin, _)| pin)
             .collect::<Vec<_>>();
-        bail!("DELTA_LIMIT: logic failed to settle at {t} s near {involved:?}")
+        bail!(crate::SimulationError::DeltaLimit(format!(
+            "logic failed to settle at {t} s near {involved:?}"
+        )))
     }
     /// Advance a pure digital circuit directly from event to event.
     pub fn run(
@@ -334,6 +336,8 @@ impl Digital {
             }
             time = next;
         }
-        bail!("BUDGET_EXCEEDED: digital event limit")
+        bail!(crate::SimulationError::BudgetExceeded(
+            "digital event limit".into()
+        ))
     }
 }
