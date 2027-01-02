@@ -1,12 +1,8 @@
 //! Incremental reader for versioned result directories.
 use crate::channels::Channels;
-use anyhow::{Context, Result, ensure};
+mod reader;
 use serde_json::Value;
-use std::{
-    fs::{self, File},
-    io::{BufRead, BufReader, Seek, SeekFrom},
-    path::{Path, PathBuf},
-};
+use std::path::PathBuf;
 use yacs::input::{list, text};
 
 /// A missing input column represents the fixed ground potential.
@@ -137,35 +133,6 @@ fn reduce_columns(p: &[[f64; 2]], start: f64, span: f64, pixels: usize) -> Vec<[
     }
     result
 }
-/// Append only newline-terminated rows up to the published watermark.
-fn rows(
-    path: PathBuf,
-    offset: &mut u64,
-    last: f64,
-    mut append: impl FnMut(f64, &[&str]) -> Result<()>,
-) -> Result<()> {
-    let mut input = BufReader::new(File::open(path)?);
-    input.seek(SeekFrom::Start(*offset))?;
-    let mut line = String::new();
-    loop {
-        line.clear();
-        let size = input.read_line(&mut line)?;
-        if !line.ends_with('\n') {
-            break;
-        }
-        if *offset != 0 {
-            let mut cells = line.trim_end().split(',');
-            let t = cells.next().context("missing_time")?.parse::<f64>()?;
-            if t > last {
-                break;
-            }
-            ensure!(t.is_finite() && t >= 0., "invalid_time");
-            append(t, &cells.collect::<Vec<_>>())?;
-        }
-        *offset += size as u64;
-    }
-    Ok(())
-}
 /// Open result and the last consumed offsets in both streams.
 #[derive(Default)]
 pub struct Data {
@@ -175,18 +142,9 @@ pub struct Data {
     pub digital: Vec<Lane>,
     pub stats: Value,
     pub diagnostics: Value,
-    offsets: [u64; 2],
+    reader: reader::Reader,
 }
 impl Data {
-    /// Read channel descriptors before consuming the corresponding samples.
-    pub fn open(dir: &Path) -> Result<Self> {
-        let mut data = Self {
-            dir: dir.into(),
-            ..Default::default()
-        };
-        data.refresh()?;
-        Ok(data)
-    }
     /// Apply a view once, leaving the sample buffers and time axis untouched.
     pub fn apply_visibility(&mut self, visible: &Value, channels: &Channels) {
         for name in list(&visible["analog"])
@@ -329,82 +287,11 @@ impl Data {
             }
         }
     }
-    /// Consume new rows once, preserving user selections across live updates.
-    pub fn refresh(&mut self) -> Result<()> {
-        let read = |name: &str| -> Result<Value> {
-            Ok(serde_json::from_slice(&fs::read(self.dir.join(name))?)?)
-        };
-        let m = read("metadata.json")?;
-        ensure!(
-            m["schema_version"] == 1 && m["stop_s"].as_f64().is_some_and(|t| t > 0.),
-            "unknown_format"
-        );
-        if self.meta.is_null() {
-            self.analog = list(&m["analog"])
-                .map(|c| Curve {
-                    name: text(&c["signal"]).into(),
-                    unit: text(&c["unit"]).into(),
-                    visible: true,
-                    ..Default::default()
-                })
-                .collect();
-            self.digital = list(&m["digital"])
-                .map(|c| Lane {
-                    name: text(&c["signal"]).into(),
-                    visible: true,
-                    ..Default::default()
-                })
-                .collect();
-        }
-        self.meta = m;
-        if self.meta["status"] != "running" {
-            self.stats = read("statistics.json").unwrap_or_default();
-            self.diagnostics = read("diagnostics.json").unwrap_or_default();
-        }
-        let Some(last) = self.meta["last_time_s"].as_f64() else {
-            return Ok(());
-        };
-        let count = list(&self.meta["analog"]).count();
-        rows(
-            self.dir.join("analog.csv"),
-            &mut self.offsets[0],
-            last,
-            |t, cells| {
-                ensure!(cells.len() == count, "invalid_analog");
-                let values = cells
-                    .iter()
-                    .map(|v| v.parse::<f64>())
-                    .collect::<Result<Vec<_>, _>>()?;
-                ensure!(values.iter().all(|v| v.is_finite()), "invalid_sample");
-                for (c, v) in self.analog.iter_mut().zip(values) {
-                    c.points.push([t, v]);
-                }
-                Ok(())
-            },
-        )?;
-        self.derive();
-        rows(
-            self.dir.join("digital.csv"),
-            &mut self.offsets[1],
-            last,
-            |t, cells| {
-                ensure!(cells.len() == 3, "invalid_digital");
-                let c = self
-                    .digital
-                    .iter_mut()
-                    .find(|c| c.bus.is_none() && c.name == cells[1])
-                    .context("unknown_signal")?;
-                c.events.push((t, cells[0].parse()?, cells[2].into()));
-                Ok(())
-            },
-        )?;
-        self.refresh_buses();
-        Ok(())
-    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     /// Compare cursor readings with both published fixtures.
     #[test]
     fn cursor() {
