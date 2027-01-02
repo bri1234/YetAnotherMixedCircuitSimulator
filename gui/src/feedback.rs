@@ -132,7 +132,7 @@ impl App {
             std::fs::read_to_string(self.data.dir.join("simulation.log")).unwrap_or_default();
     }
     pub fn status(&mut self, ctx: &Context, l: Language) {
-        let busy = self.run.worker.is_some();
+        let busy = self.run.busy();
         let data = !self.data.meta.is_null();
         let warnings = list(&self.data.diagnostics["entries"])
             .filter(|e| e["severity"] == "warning")
@@ -142,18 +142,14 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().interact_size.y = 18.;
-                    let status = if !data {
-                        if busy { "running" } else { "ready" }
-                    } else {
-                        text(&self.data.meta["status"])
-                    };
+                    let status = self.run.state(&self.data);
                     let state = ui.colored_label(
-                        if status == "failed" {
+                        if status == crate::run::RunState::Failed {
                             ui.visuals().error_fg_color
                         } else {
                             accent(ui)
                         },
-                        l.t(status),
+                        l.t(status.key()),
                     );
                     if !self.run.spec.is_null() {
                         state.on_hover_text(crate::home::display_path(&self.run.file));
@@ -167,7 +163,7 @@ impl App {
                         );
                     }
                     let duration = if busy {
-                        self.run.started.map(|s| s.elapsed().as_secs_f64())
+                        self.run.elapsed()
                     } else {
                         self.data.stats["runtime_s"].as_f64()
                     };
@@ -339,10 +335,7 @@ impl App {
                     });
                 });
                 ui.label(l.t(advice(code)));
-                if advice(code) == "tip_solver"
-                    && !self.run.spec.is_null()
-                    && self.run.worker.is_none()
-                {
+                if advice(code) == "tip_solver" && !self.run.spec.is_null() && !self.run.busy() {
                     let a = &mut self.run.spec["analysis"];
                     if let Ok(step) = input::positive(&a["max_step"], "s") {
                         let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);

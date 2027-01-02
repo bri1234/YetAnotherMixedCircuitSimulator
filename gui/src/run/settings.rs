@@ -322,17 +322,17 @@ mod tests {
         saved.update_duration();
         saved.launch(dir.path()).unwrap();
         let worker = saved.worker.take().unwrap();
-        worker.handle.join().unwrap().unwrap();
-        let data = Data::open(&worker.dir).unwrap();
+        let output = worker.finish().unwrap();
+        let data = Data::open(&output).unwrap();
         assert_eq!(
             data.meta_selection(),
             json!({"analog":["V(out_n)"], "digital":["U1A.Y"]})
         );
         assert!(!data.digital[0].events.is_empty());
         assert!(!data.analog[0].points.is_empty());
-        let csv = fs::read_to_string(worker.dir.join("analog.csv")).unwrap();
+        let csv = fs::read_to_string(output.join("analog.csv")).unwrap();
         assert_eq!(csv.lines().next(), Some("time_s,V(out_n)"));
-        let csv = fs::read_to_string(worker.dir.join("digital.csv")).unwrap();
+        let csv = fs::read_to_string(output.join("digital.csv")).unwrap();
         assert!(
             csv.lines()
                 .skip(1)

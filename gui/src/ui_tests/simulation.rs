@@ -24,7 +24,7 @@ fn duration_toolbar_converts_minutes_and_hours_and_rejects_bad_input() {
         app.perform(crate::Action::Start).unwrap_err().to_string(),
         "invalid_duration"
     );
-    assert!(app.run.worker.is_none());
+    assert!(!app.run.busy());
     replace_text(&ctx, &mut app, "0.5");
     assert_eq!(app.run.spec["analysis"]["stop"], "1800 s");
 }
@@ -69,7 +69,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     assert_eq!(app.run.measurements.channel_count(), 0);
     click(&ctx, &mut app, &["▶ Simulieren"]);
     let start = std::time::Instant::now();
-    while app.run.worker.is_some() {
+    while app.run.busy() {
         assert!(start.elapsed().as_secs() < 30);
         std::thread::sleep(std::time::Duration::from_millis(20));
         click(&ctx, &mut app, &[]);
@@ -119,7 +119,7 @@ fn one_click_demo_runs_without_the_tour() {
         &["▶ Beispiel ausprobieren – TTL-Zähler mit LED"],
     );
     let start = std::time::Instant::now();
-    while app.run.worker.is_some() {
+    while app.run.busy() {
         assert!(start.elapsed().as_secs() < 30);
         std::thread::sleep(std::time::Duration::from_millis(20));
         click(&ctx, &mut app, &[]);

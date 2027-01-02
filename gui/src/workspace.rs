@@ -38,7 +38,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(accent(ui), format!("{n}/6"));
-                    let busy = self.run.worker.is_some();
+                    let busy = self.run.busy();
                     if n > 1
                         && !busy
                         && (n < 6 || !self.run.spec.is_null())
@@ -91,7 +91,7 @@ impl App {
     pub fn help_contents(&mut self, ui: &mut Ui, l: Language) {
         ui.heading(l.t("help_title"));
         if ui
-            .add_enabled(self.run.worker.is_none(), primary(l.t("tour")))
+            .add_enabled(!self.run.busy(), primary(l.t("tour")))
             .on_hover_text(l.tip("tour"))
             .on_disabled_hover_text(l.tip("tour"))
             .clicked()
@@ -278,10 +278,7 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(warning(ui), l.t("drawing_stale"));
                     if ui
-                        .add_enabled(
-                            self.run.worker.is_none(),
-                            Button::new(l.t("refresh_circuit")),
-                        )
+                        .add_enabled(!self.run.busy(), Button::new(l.t("refresh_circuit")))
                         .on_hover_text(l.tip("refresh_circuit"))
                         .on_disabled_hover_text(l.tip("refresh_circuit"))
                         .clicked()
@@ -416,7 +413,7 @@ impl App {
                         ctx.request_repaint();
                     }
                 } else if sheet.is_none() {
-                    if self.run.worker.is_some() {
+                    if self.run.busy() {
                         ui.spinner();
                         ui.label(l.t("running"));
                     } else {

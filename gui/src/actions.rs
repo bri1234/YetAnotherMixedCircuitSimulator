@@ -87,7 +87,7 @@ impl App {
         use Action::*;
         let l = self.preferences.language();
         let dialog = |key| rfd::FileDialog::new().set_title(l.t(key).trim_end_matches('…'));
-        ensure!(self.run.worker.is_none() || matches!(a, Library(_)), "busy");
+        ensure!(!self.run.busy() || matches!(a, Library(_)), "busy");
         match a {
             Home => {
                 self.page = Page::Home;
@@ -283,7 +283,7 @@ impl App {
                 {
                     self.desktop.panes.layout = panes::Layout::Left;
                 }
-                if self.data.meta["status"] == "completed" {
+                if self.run.state(&self.data) == run::RunState::Completed {
                     self.previous = Some(self.data.dir.clone());
                 }
                 self.comparison = None;

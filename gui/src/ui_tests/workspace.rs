@@ -115,7 +115,7 @@ fn hover_explains_buttons_and_menu_items_without_starting_a_run() {
                     .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == l.tip(key)));
             }
             assert!(visible, "missing tooltip for {key} ({locale})");
-            assert!(app.run.worker.is_none() && app.message.is_empty());
+            assert!(!app.run.busy() && app.message.is_empty());
         }
     }
 }

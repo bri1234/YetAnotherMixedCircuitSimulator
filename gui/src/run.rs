@@ -5,7 +5,7 @@ use crate::{
     data::Data,
     i18n::Language,
     view::View,
-    worker::Worker,
+    worker::{Worker, WorkerState},
 };
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::Ordering::SeqCst,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use yacs::{
@@ -90,10 +89,33 @@ fn auto_limit(a: &mut Value, cap: &Value) {
     }
 }
 
+/// Terminal states belong to the result, including results opened from disk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RunState {
+    Ready,
+    Running,
+    Completed,
+    Cancelled,
+    Failed,
+}
+
+impl RunState {
+    /// Resolve the localization key without inspecting file format strings in widgets.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// Mutable request for the next run and transient state for the current one.
 #[derive(Default)]
 pub struct Run {
-    pub worker: Option<Worker>,
+    worker: Option<Worker>,
     pub attempts: Vec<Attempt>,
     pub file: PathBuf,
     pub spec: Value,
@@ -102,13 +124,35 @@ pub struct Run {
     pub duration: DurationInput,
     pub drawing: Option<crate::schematic::Viewer>,
     pub drawing_issue: String,
-    pub started: Option<std::time::Instant>,
     pub automatic: bool,
     pub diagnostics: bool,
     paused_start: bool,
     output: Option<PathBuf>,
 }
 impl Run {
+    /// A worker remains busy until final output has been read and joined.
+    pub fn busy(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// Derive the status from the latest published metadata and worker ownership.
+    pub fn state(&self, data: &Data) -> RunState {
+        match data.meta["status"].as_str() {
+            Some("completed") => RunState::Completed,
+            Some("cancelled") => RunState::Cancelled,
+            Some("failed") => RunState::Failed,
+            Some("running") => RunState::Running,
+            _ if self.busy() => RunState::Running,
+            _ => RunState::Ready,
+        }
+    }
+
+    /// Report live elapsed seconds. Finished results carry their own statistics.
+    pub fn elapsed(&self) -> Option<f64> {
+        self.worker.as_ref().map(|w| w.elapsed().as_secs_f64())
+    }
+
+    /// Update the next request only when the duration is valid.
     pub fn update_duration(&mut self) {
         if let Some((value, unit)) = self.duration.parsed() {
             self.spec["analysis"]["stop"] = json!(format!("{value} {unit}"));
@@ -123,6 +167,7 @@ impl Run {
 
     /// Build the channel list before replacing the current job.
     pub fn load(&mut self, path: &Path) -> Result<()> {
+        ensure!(!self.busy(), "busy");
         let file = path.canonicalize()?;
         let spec = input::read(&file, "simulation")?;
         let job = Job::from_spec(file.clone(), spec.clone())?;
@@ -143,7 +188,6 @@ impl Run {
         self.output = None;
         self.automatic = false;
         self.paused_start = false;
-        self.started = None;
         self.attempts.clear();
         Ok(())
     }
@@ -178,6 +222,7 @@ impl Run {
 
     /// Keep a job snapshot for every run, even when the result files go elsewhere.
     pub fn launch(&mut self, results: &Path) -> Result<()> {
+        ensure!(!self.busy(), "busy");
         let mut job = self.job()?;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
@@ -199,7 +244,6 @@ impl Run {
         job.spec["circuit"] = json!(job.circuit_file);
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
-        self.started = Some(std::time::Instant::now());
         self.measurements.visible = job.spec["visible"].clone();
         self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
@@ -248,18 +292,19 @@ impl Run {
 }
 
 impl Run {
+    /// Display controls for the active worker and its acknowledged state.
     pub fn playback(&self, ui: &mut Ui, lang: Language) {
         if let Some(worker) = &self.worker {
-            let s = &worker.session;
-            let pause = s.pause.load(SeqCst);
+            let state = worker.state();
+            let pause = matches!(state, WorkerState::Pausing | WorkerState::Paused);
             if ui
                 .button(lang.t(if pause { "resume" } else { "pause" }))
                 .on_hover_text(lang.tip(if pause { "resume" } else { "pause" }))
                 .clicked()
             {
-                s.pause.store(!pause, SeqCst);
+                worker.set_paused(!pause);
             }
-            if s.paused.load(SeqCst) {
+            if state == WorkerState::Paused {
                 ui.label(lang.t("paused"));
             }
             if ui
@@ -267,7 +312,7 @@ impl Run {
                 .on_hover_text(lang.tip("cancel"))
                 .clicked()
             {
-                s.stop.store(true, SeqCst);
+                worker.cancel();
             }
         }
     }
@@ -276,8 +321,8 @@ impl Drop for Run {
     /// Wait for result finalization before the process exits.
     fn drop(&mut self) {
         if let Some(w) = self.worker.take() {
-            w.session.stop.store(true, SeqCst);
-            let _ = w.handle.join();
+            w.cancel();
+            let _ = w.finish();
         }
     }
 }
@@ -288,8 +333,7 @@ impl App {
             return Ok(());
         };
         ctx.request_repaint_after(Duration::from_millis(100));
-        let done = w.handle.is_finished();
-        self.run.attempts.extend(w.session.drain());
+        let done = w.poll(&mut self.run.attempts);
         let update = if self.data.dir == w.dir {
             self.data.refresh()
         } else if w.dir.join("metadata.json").is_file() {
@@ -304,9 +348,7 @@ impl App {
             Ok(())
         };
         if done && let Some(w) = self.run.worker.take() {
-            w.handle
-                .join()
-                .map_err(|_| anyhow::anyhow!("worker_failed"))??;
+            w.finish()?;
         }
         update
     }

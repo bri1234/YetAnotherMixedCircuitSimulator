@@ -123,7 +123,7 @@ impl App {
     }
 
     pub fn toolbar(&mut self, ctx: &Context, l: Language) {
-        let idle = self.run.worker.is_none();
+        let idle = !self.run.busy();
         let work = self.page == Page::Work;
         let job = !self.run.spec.is_null();
         let results = !self.data.meta.is_null();

@@ -105,7 +105,7 @@ impl App {
     }
 
     pub fn simulation_settings(&mut self) {
-        if self.run.worker.is_none() && !self.run.spec.is_null() {
+        if !self.run.busy() && !self.run.spec.is_null() {
             self.dialog = Some(Dialog::simulation(&self.run));
         }
     }

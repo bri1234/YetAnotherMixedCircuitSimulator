@@ -104,22 +104,22 @@ impl App {
 
     fn show(&mut self, ctx: &Context) {
         let l = self.preferences.language();
-        let active = self.run.worker.is_some();
+        let active = self.run.busy();
         if let Err(e) = self.poll(ctx) {
-            if self.data.meta["status"] == "cancelled" {
+            if self.run.state(&self.data) == run::RunState::Cancelled {
                 self.message.clear();
-            } else if self.run.worker.is_none() {
+            } else if !self.run.busy() {
                 self.failure = Some(format!("{e:#}"));
             } else {
                 self.message = format!("{e:#}");
             }
         }
-        if active && self.run.worker.is_none() {
-            if self.data.meta["status"] == "completed" {
+        if active && !self.run.busy() {
+            if self.run.state(&self.data) == run::RunState::Completed {
                 if self.step.is_some() {
                     self.set_step(6);
                 }
-            } else if self.data.meta["status"] == "failed" {
+            } else if self.run.state(&self.data) == run::RunState::Failed {
                 self.console = Some("messages");
                 self.failure
                     .get_or_insert_with(|| "SIMULATION_ERROR".into());
@@ -305,7 +305,7 @@ mod workflow {
         app.set_step(5);
         app.perform(Action::Start).unwrap();
         let start = Instant::now();
-        while app.run.worker.is_some() {
+        while app.run.busy() {
             assert!(start.elapsed() < Duration::from_secs(30));
             std::thread::sleep(Duration::from_millis(30));
             frame(&mut app, &ctx, vec2(1180., 650.));
