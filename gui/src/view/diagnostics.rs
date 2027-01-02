@@ -3,7 +3,7 @@ use super::*;
 
 impl View {
     /// Plot attempted steps and iteration counts on the waveform axis.
-    pub fn attempts(&mut self, ui: &mut Ui, trials: &[yacs::control::Attempt], lang: Language) {
+    pub fn attempts(&mut self, ui: &mut Ui, trials: &crate::attempts::History, lang: Language) {
         let (r, response) = ui.allocate_exact_size(
             vec2(
                 ui.available_width().max(1.),
@@ -13,20 +13,12 @@ impl View {
         );
         let p = ui.painter_at(r);
         p.rect_filled(r, 5., Color::from_rgb(15, 24, 35));
-        let max_h = trials.iter().map(|a| a.target - a.start).fold(0., f64::max);
-        let max_n = trials
-            .iter()
-            .map(|a| a.iterations)
-            .max()
-            .unwrap_or(1)
-            .max(1);
+        let max_h = trials.max_step;
+        let max_n = trials.max_iterations.max(1);
         let mut nearest = None;
         let mut best = 10.;
         let mouse = response.hover_pos();
-        for a in trials {
-            if a.target < self.start || a.target > self.start + self.span {
-                continue;
-            }
+        for a in trials.visible(self.start, self.start + self.span) {
             let x = self.x(r, a.target);
             if let Some(pos) = mouse
                 && (pos.x - x).abs() <= best

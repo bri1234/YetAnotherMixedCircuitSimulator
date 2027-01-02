@@ -1,6 +1,7 @@
 //! Desktop front end.
 #![forbid(unsafe_code)]
 mod actions;
+mod attempts;
 mod bus;
 mod channels;
 mod data;

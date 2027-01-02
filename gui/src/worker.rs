@@ -1,4 +1,5 @@
 //! Background simulation and cooperative pause handling.
+use crate::attempts::{Batch, History};
 use anyhow::{Result, ensure};
 use std::{
     path::PathBuf,
@@ -21,11 +22,11 @@ struct Session {
     stop: AtomicBool,
     pause: AtomicBool,
     paused: AtomicBool,
-    attempts: Mutex<Vec<Attempt>>,
+    attempts: Mutex<Batch>,
 }
 impl Session {
     /// Transfer the batch without holding a lock during rendering.
-    pub fn drain(&self) -> Vec<Attempt> {
+    pub fn drain(&self) -> Batch {
         std::mem::take(&mut *self.attempts.lock().expect("attempt queue"))
     }
 }
@@ -98,9 +99,9 @@ impl Worker {
     }
 
     /// Check completion before draining so the final batch is never missed.
-    pub fn poll(&self, attempts: &mut Vec<Attempt>) -> bool {
+    pub fn poll(&self, attempts: &mut History) -> bool {
         let finished = self.handle.is_finished();
-        attempts.extend(self.session.drain());
+        attempts.append(self.session.drain());
         finished
     }
 
@@ -173,7 +174,9 @@ mod tests {
                         fs::read(data.dir.join(name)).unwrap()
                     );
                 }
-                assert!(session.drain().iter().any(|a| a.rejection.is_none()));
+                let mut history = History::default();
+                history.append(session.drain());
+                assert!(history.last_step.is_some());
             }
         }
     }

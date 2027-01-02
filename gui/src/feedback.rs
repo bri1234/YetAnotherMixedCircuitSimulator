@@ -170,14 +170,8 @@ impl App {
                     if let Some(t) = duration {
                         ui.label(format!("{}  {t:.2} s", l.t("elapsed")));
                     }
-                    if let Some(a) = self
-                        .run
-                        .attempts
-                        .iter()
-                        .rev()
-                        .find(|a| a.rejection.is_none())
-                    {
-                        ui.monospace(format!("h  {}", si(a.target - a.start, "s")));
+                    if let Some(step) = self.run.attempts.last_step {
+                        ui.monospace(format!("h  {}", si(step, "s")));
                     }
                     if data {
                         ui.add(

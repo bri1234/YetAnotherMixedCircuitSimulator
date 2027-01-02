@@ -17,7 +17,6 @@ use std::{
 };
 use yacs::{
     config::Analysis,
-    control::Attempt,
     input::{self, Job, text},
     kicad,
 };
@@ -106,7 +105,7 @@ impl RunState {
 #[derive(Default)]
 pub struct Run {
     worker: Option<Worker>,
-    pub attempts: Vec<Attempt>,
+    pub attempts: crate::attempts::History,
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
