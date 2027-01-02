@@ -35,7 +35,7 @@ enum Page {
     Gallery,
     Work,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Action {
     Home,
     Gallery,

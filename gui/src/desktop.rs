@@ -26,6 +26,9 @@ pub(crate) fn activate(ctx: &Context, id: &str, open: &mut bool) {
     *open = true;
 }
 
+mod commands;
+use commands::{CommandBar, HELP, bindings, shortcut};
+
 impl App {
     /// Load the previous result directory only on request, leaving live samples untouched.
     fn toggle_comparison(&mut self) {
@@ -122,13 +125,13 @@ impl App {
         }
     }
 
+    /// Capture availability once and dispatch after egui has released the menus.
     pub fn toolbar(&mut self, ctx: &Context, l: Language) {
         let idle = !self.run.busy();
         let work = self.page == Page::Work;
         let job = !self.run.project.spec.is_null();
         let results = !self.data.meta.is_null();
-        let has_workspace = job || results;
-        let mut channels_visible = !self.hide_left
+        let channels_visible = !self.hide_left
             && !(self.run.project.measurements.channels.properties
                 && ctx.screen_rect().width() < 980.);
         let channels_tip = l.tip(if channels_visible {
@@ -137,15 +140,46 @@ impl App {
             "show_channels"
         });
         let can_split = work && self.run.drawing.is_some() && results;
-        let mut action = None;
-        let mut editor = false;
-        let mut help = false;
-        let mut settings = false;
-        let mut simulation = false;
+        let mut bar = CommandBar {
+            idle,
+            work,
+            job,
+            results,
+            can_split,
+            channels_visible,
+            channels_tip,
+            home: self.page == Page::Home,
+            ..Default::default()
+        };
+        self.shortcuts(ctx, &mut bar);
+        self.menus(ctx, l, &mut bar);
+        self.tools_panel(ctx, l, &mut bar);
+        if bar.settings {
+            self.program_settings();
+        }
+        if bar.simulation {
+            self.simulation_settings();
+        }
+        if bar.editor {
+            activate(ctx, "model_editor", &mut self.editor.open);
+        }
+        if bar.help {
+            activate(ctx, "help", &mut self.help);
+        }
+        if let Some(command) = bar.action {
+            if !bar.work && matches!(command, Action::Start | Action::Check | Action::Recommend) {
+                self.show_workspace();
+            }
+            self.action(command);
+        }
+    }
+
+    /// Do not consume application shortcuts while a dialog owns keyboard input.
+    fn shortcuts(&mut self, ctx: &Context, bar: &mut CommandBar) {
         if self.dialog.is_none() && self.failure.is_none() && !ctx.memory(|m| m.any_popup_open()) {
-            if work
+            if bar.work
                 && !self.view.selecting_range()
-                && (!results || self.desktop.panes.layout != crate::panes::Layout::Plots)
+                && (!bar.results || self.desktop.panes.layout != crate::panes::Layout::Plots)
                 && let Some(drawing) = &mut self.run.drawing
                 && !ctx.wants_keyboard_input()
                 && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
@@ -153,40 +187,29 @@ impl App {
                 drawing.select_tool();
             }
             ctx.input_mut(|i| {
-                help = i.consume_key(Modifiers::NONE, Key::F1);
-                if idle {
-                    if i.consume_key(Modifiers::COMMAND, Key::O) {
-                        action = Some(Action::Open);
-                    } else if job && i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
-                        action = Some(Action::Save);
-                    } else if job && i.consume_key(Modifiers::NONE, Key::F5) {
-                        action = Some(Action::Start);
+                bar.help = i.consume_key(HELP.0, HELP.1);
+                for (command, modifiers, key, _) in bindings() {
+                    if bar.enabled(&command) && i.consume_key(modifiers, key) {
+                        bar.action = Some(command);
+                        break;
                     }
                 }
             });
         }
+    }
+
+    /// Keep file, simulation and tool commands in their established order.
+    fn menus(&mut self, ctx: &Context, l: Language, bar: &mut CommandBar) {
         TopBottomPanel::top("main_menu").show(ctx, |ui| {
             menu::bar(ui, |ui| {
                 ui.menu_button(l.t("menu_file"), |ui| {
-                    if menu_item(ui, l, idle, "open_job", "Ctrl+O") {
-                        action = Some(Action::Open);
-                    }
-                    if menu_item(ui, l, idle && job, "save_as", "Ctrl+Shift+S") {
-                        action = Some(Action::Save);
-                    }
-                    if menu_item(ui, l, idle, "open_results", "") {
-                        action = Some(Action::Results);
-                    }
-                    if menu_item(ui, l, idle && results, "reload", "") {
-                        action = Some(Action::Reload);
-                    }
+                    bar.item(ui, l, "open_job", Action::Open);
+                    bar.item(ui, l, "save_as", Action::Save);
+                    bar.item(ui, l, "open_results", Action::Results);
+                    bar.item(ui, l, "reload", Action::Reload);
                     ui.separator();
-                    if menu_item(ui, l, idle, "import_any", "") {
-                        action = Some(Action::Import(false));
-                    }
-                    if menu_item(ui, l, idle, "import_spice", "") {
-                        action = Some(Action::Spice);
-                    }
+                    bar.item(ui, l, "import_any", Action::Import(false));
+                    bar.item(ui, l, "import_spice", Action::Spice);
                     ui.separator();
                     if menu_item(ui, l, true, "quit", "") {
                         ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -195,93 +218,20 @@ impl App {
                 .response
                 .on_hover_text(l.tip("menu_file"));
                 ui.menu_button(l.t("menu_edit"), |ui| {
-                    if menu_item(ui, l, idle && job, "reset_channels", "") {
-                        action = Some(Action::Recommend);
-                    }
+                    bar.item(ui, l, "reset_channels", Action::Recommend);
                     ui.separator();
-                    settings |= menu_item(ui, l, true, "program_settings", "");
+                    bar.settings |= menu_item(ui, l, true, "program_settings", "");
                 })
                 .response
                 .on_hover_text(l.tip("menu_edit"));
-                ui.menu_button(l.t("menu_view"), |ui| {
-                    if menu_item(ui, l, idle && self.page != Page::Home, "home", "") {
-                        action = Some(Action::Home);
-                    }
-                    if menu_item(ui, l, idle, "examples", "") {
-                        action = Some(Action::Gallery);
-                    }
-                    if menu_item(ui, l, has_workspace && !work, "workspace", "") {
-                        self.show_workspace();
-                    }
-                    ui.separator();
-                    if can_split {
-                        self.desktop.panes.menu(ui, l);
-                        if idle
-                            && let Some(path) = &self.previous
-                            && ui
-                                .selectable_label(self.comparison.is_some(), l.t("compare_runs"))
-                                .on_hover_text(format!(
-                                    "{}\n{}",
-                                    l.tip("compare_runs"),
-                                    crate::home::display_path(path)
-                                ))
-                                .clicked()
-                        {
-                            self.toggle_comparison();
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                    }
-                    if ui
-                        .add_enabled(
-                            work && job,
-                            Button::new(l.t("properties"))
-                                .selected(self.run.project.measurements.channels.properties),
-                        )
-                        .on_hover_text(l.tip("properties"))
-                        .on_disabled_hover_text(l.tip("properties"))
-                        .clicked()
-                    {
-                        self.run.project.measurements.channels.properties =
-                            !self.run.project.measurements.channels.properties;
-                        ui.close_menu();
-                    }
-                    if ui
-                        .add_enabled(work, Checkbox::new(&mut channels_visible, l.t("channels")))
-                        .on_hover_text(channels_tip)
-                        .on_disabled_hover_text(channels_tip)
-                        .changed()
-                    {
-                        self.toggle_channels(ctx);
-                        ui.close_menu();
-                    }
-                    if ui
-                        .add_enabled(
-                            work && results,
-                            Checkbox::new(&mut self.run.diagnostics, l.t("diagnostics")),
-                        )
-                        .on_hover_text(l.t("diagnostics_hint"))
-                        .on_disabled_hover_text(l.t("no_attempts"))
-                        .changed()
-                    {
-                        if self.run.diagnostics {
-                            self.reveal_plots();
-                        }
-                        ui.close_menu();
-                    }
-                })
-                .response
-                .on_hover_text(l.tip("menu_view"));
+                self.view_menu(ui, ctx, l, bar);
                 ui.menu_button(l.t("job"), |ui| {
-                    simulation |= menu_item(ui, l, idle && job, "simulation_settings", "");
+                    bar.simulation |=
+                        menu_item(ui, l, bar.can_configure(), "simulation_settings", "");
                     ui.separator();
-                    if menu_item(ui, l, idle && job, "validate_job", "") {
-                        action = Some(Action::Check);
-                    }
-                    if idle {
-                        if menu_item(ui, l, job, "start", "F5") {
-                            action = Some(Action::Start);
-                        }
+                    bar.item(ui, l, "validate_job", Action::Check);
+                    if bar.idle {
+                        bar.item(ui, l, "start", Action::Start);
                     } else {
                         self.run.playback(ui, l);
                     }
@@ -289,18 +239,12 @@ impl App {
                 .response
                 .on_hover_text(l.tip("job"));
                 ui.menu_button(l.t("menu_tools"), |ui| {
-                    editor |= menu_item(ui, l, true, "model_editor", "");
+                    bar.editor |= menu_item(ui, l, true, "model_editor", "");
                     ui.separator();
                     ui.menu_button("KiCad", |ui| {
-                        for (key, needs_job, command) in [
-                            ("ipc_open", false, Action::EditorSource),
-                            ("attach_sheet", true, Action::Attach),
-                            ("refresh_circuit", true, Action::Import(true)),
-                        ] {
-                            if menu_item(ui, l, idle && (!needs_job || job), key, "") {
-                                action = Some(command);
-                            }
-                        }
+                        bar.item(ui, l, "ipc_open", Action::EditorSource);
+                        bar.item(ui, l, "attach_sheet", Action::Attach);
+                        bar.item(ui, l, "refresh_circuit", Action::Import(true));
                     })
                     .response
                     .on_hover_text(l.tip("kicad"));
@@ -308,33 +252,112 @@ impl App {
                 .response
                 .on_hover_text(l.tip("menu_tools"));
                 ui.menu_button(l.t("help"), |ui| {
-                    help |= menu_item(ui, l, true, "help_title", "F1");
-                    if menu_item(ui, l, idle, "tour", "") {
-                        action = Some(Action::Tour);
-                    }
+                    bar.help |= menu_item(ui, l, true, "help_title", HELP.2);
+                    bar.item(ui, l, "tour", Action::Tour);
                 })
                 .response
                 .on_hover_text(l.tip("help"));
             });
         });
-        if work {
+    }
+
+    /// View settings operate on the current workspace without loading a new project.
+    fn view_menu(&mut self, ui: &mut Ui, ctx: &Context, l: Language, bar: &mut CommandBar) {
+        ui.menu_button(l.t("menu_view"), |ui| {
+            bar.item(ui, l, "home", Action::Home);
+            bar.item(ui, l, "examples", Action::Gallery);
+            if menu_item(
+                ui,
+                l,
+                (bar.job || bar.results) && !bar.work,
+                "workspace",
+                "",
+            ) {
+                self.show_workspace();
+            }
+            ui.separator();
+            if bar.can_split {
+                self.desktop.panes.menu(ui, l);
+                if bar.idle
+                    && let Some(path) = &self.previous
+                    && ui
+                        .selectable_label(self.comparison.is_some(), l.t("compare_runs"))
+                        .on_hover_text(format!(
+                            "{}\n{}",
+                            l.tip("compare_runs"),
+                            crate::home::display_path(path)
+                        ))
+                        .clicked()
+                {
+                    self.toggle_comparison();
+                    ui.close_menu();
+                }
+                ui.separator();
+            }
+            if ui
+                .add_enabled(
+                    bar.work && bar.job,
+                    Button::new(l.t("properties"))
+                        .selected(self.run.project.measurements.channels.properties),
+                )
+                .on_hover_text(l.tip("properties"))
+                .on_disabled_hover_text(l.tip("properties"))
+                .clicked()
+            {
+                self.run.project.measurements.channels.properties =
+                    !self.run.project.measurements.channels.properties;
+                ui.close_menu();
+            }
+            if ui
+                .add_enabled(
+                    bar.work,
+                    Checkbox::new(&mut bar.channels_visible, l.t("channels")),
+                )
+                .on_hover_text(bar.channels_tip)
+                .on_disabled_hover_text(bar.channels_tip)
+                .changed()
+            {
+                self.toggle_channels(ctx);
+                ui.close_menu();
+            }
+            if ui
+                .add_enabled(
+                    bar.work && bar.results,
+                    Checkbox::new(&mut self.run.diagnostics, l.t("diagnostics")),
+                )
+                .on_hover_text(l.t("diagnostics_hint"))
+                .on_disabled_hover_text(l.t("no_attempts"))
+                .changed()
+            {
+                if self.run.diagnostics {
+                    self.reveal_plots();
+                }
+                ui.close_menu();
+            }
+        })
+        .response
+        .on_hover_text(l.tip("menu_view"));
+    }
+
+    /// Present frequently used commands and switch to playback while busy.
+    fn tools_panel(&mut self, ctx: &Context, l: Language, bar: &mut CommandBar) {
+        if bar.work {
             TopBottomPanel::top("tools")
                 .frame(Frame::side_top_panel(&ctx.style()).inner_margin(Margin::symmetric(10, 4)))
                 .show(ctx, |ui| {
                     ui.spacing_mut().item_spacing.x = 6.;
                     ui.spacing_mut().button_padding = vec2(8., 4.);
                     ui.horizontal(|ui| {
-                        if job {
-                            if idle {
+                        if bar.job {
+                            if bar.enabled(&Action::Start) {
                                 if ui
-                                    .add(
-                                        primary(l.t("start"))
-                                            .shortcut_text(RichText::new("F5").color(INK)),
-                                    )
+                                    .add(primary(l.t("start")).shortcut_text(
+                                        RichText::new(shortcut(&Action::Start)).color(INK),
+                                    ))
                                     .on_hover_text(l.tip("start"))
                                     .clicked()
                                 {
-                                    action = Some(Action::Start);
+                                    bar.action = Some(Action::Start);
                                 }
                                 ui.separator();
                                 self.duration_input(ui, l);
@@ -343,7 +366,7 @@ impl App {
                             }
                             ui.separator();
                         }
-                        let label = if job {
+                        let label = if bar.job {
                             format!(
                                 "{} ({})",
                                 l.t("channels"),
@@ -352,48 +375,30 @@ impl App {
                         } else {
                             l.t("channels").to_owned()
                         };
-                        if sidebar_button(ui, &label, channels_visible, self.desktop.reverse)
-                            .on_hover_text(channels_tip)
+                        if sidebar_button(ui, &label, bar.channels_visible, self.desktop.reverse)
+                            .on_hover_text(bar.channels_tip)
                             .clicked()
                         {
                             self.toggle_channels(ctx);
                         }
-                        if idle && job {
+                        if bar.can_configure() {
                             // Keep space for the four layout buttons when traces are visible.
-                            let caption = if can_split && ui.available_width() < 310. {
+                            let caption = if bar.can_split && ui.available_width() < 310. {
                                 RichText::new("⚙").size(19.)
                             } else {
                                 RichText::new(format!("⚙  {}", l.t("settings")))
                             };
-                            simulation |= ui
+                            bar.simulation |= ui
                                 .button(caption)
                                 .on_hover_text(l.tip("simulation_settings"))
                                 .clicked();
                         }
-                        if can_split {
+                        if bar.can_split {
                             ui.separator();
                             self.desktop.panes.toolbar(ui, l);
                         }
                     });
                 });
-        }
-        if settings {
-            self.program_settings();
-        }
-        if simulation {
-            self.simulation_settings();
-        }
-        if editor {
-            activate(ctx, "model_editor", &mut self.editor.open);
-        }
-        if help {
-            activate(ctx, "help", &mut self.help);
-        }
-        if let Some(command) = action {
-            if !work && matches!(command, Action::Start | Action::Check | Action::Recommend) {
-                self.show_workspace();
-            }
-            self.action(command);
         }
     }
 
