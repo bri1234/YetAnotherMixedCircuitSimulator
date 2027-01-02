@@ -116,3 +116,14 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - **R13** – Ausdrücke, Tabellen und Zähler liegen in eigenen Modulen unter `src/logic/`. Wahrheits- und Zustandstabellen teilen die Regeln für Flanken, unbekannte Werte und gleichzeitige Treffer.
 - **R14** – `Quantity` kennzeichnet Spannung, Strom und Logik. Der Solver legt die Größe beim Anlegen der Unbekannten fest. Die Oberfläche liest bei analogen Ergebnisspalten die Einheiten V und A aus den Metadaten.
 - **R15** – `FailureDetail` hält Meldung, Fehlerort und Zeitpunkt getrennt. Die Ausgabe ordnet die betroffenen Bauteile, Netze und Pins anhand der Schaltung zu. Einzelheiten stehen im [Ausgabeformat](OUTPUT_FORMAT.md#4-diagnosen).
+
+## Refactoring R16 bis R23
+
+- **R16** – Das Öffnen eines Ergebnisverzeichnisses übernimmt die Ansicht erst nach erfolgreichem Lesen. Bei einem Fehler im laufenden CSV-Import werden neu angehängte Zeilen und die Lesepositionen beider Dateien zurückgesetzt. Erst anschließend dürfen sich abgeleitete Kurven und Busse ändern.
+- **R17** – KiCad- und SPICE-Importe entstehen in einem temporären Verzeichnis und durchlaufen die Prüfung des Simulators. Die Veröffentlichung legt die Simulationsdatei zuletzt an. Bei einem gemeldeten Schreibfehler versucht die Anwendung, bereits veröffentlichte Dateien wieder zu entfernen oder die vorherige Fassung wiederherzustellen. Ein Prozessabsturz während des Austauschs mehrerer Dateien bleibt ein möglicher Sonderfall.
+- **R18** – `Measurements` verwaltet Busdefinitionen, Differenzkurven und sichtbare Signale. `SignalList` erhält die Reihenfolge der analogen und digitalen Signale. Der Aufzeichnungsdialog bearbeitet eine unabhängige Liste. Das Dateiformat bleibt unverändert.
+- **R19** – Die Schaltplanansicht trennt Werkzeugleiste, Mausgesten und Messaktionen. Erst eine vollständige Spannungsdifferenz löst die Anzeige der neuen Kurve aus.
+- **R20** – Menü, Tastenkürzel und Werkzeugleiste verwenden dieselben Verfügbarkeitsregeln. Projektimport, Dateizuordnung und Simulationsstart haben eigene Funktionen.
+- **R21** – Die digitale Simulation löst pro Delta-Zyklus zuerst alle Treiber auf. Anschließend werden geänderte Gatter ausgewertet, Verzögerungen angewendet und Änderungen ausgegeben. Ein bereits geplanter Übergang behält bei unverändertem Ziel seinen Zeitpunkt.
+- **R22** – `Unknowns` und `Branches` indizieren die analogen Unbekannten und Bauteilzweige. Die Reihenfolge der Matrixspalten und der Stromsummen bleibt erhalten. Rust-Aufrufer können `Analog::names` und `Analog::parts` weiterhin als Slices lesen. Direkte Änderungen an den früheren Vektoren sind durch die neuen Typen eingeschränkt.
+- **R23** – Die Busdefinition und die Erkennung zusammenhängender Bitfolgen liegen in `gui/src/bus.rs`. Darunter trennen `stream.rs`, `editor.rs` und `panel.rs` die inkrementelle Berechnung, den Dialog und die Seitenleiste.
