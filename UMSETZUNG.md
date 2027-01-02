@@ -136,3 +136,12 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - **R27** – Der Vergleich mit einem früheren Lauf indiziert Kurven und digitale Kanäle nach Namen. Änderungen an Anzeigebussen aktualisieren den digitalen Index.
 - **R28** – Der KiCad-Import gruppiert Anschlüsse nach Bauteil und prüft die Pinbelegung bei der Modellzuordnung. Beim LTspice-Import sind Anweisungen, Modellzuordnung und das Anlegen der Bauteile getrennt.
 - **R29** – Unter `src/output/` liegen CSV-Ausgabe, Komprimierung, Statistik, Diagnosen und Statusverwaltung in eigenen Modulen. `Output` koordiniert die Reihenfolge. Erst nach dem Schreiben beider CSV-Datenströme wird der Fortschritt in `metadata.json` veröffentlicht.
+
+## Refactoring R30 bis R35
+
+- **R30** – Die Diagrammansicht reserviert für jede Zeile Platz und berücksichtigt sie beim Scrollen und Verschieben. Nur Zeilen im sichtbaren Bereich bereiten Kurven, Achsen und Cursorwerte zum Zeichnen auf.
+- **R31** – Kanalsuche und Schaltplanimport lesen denselben geladenen Simulationsauftrag. Die Projektverwaltung übernimmt anschließend die Einstellungen und behält eine Kopie für den Vergleich mit der gespeicherten Fassung. Das Verschieben einer Kurve meldet Änderungen direkt an die Oberfläche.
+- **R32** – `CompiledCircuit` bereitet den digitalen und den elektrischen Teil für Kanalsuche und Simulation vor. Für elektrische Gatter übernimmt das analoge Modell die Pinreihenfolge aus der bereits kompilierten Logikfunktion. Die eigenständige analoge Kompilierung bleibt möglich.
+- **R33** – Treiber, Gattereingänge und digitale Messkanäle adressieren Netze über Indizes. Zwei wiederverwendbare Puffer trennen den bisherigen Zustand vom nächsten Delta-Zyklus. Die öffentlich zugängliche Zuordnung von Netznamen zu Werten übernimmt nur Änderungen. Die Reihenfolge der Treiber und der aufgezeichneten Kanäle bleibt erhalten.
+- **R34** – Die KiCad-Ansicht trennt Beschriftung, Anschlusszuordnung, Leitungsgruppen und Bildausschnitt. Eine Kreuzung ohne gemeinsamen Endpunkt oder Verbindungspunkt verbindet zwei Leitungen nicht. Bei widersprüchlichen Netzzuordnungen bleibt eine Leitungsgruppe ohne Messpunkt.
+- **R35** – `src/analog/assembly.rs` baut die Matrix auf. `src/analog/newton.rs` verwendet die Matrix der Residuenprüfung für die nächste Korrektur desselben Zustands. Verworfene Kandidaten werden nicht weiterverwendet. Ohne Dämpfungsschritte benötigt der Solver eine Anfangsmatrix und eine weitere pro Newton-Iteration.
