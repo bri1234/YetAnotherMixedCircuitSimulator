@@ -25,7 +25,7 @@ pub struct Monitor {
 }
 impl Monitor {
     /// Resolve a timing profile and reject references to nonexistent pins.
-    pub fn new(id: &str, c: &Value, lib: &Value, pins: &Words) -> Result<Option<Self>> {
+    pub fn new(id: &str, c: &Value, lib: &Value, pins: &[String]) -> Result<Option<Self>> {
         if c.is_null() {
             return Ok(None);
         }
@@ -34,10 +34,7 @@ impl Monitor {
         let clock = text(&c["clock"]).to_owned();
         let data = text(&c["data"]).to_owned();
         ensure!(
-            !profile.is_null()
-                && pins.contains_key(&clock)
-                && pins.contains_key(&data)
-                && clock != data,
+            !profile.is_null() && pins.contains(&clock) && pins.contains(&data) && clock != data,
             "{id}: invalid timing check"
         );
         Ok(Some(Self {

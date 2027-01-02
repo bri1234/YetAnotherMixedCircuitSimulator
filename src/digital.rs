@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 /// One driver and its pending changes. Gate outputs have at most one future event.
 struct Driver {
-    net: String,
+    net: usize,
     value: String,
     queue: VecDeque<(f64, String)>,
 }
@@ -19,7 +19,7 @@ struct Gate {
     id: String,
     monitor: Option<crate::timing::Monitor>,
     logic: Function,
-    inputs: Words,
+    inputs: Vec<usize>,
     drivers: Vec<usize>,
     rise: f64,
     fall: f64,
@@ -27,7 +27,7 @@ struct Gate {
 /// Resolved output net and the last value emitted for this particular CSV signal.
 struct DigitalProbe {
     name: String,
-    net: String,
+    net: usize,
     last: Option<String>,
 }
 
@@ -38,13 +38,16 @@ pub struct Digital {
     drivers: Vec<Driver>,
     gates: Vec<Gate>,
     aliases: Words,
-    floating: Words,
+    signals: nets::Nets,
+    compiled_nets: usize,
+    floating: Vec<(usize, String)>,
     conflicts: std::collections::BTreeSet<String>,
     pub nets: Words,
     probes: Vec<DigitalProbe>,
     pub sensors: Words,
 }
 mod events;
+mod nets;
 
 /// Treat only roundoff-sized discrepancies as coincident events.
 fn due(a: f64, t: f64) -> bool {
@@ -88,7 +91,7 @@ impl Digital {
                 }
                 d.aliases.insert(format!("{id}.y"), net.clone());
                 d.drivers.push(Driver {
-                    net,
+                    net: d.signals.intern(&net),
                     value: "Z".into(),
                     queue,
                 });
@@ -104,7 +107,7 @@ impl Digital {
             }
             let pins = &c["pins"];
             let logic = Function::for_model(job, m, pins).with_context(|| id.to_string())?;
-            let mut inputs = Words::new();
+            let mut inputs = Vec::with_capacity(logic.inputs.len());
             let mut drivers = vec![];
             for pin in logic.inputs.iter().chain(&logic.outputs) {
                 let alias = format!("{id}.{pin}");
@@ -114,13 +117,14 @@ impl Digital {
                     text(&pins[pin]).to_string()
                 };
                 ensure!(width(&net) == width(pin), "{id}.{pin}: width mismatch");
-                d.aliases.insert(alias, net.clone());
+                let index = d.signals.intern(&net);
+                d.aliases.insert(alias, net);
                 if logic.inputs.contains(pin) {
-                    inputs.insert(pin.clone(), net);
+                    inputs.push(index);
                 } else {
                     drivers.push(d.drivers.len());
                     d.drivers.push(Driver {
-                        net,
+                        net: index,
                         value: "X".repeat(width(pin)),
                         queue: VecDeque::new(),
                     });
@@ -128,7 +132,7 @@ impl Digital {
             }
             d.gates.push(Gate {
                 id: id.to_string(),
-                monitor: crate::timing::Monitor::new(id, &m["check"], &job.lib, &inputs)?,
+                monitor: crate::timing::Monitor::new(id, &m["check"], &job.lib, &logic.inputs)?,
                 logic,
                 inputs,
                 drivers,
@@ -136,9 +140,14 @@ impl Digital {
                 fall: si(&m["delay"]["high_to_low"], "s")?,
             });
         }
-        for net in d.aliases.values() {
-            if !net.contains('.') && !d.drivers.iter().any(|driver| &driver.net == net) {
-                d.floating.insert(net.clone(), "Z".repeat(width(net)));
+        d.compiled_nets = d.signals.names.len();
+        let mut driven = vec![false; d.compiled_nets];
+        for driver in &d.drivers {
+            driven[driver.net] = true;
+        }
+        for (id, net) in d.signals.names.iter().enumerate() {
+            if !net.contains('.') && !driven[id] {
+                d.floating.push((id, "Z".repeat(width(net))));
             }
         }
         d.prepare_probes(job)?;
@@ -175,18 +184,22 @@ impl Digital {
     /// Standalone callers can edit the output list between calls. Preserve the
     /// last reported value for each retained name when its column moves.
     pub(crate) fn prepare_probes(&mut self, job: &Job) -> Result<()> {
+        self.signals.restore(&self.nets);
         if self.probes.iter().map(|p| &p.name).eq(&job.digital) {
             return Ok(());
         }
         let mut probes = Vec::with_capacity(job.digital.len());
         for signal in &job.digital {
-            ensure!(
-                self.aliases.contains_key(signal) || self.aliases.values().any(|v| v == signal),
-                crate::InputKind::Channel.detail(format!("unknown digital channel {signal}"))
-            );
+            let net = self
+                .signals
+                .index(self.aliases.get(signal).unwrap_or(signal))
+                .filter(|&id| id < self.compiled_nets)
+                .with_context(|| {
+                    crate::InputKind::Channel.detail(format!("unknown digital channel {signal}"))
+                })?;
             probes.push(DigitalProbe {
                 name: signal.clone(),
-                net: self.aliases.get(signal).unwrap_or(signal).clone(),
+                net,
                 last: self
                     .probes
                     .iter()
@@ -221,19 +234,16 @@ impl Digital {
     ) -> Result<()> {
         out.attempt_time = Some(t);
         for delta in 0..limit {
-            let values = self.resolve_drivers(t, out);
+            self.resolve_drivers(t, out);
             for gate in &mut self.gates {
-                if init && delta == 0 || gate.changed(&self.nets, &values) {
-                    gate.evaluate(&values, &mut self.drivers, t, init, out);
+                if init && delta == 0 || gate.changed(&self.signals.current, &self.signals.next) {
+                    gate.evaluate(&self.signals.next, &mut self.drivers, t, init, out);
                 }
             }
+            let changes = self.signals.commit(&mut self.nets);
             if !init {
-                out.stats.events += values
-                    .iter()
-                    .filter(|(k, v)| self.nets.get(*k) != Some(*v))
-                    .count() as u64;
+                out.stats.events += changes;
             }
-            self.nets = values;
             let settled = !due(self.next_time(), t);
             if (!init || settled) && !self.silent {
                 self.emit_changes(t, if init { 0 } else { delta }, out)?;
@@ -249,10 +259,8 @@ impl Digital {
     fn emit_changes(&mut self, t: f64, delta: u64, out: &mut Output) -> Result<()> {
         for probe in &mut self.probes {
             let name = &probe.name;
-            let value = self
-                .nets
-                .get(&probe.net)
-                .with_context(|| format!("unresolved digital signal {name}"))?;
+            let value = &self.signals.current[probe.net];
+            ensure!(!value.is_empty(), "unresolved digital signal {name}");
             if probe.last.as_ref() != Some(value) {
                 out.event(t, delta, name, value)?;
                 probe.last = Some(value.clone());
@@ -268,7 +276,7 @@ impl Digital {
             .drivers
             .iter()
             .filter(|d| d.queue.front().is_some_and(|e| due(e.0, t)))
-            .map(|d| &d.net)
+            .map(|d| &self.signals.names[d.net])
             .collect::<Vec<_>>();
         let involved = self
             .aliases

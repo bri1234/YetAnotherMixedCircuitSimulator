@@ -1,6 +1,6 @@
 //! One delta cycle resolves simultaneous inputs before scheduling any new gate outputs.
-use super::{Digital, Driver, Gate, Output, Words, due};
-use crate::logic::get;
+use super::{Digital, Driver, Gate, Output, due};
+use crate::logic::width;
 
 /// Merge a new driver into the resolved word, independently for each bit.
 fn resolve(a: &str, b: &str) -> String {
@@ -41,24 +41,24 @@ impl Driver {
 
 impl Digital {
     /// Resolve sensors, floating nets and drivers in circuit order before dispatch.
-    pub(super) fn resolve_drivers(&mut self, t: f64, out: &mut Output) -> Words {
-        let mut values = self.sensors.clone();
-        values.extend(self.floating.clone());
+    pub(super) fn resolve_drivers(&mut self, t: f64, out: &mut Output) {
+        self.signals.begin(&self.sensors, &self.floating);
         let mut conflicts = std::collections::BTreeSet::new();
         for d in &mut self.drivers {
             d.advance(t);
-            values
-                .entry(d.net.clone())
-                .and_modify(|v| {
-                    if v.bytes()
-                        .zip(d.value.bytes())
-                        .any(|pair| matches!(pair, (b'0', b'1') | (b'1', b'0')))
-                    {
-                        conflicts.insert(d.net.clone());
-                    }
-                    *v = resolve(v, &d.value);
-                })
-                .or_insert_with(|| d.value.clone());
+            let word = &mut self.signals.next[d.net];
+            if word.is_empty() {
+                word.push_str(&d.value);
+            } else {
+                if word
+                    .bytes()
+                    .zip(d.value.bytes())
+                    .any(|pair| matches!(pair, (b'0', b'1') | (b'1', b'0')))
+                {
+                    conflicts.insert(self.signals.names[d.net].clone());
+                }
+                *word = resolve(word, &d.value);
+            }
         }
         if !self.silent {
             for net in conflicts.difference(&self.conflicts) {
@@ -70,30 +70,40 @@ impl Digital {
             }
             self.conflicts = conflicts;
         }
-
-        values
     }
 }
 
 impl Gate {
     /// Skip gates whose complete input vector is unchanged.
-    pub(super) fn changed(&self, old: &Words, values: &Words) -> bool {
-        self.inputs.values().any(|n| values.get(n) != old.get(n))
+    pub(super) fn changed(&self, old: &[String], values: &[String]) -> bool {
+        self.inputs.iter().any(|n| values[*n] != old[*n])
     }
 
     /// Apply timing checks before evaluating the function, then schedule its outputs.
     pub(super) fn evaluate(
         &mut self,
-        values: &Words,
+        values: &[String],
         drivers: &mut [Driver],
         t: f64,
         init: bool,
         out: &mut Output,
     ) {
         let inputs = self
+            .logic
             .inputs
             .iter()
-            .map(|(pin, net)| (pin.clone(), get(values, net)))
+            .zip(&self.inputs)
+            .map(|(pin, net)| {
+                let value = &values[*net];
+                (
+                    pin.clone(),
+                    if value.is_empty() {
+                        "X".repeat(width(pin).min(64))
+                    } else {
+                        value.clone()
+                    },
+                )
+            })
             .collect();
         if let Some(m) = &mut self.monitor {
             m.update(&inputs, t, init, out);
@@ -145,7 +155,7 @@ mod tests {
     #[test]
     fn inertial_pulse_filter() {
         let mut driver = Driver {
-            net: "y".into(),
+            net: 0,
             value: "0".into(),
             queue: Default::default(),
         };

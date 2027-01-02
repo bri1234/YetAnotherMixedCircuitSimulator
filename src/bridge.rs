@@ -226,8 +226,15 @@ impl Analog {
                 Some(before) => last ^ s.edge(last, s.voltage(before), u).is_some(),
                 None => u >= s.up || (last && u > s.down),
             };
-            d.sensors
-                .insert(s.signal.clone(), if high { "1" } else { "0" }.into());
+            let word = if high { "1" } else { "0" };
+            if let Some(previous) = d.sensors.get_mut(&s.signal) {
+                if previous != word {
+                    previous.clear();
+                    previous.push_str(word);
+                }
+            } else {
+                d.sensors.insert(s.signal.clone(), word.into());
+            }
         }
     }
     /// Apply settled digital commands and signal whether DC needs another solve.
