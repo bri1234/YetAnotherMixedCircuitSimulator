@@ -1,11 +1,12 @@
 //! Read-only schematic model. Electrical identity comes from KiCad's netlist.
+mod connect;
 use super::{geometry::*, sexpr::Node};
 use crate::channels::Channels;
 use anyhow::{Context, Result, ensure};
 use eframe::egui::*;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::{Path as FilePath, PathBuf},
     time::SystemTime,
@@ -267,7 +268,7 @@ impl Drawing {
                 page.captions.push(cap);
             }
         }
-        self.sheets[index].connect(&root, b);
+        self.sheets[index].connect(&root, b.link);
         stack.pop();
         Ok(index)
     }
@@ -414,136 +415,6 @@ impl Sheet {
                     net: None,
                 });
             }
-        }
-    }
-    /// Seed segments from physical pins, ports and netlist labels. Propagate only
-    /// through shared endpoints or explicit junctions. Never join bare crossings.
-    fn connect(&mut self, root: &Node, b: &Bindings<'_>) {
-        let mut anchors = Vec::new();
-        for part in &self.parts {
-            self.bounds = self.bounds.union(part.bounds);
-            for pin in &part.pins {
-                if !pin.net.is_empty() {
-                    anchors.push((pin.start, pin.net.clone()))
-                }
-            }
-        }
-        for c in &self.captions {
-            if let Some(net) = &c.net {
-                anchors.push((c.at, net.clone()))
-            }
-        }
-        let mut labels = Vec::new();
-        for n in root
-            .children
-            .iter()
-            .filter(|n| matches!(n.at(0), "label" | "hierarchical_label" | "global_label"))
-        {
-            let mut c = Caption::read(
-                n,
-                Transform::new(None),
-                n.at(1),
-                if n.at(0) == "global_label" {
-                    RED
-                } else {
-                    FIELD
-                },
-            );
-            let raw = if n.at(0) == "global_label" {
-                c.text.clone()
-            } else {
-                format!("{}{}", self.name, c.text)
-            };
-            if let Some(name) = b.link["labels"][raw].as_str() {
-                c.net = Some(name.into());
-                anchors.push((c.at, name.to_string()));
-            }
-            labels.push((c, n.at(0) == "hierarchical_label"));
-        }
-        let mut links = vec![Vec::new(); self.wires.len()];
-        let mut endpoints = BTreeMap::new();
-        for (i, w) in self.wires.iter().enumerate() {
-            for p in w.ends {
-                self.bounds.extend_with(p);
-                let key = (p.x.to_bits(), p.y.to_bits());
-                if let Some(j) = endpoints.insert(key, i) {
-                    links[i].push(j);
-                    links[j].push(i);
-                }
-            }
-        }
-        for &dot in &self.dots {
-            let mut group = self
-                .wires
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| distance(dot, w.ends) < 0.001)
-                .map(|(i, _)| i);
-            if let Some(first) = group.next() {
-                for i in group {
-                    links[first].push(i);
-                    links[i].push(first)
-                }
-            }
-        }
-        let mut seen = vec![false; links.len()];
-        for start in 0..links.len() {
-            if seen[start] {
-                continue;
-            }
-            let mut stack = vec![start];
-            let mut members = vec![];
-            let mut nets = BTreeSet::new();
-            while let Some(i) = stack.pop() {
-                if std::mem::replace(&mut seen[i], true) {
-                    continue;
-                }
-                stack.extend(&links[i]);
-                members.push(i);
-                for (p, net) in &anchors {
-                    if distance(*p, self.wires[i].ends) < 0.001 {
-                        nets.insert(net);
-                    }
-                }
-            }
-            if nets.len() == 1 {
-                for i in members {
-                    self.wires[i].net = nets.first().map(|n| (*n).clone())
-                }
-            }
-        }
-        for (mut c, port) in labels {
-            let nets: BTreeSet<_> = anchors
-                .iter()
-                .filter(|(p, _)| p.distance(c.at) < 0.001)
-                .map(|(_, n)| n)
-                .chain(
-                    self.wires
-                        .iter()
-                        .filter(|w| distance(c.at, w.ends) < 0.001)
-                        .filter_map(|w| w.net.as_ref()),
-                )
-                .collect();
-            c.net = if nets.len() == 1 {
-                nets.first().map(|n| (*n).clone())
-            } else {
-                None
-            };
-            if port && let Some(n) = &c.net {
-                self.ports.insert(c.text.clone(), n.clone());
-            }
-            self.captions.push(c);
-        }
-        for path in &self.paths {
-            for &p in &path.points {
-                self.bounds.extend_with(p)
-            }
-        }
-        for c in &self.captions {
-            self.bounds.extend_with(c.at)
-        }
-        if !self.bounds.is_finite() {
-            self.bounds = Rect::from_min_size(Pos2::ZERO, vec2(100., 70.))
         }
     }
 }
