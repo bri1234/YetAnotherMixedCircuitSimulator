@@ -85,7 +85,7 @@ impl View {
                 let [a, b] = self.pair;
                 if ui
                     .add_enabled(
-                        d.analog[a].unit == d.analog[b].unit && a != b,
+                        d.analog[a].quantity == d.analog[b].quantity && a != b,
                         Button::new(lang.t("add_difference")),
                     )
                     .on_hover_text(lang.tip("add_difference"))

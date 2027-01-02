@@ -973,7 +973,7 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
     app.run.project.measurements.channels.inspect("R1".into());
     assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
     let curve = app.data.analog.iter().find(|c| c.visible).unwrap();
-    assert_eq!(curve.unit, "V");
+    assert_eq!(curve.quantity.unit(), "V");
     assert!(!curve.points.is_empty());
     assert!(curve.points.iter().all(|p| (p[1] - 2.5).abs() < 1e-10));
     let count = app.data.analog.len();

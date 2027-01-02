@@ -69,13 +69,16 @@ impl Data {
         );
         if self.meta.is_null() {
             self.analog = list(&m["analog"])
-                .map(|c| Curve {
-                    name: text(&c["signal"]).into(),
-                    unit: text(&c["unit"]).into(),
-                    visible: true,
-                    ..Default::default()
+                .map(|c| {
+                    Ok(Curve {
+                        name: text(&c["signal"]).into(),
+                        quantity: yacs::Quantity::from_unit(text(&c["unit"]))
+                            .context("unknown_format")?,
+                        visible: true,
+                        ..Default::default()
+                    })
                 })
-                .collect();
+                .collect::<Result<_>>()?;
             self.digital = list(&m["digital"])
                 .map(|c| Lane {
                     name: text(&c["signal"]).into(),

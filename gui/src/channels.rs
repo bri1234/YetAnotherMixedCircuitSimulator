@@ -8,6 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 use yacs::{
+    Quantity,
     analog::Analog,
     digital::Digital,
     input::{self, Job, ModelSource, text},
@@ -58,7 +59,7 @@ pub enum Selection {
 }
 
 pub fn domain(name: &str) -> &'static str {
-    if name.starts_with("V(") || name.starts_with("U(") || name.starts_with("I(") {
+    if Quantity::from_signal(name) != Quantity::Logic {
         "analog"
     } else {
         "digital"

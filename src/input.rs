@@ -402,9 +402,7 @@ impl Job {
                 !name.trim().is_empty()
                     && !name.chars().any(char::is_control)
                     && bus_names.insert(name)
-                    && !["U(", "V(", "I("]
-                        .iter()
-                        .any(|prefix| name.starts_with(prefix)),
+                    && crate::Quantity::from_signal(name) == crate::Quantity::Logic,
                 "display_buses: invalid or duplicate name {name}"
             );
         }

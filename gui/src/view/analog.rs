@@ -75,7 +75,7 @@ impl Plot<'_> {
             .iter()
             .map(|(_, c)| {
                 let points = reduce(&c.points, view.start, view.span, r.width().max(1.) as usize);
-                let scale = &mut scales[usize::from(c.unit == "A")];
+                let scale = &mut scales[usize::from(c.quantity == yacs::Quantity::Current)];
                 for &[_, v] in &points {
                     scale.low = scale.low.min(v);
                     scale.high = scale.high.max(v);
@@ -111,16 +111,20 @@ impl Plot<'_> {
             }
             let values = view.cursor.map(|t| c.at(t));
             let precision = if layout.readings.width() < 305. { 2 } else { 4 };
-            layout.paint_readings(ui, p, analog_readings(values, &c.unit, precision));
+            layout.paint_readings(ui, p, analog_readings(values, c.quantity.unit(), precision));
             if points.is_empty() {
                 continue;
             }
-            let scale = scales[usize::from(c.unit == "A")];
+            let scale = scales[usize::from(c.quantity == yacs::Quantity::Current)];
             if !mixed {
                 layout.paint_range(
                     p,
                     close.rect,
-                    format!("{}  …  {}", si(scale.low, &c.unit), si(scale.high, &c.unit)),
+                    format!(
+                        "{}  …  {}",
+                        si(scale.low, c.quantity.unit()),
+                        si(scale.high, c.quantity.unit())
+                    ),
                     color,
                 );
             }

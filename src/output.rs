@@ -1,5 +1,5 @@
 //! Streaming writer for accepted states and solver diagnostics.
-use crate::input::Job;
+use crate::{Quantity, input::Job};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -82,7 +82,7 @@ impl Output {
         let meta = json!({"schema_version":1,"simulator":concat!("yacs ",env!("CARGO_PKG_VERSION")),"status":"running",
  "simulation":pathdiff::diff_paths(&job.file,dir.canonicalize()?).unwrap_or(job.file.clone()),"circuit":pathdiff::diff_paths(&job.circuit_file,dir.canonicalize()?).unwrap_or(job.circuit_file.clone()),"method":job.spec["analysis"]["method"],"stop_s":job.stop,
  "last_time_s":null,"sampling":o["sampling"],"statistics":o["statistics"]!=false,"diagnostics":o["diagnostics"]!=false,
- "analog":job.analog.iter().map(|s|json!({"signal":s,"unit":&s[..1].replace('I',"A")})).collect::<Vec<_>>(),
+ "analog":job.analog.iter().map(|s|json!({"signal":s,"unit":Quantity::from_signal(s).unit()})).collect::<Vec<_>>(),
  "digital":job.digital.iter().map(|s|json!({"signal":s,"width":crate::logic::width(s)})).collect::<Vec<_>>()});
         let mut out = Self {
             dir: dir.into(),
@@ -311,7 +311,13 @@ impl Compression {
             tolerance: job
                 .analog
                 .iter()
-                .map(|s| if s.starts_with('V') { volts } else { amps })
+                .map(|s| {
+                    if Quantity::from_signal(s) == Quantity::Voltage {
+                        volts
+                    } else {
+                        amps
+                    }
+                })
                 .collect(),
             bounds: vec![(f64::NEG_INFINITY, f64::INFINITY); job.analog.len()],
             anchor: None,

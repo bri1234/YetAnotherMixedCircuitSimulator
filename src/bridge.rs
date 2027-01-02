@@ -155,7 +155,7 @@ impl Analog {
                 up,
                 down,
             });
-            let index = self.node(&format!("I({key})"));
+            let index = self.current(&key);
             let current = if input["current"].is_null() {
                 Curve::new(&[(0., 0.), (1., 0.)], true, true)?
             } else {
@@ -183,7 +183,7 @@ impl Analog {
                 }
                 let signal = format!("{id}.{pin}");
                 let key = format!("{signal}.{k}");
-                let index = self.node(&format!("I({key})"));
+                let index = self.current(&key);
                 let ramp = Ramp::new(signal, high, profile)?;
                 self.parts.push(Branch {
                     id: key,
@@ -248,6 +248,7 @@ mod tests {
     fn million_clock_edges_with_roundoff_at_the_threshold() {
         let net = Analog {
             names: vec![],
+            quantities: vec![],
             parts: vec![],
             sensors: vec![Sensor {
                 signal: "CLK".into(),

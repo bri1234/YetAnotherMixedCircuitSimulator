@@ -16,6 +16,8 @@ pub mod matrix;
 pub mod output;
 pub mod package;
 mod probes;
+mod quantity;
+pub use quantity::Quantity;
 pub mod spice;
 pub mod spline;
 mod timing;

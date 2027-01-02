@@ -69,7 +69,7 @@ impl Active {
                 reverse: val("alpha_r")?,
                 cbe: if let Some(cap) = m.get("base_emitter_capacitance") {
                     Some((
-                        net.node(&format!("I({}.BE)", text(&c["id"]))),
+                        net.current(&format!("{}.BE", text(&c["id"]))),
                         positive(cap, "F")?,
                     ))
                 } else {

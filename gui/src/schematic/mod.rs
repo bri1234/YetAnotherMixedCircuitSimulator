@@ -82,7 +82,10 @@ impl Signals<'_> {
             .find(|(_, c)| c.name == name)
             && let Some(v) = c.at(t)
         {
-            return (format!("{name}  {}", si(v, &c.unit)), signal_color(i));
+            return (
+                format!("{name}  {}", si(v, c.quantity.unit())),
+                signal_color(i),
+            );
         }
         if let Some((i, c)) = self
             .data

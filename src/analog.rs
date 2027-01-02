@@ -1,5 +1,6 @@
 //! Modified nodal analysis with an explicit reference equation.
 use crate::{
+    Quantity,
     input::{Job, list, positive, si, text},
     matrix::Matrix,
     output::Stats,
@@ -40,6 +41,7 @@ pub struct Branch {
 /// Compiled node ordering and source-current unknowns.
 pub struct Analog {
     pub names: Vec<String>,
+    pub(crate) quantities: Vec<Quantity>,
     pub parts: Vec<Branch>,
     pub sensors: Vec<crate::bridge::Sensor>,
 }
@@ -75,12 +77,21 @@ impl Step<'_> {
     }
 }
 impl Analog {
-    /// Assign stable indices to named nodes.
+    /// Assign a voltage unknown to an electrical node.
     pub fn node(&mut self, s: &str) -> usize {
+        self.unknown(s, Quantity::Voltage)
+    }
+    /// Assign a current unknown to an oriented branch.
+    pub(crate) fn current(&mut self, branch: &str) -> usize {
+        self.unknown(&format!("I({branch})"), Quantity::Current)
+    }
+    /// Keep the numerical type alongside the display name for each matrix column.
+    fn unknown(&mut self, s: &str, quantity: Quantity) -> usize {
         if let Some(i) = self.names.iter().position(|name| name == s) {
             i
         } else {
             self.names.push(s.into());
+            self.quantities.push(quantity);
             self.names.len() - 1
         }
     }
@@ -88,6 +99,7 @@ impl Analog {
     pub fn compile(job: &Job) -> Result<Self> {
         let mut net = Self {
             names: vec![text(&job.circuit["ground"]).into()],
+            quantities: vec![Quantity::Voltage],
             parts: vec![],
             sensors: vec![],
         };
@@ -121,7 +133,7 @@ impl Analog {
                 if model["kind"] == "diode" {
                     let p = net.node(text(&c["pins"]["A"]));
                     let n = net.node(text(&c["pins"]["K"]));
-                    let index = net.node(&format!("I({id})"));
+                    let index = net.current(id);
                     net.parts.push(Branch {
                         id: id.into(),
                         p,
@@ -141,14 +153,13 @@ impl Analog {
                 "resistor" => Law::Resistance(
                     positive(&c["value"], "Ohm").with_context(|| format!("{id}.value"))?,
                 ),
-                "voltage_source" => Law::Voltage(
-                    Wave::parse(&c["waveform"], "V")?,
-                    net.node(&format!("I({id})")),
-                ),
+                "voltage_source" => {
+                    Law::Voltage(Wave::parse(&c["waveform"], "V")?, net.current(id))
+                }
                 "current_source" => Law::Current(Wave::parse(&c["waveform"], "A")?),
                 "capacitor" => Law::Capacitor {
                     cap: positive(&c["value"], "F")?,
-                    index: net.node(&format!("I({id})")),
+                    index: net.current(id),
                     initial: c.get("initial_voltage").map(|v| si(v, "V")).transpose()?,
                 },
                 _ => bail!("UNSUPPORTED_FEATURE: component {id}"),
@@ -306,7 +317,7 @@ impl Analog {
             .enumerate()
             .map(|(i, row)| {
                 let sum = row.residual(x);
-                let abs = if i == 0 || self.names[i].starts_with("I(") && row[i] == 0. {
+                let abs = if i == 0 || self.quantities[i] == Quantity::Current && row[i] == 0. {
                     lim.volts
                 } else {
                     lim.amps

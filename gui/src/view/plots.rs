@@ -79,7 +79,7 @@ impl Plots {
                         .filter_map(|&(i, c)| {
                             data.analog
                                 .iter()
-                                .find(|p| p.visible && p.name == c.name && p.unit == c.unit)
+                                .find(|p| p.visible && p.name == c.name && p.quantity == c.quantity)
                                 .map(|p| (i, p))
                         })
                         .collect()
@@ -120,7 +120,7 @@ impl Plot<'_> {
     pub fn mixed(&self) -> bool {
         self.traces
             .iter()
-            .any(|(_, c)| c.unit != self.traces[0].1.unit)
+            .any(|(_, c)| c.quantity != self.traces[0].1.quantity)
     }
 
     fn has(&self, name: &str) -> bool {
@@ -280,7 +280,7 @@ mod tests {
         d.analog[1].points = vec![[0., 0.004], [0.002, 0.]];
         let mut second = Curve::default();
         second.name = "V(second)".into();
-        second.unit = "V".into();
+        second.quantity = yacs::Quantity::Voltage;
         second.visible = true;
         second.points = vec![[0., 2.], [0.002, 3.]];
         d.analog.push(second);

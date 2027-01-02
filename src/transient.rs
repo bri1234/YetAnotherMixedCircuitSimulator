@@ -70,13 +70,13 @@ impl Limits {
     }
     /// Return the controlling error ratio and its physical unknown.
     fn worst(&self, net: &Analog, a: &[f64], b: &[f64]) -> (f64, usize) {
-        net.names
+        net.quantities
             .iter()
             .zip(a)
             .zip(b)
             .enumerate()
-            .map(|(i, ((name, x), y))| {
-                let abs = if name.starts_with("I(") {
+            .map(|(i, ((&quantity, x), y))| {
+                let abs = if quantity == crate::Quantity::Current {
                     self.amps
                 } else {
                     self.volts

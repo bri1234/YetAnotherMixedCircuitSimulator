@@ -41,7 +41,7 @@ impl App {
                 let analog = self.data.analog.iter().any(|c| {
                     old.analog
                         .iter()
-                        .any(|p| p.name == c.name && p.unit == c.unit)
+                        .any(|p| p.name == c.name && p.quantity == c.quantity)
                 });
                 let digital = self
                     .data

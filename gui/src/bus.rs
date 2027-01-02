@@ -306,7 +306,7 @@ impl Draft {
         if name.is_empty()
             || name.chars().count() > 80
             || name.chars().any(char::is_control)
-            || ["V(", "U(", "I("].iter().any(|p| name.starts_with(p))
+            || yacs::Quantity::from_signal(name) != yacs::Quantity::Logic
             || !available_name(app, name, self.index)
         {
             return Some("bus_invalid");

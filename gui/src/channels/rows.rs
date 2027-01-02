@@ -25,12 +25,10 @@ pub fn grouped<'a, T>(
         ("digital_channels", Vec::new()),
     ];
     for row in rows {
-        let group = if row.name.starts_with("V(") || row.name.starts_with("U(") {
-            0
-        } else if row.name.starts_with("I(") {
-            1
-        } else {
-            2
+        let group = match Quantity::from_signal(row.name) {
+            Quantity::Voltage => 0,
+            Quantity::Current => 1,
+            Quantity::Logic => 2,
         };
         groups[group].1.push(row);
     }

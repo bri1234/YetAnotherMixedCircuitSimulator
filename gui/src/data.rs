@@ -18,7 +18,7 @@ enum Source {
 #[derive(Default)]
 pub struct Curve {
     pub name: String,
-    pub unit: String,
+    pub quantity: yacs::Quantity,
     pub points: Vec<[f64; 2]>,
     pub visible: bool,
     source: Source,
@@ -221,7 +221,7 @@ impl Data {
         };
         self.analog.push(Curve {
             name: name.into(),
-            unit: "V".into(),
+            quantity: yacs::Quantity::Voltage,
             source: Source::Component(terminals),
             ..Default::default()
         });
@@ -231,7 +231,7 @@ impl Data {
     /// Add a difference trace without modifying the underlying files.
     pub fn difference(&mut self, a: usize, b: usize) {
         if a == b
-            || self.analog[a].unit != self.analog[b].unit
+            || self.analog[a].quantity != self.analog[b].quantity
             || self.analog.iter().any(|c| c.is_difference(a, b))
         {
             return;
@@ -239,7 +239,7 @@ impl Data {
         let (x, y) = (&self.analog[a], &self.analog[b]);
         self.analog.push(Curve {
             name: format!("{} − {}", x.name, y.name),
-            unit: x.unit.clone(),
+            quantity: x.quantity,
             visible: true,
             source: Source::Difference([Some(a), Some(b)]),
             ..Default::default()
@@ -261,7 +261,7 @@ impl Data {
         };
         self.analog.push(Curve {
             name,
-            unit: "V".into(),
+            quantity: yacs::Quantity::Voltage,
             visible: true,
             source: Source::Difference(sources),
             ..Default::default()
