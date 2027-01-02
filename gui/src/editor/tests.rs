@@ -6,9 +6,9 @@ fn component_models_open_the_right_definition_and_preserve_drafts() {
         .unwrap();
     let mut editor = Editor::default();
     let lang = Language::English;
-    assert!(run.measurements.channels.model("R1").is_none());
+    assert!(run.project.measurements.channels.model("R1").is_none());
     editor
-        .open_model(run.measurements.channels.model("D1").unwrap(), lang)
+        .open_model(run.project.measurements.channels.model("D1").unwrap(), lang)
         .unwrap();
     assert!(editor.file.ends_with("active.yacs_lib"));
     assert!(editor.tab == Tab::Curves);
@@ -16,7 +16,7 @@ fn component_models_open_the_right_definition_and_preserve_drafts() {
     let draft = format!("  {}", editor.raw);
     editor.change(draft.clone());
     editor
-        .open_model(run.measurements.channels.model("U1").unwrap(), lang)
+        .open_model(run.project.measurements.channels.model("U1").unwrap(), lang)
         .unwrap();
     assert!(editor.tab == Tab::Source);
     assert_eq!(editor.raw, draft);
@@ -32,7 +32,7 @@ fn component_models_open_the_right_definition_and_preserve_drafts() {
             "../examples/{project}/simulation.yacs_sim"
         )))
         .unwrap();
-        let source = run.measurements.channels.model(id).unwrap();
+        let source = run.project.measurements.channels.model(id).unwrap();
         editor.open_model(source, lang).unwrap();
         assert!(editor.tab == Tab::Source);
         let start = editor.raw.find(&format!("[models.{key}]")).unwrap() + "[models.".len();

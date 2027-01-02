@@ -48,7 +48,7 @@ fn result_layouts_keep_traces_in_view() {
                 let channels = button(&format!(
                     "{} ({})",
                     l.t("channels"),
-                    app.run.measurements.channel_count()
+                    app.run.project.measurements.channel_count()
                 ));
                 // Font metrics determine whether the caption fits in narrow windows.
                 let settings = if size.x == 760.
@@ -176,14 +176,14 @@ fn drag_overlay_split_and_save_analog_plots() {
     );
     assert_eq!(rows(&merged).len(), 1);
     assert_eq!(
-        app.run.spec["plot_groups"],
+        app.run.project.spec["plot_groups"],
         serde_json::json!([["I(R1.p)", "V(out)"]])
     );
     assert_eq!(app.view.cursor, cursors);
     assert_eq!(app.data.selection(), selection);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("overlay.yacs_sim");
-    app.run.save_as(&path).unwrap();
+    app.run.project.save_as(&path).unwrap();
     app.run.load(&path).unwrap();
     assert_eq!(rows(&frame(&mut app, vec![])).len(), 1);
     let split = drag(
@@ -194,7 +194,7 @@ fn drag_overlay_split_and_save_analog_plots() {
     );
     assert_eq!(rows(&split).len(), 2);
     assert_eq!(
-        app.run.spec["plot_groups"],
+        app.run.project.spec["plot_groups"],
         serde_json::json!([["V(out)"], ["I(R1.p)"]])
     );
     let merged = drag(
@@ -279,7 +279,10 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     pointer(&mut app, labels["b"], primary, None);
     pointer(&mut app, labels["b"], primary, Some(false));
     click(&ctx, &mut app, &["Erstellen"]);
-    assert_eq!(app.run.measurements.channels.buses[0].bits, ["b", "a"]);
+    assert_eq!(
+        app.run.project.measurements.channels.buses[0].bits,
+        ["b", "a"]
+    );
     assert_eq!(app.data.digital[3].at(0., 0, 2), "0x1");
     assert!(app.data.digital[..3].iter().all(|c| !c.visible));
 
@@ -300,8 +303,8 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     menu(&mut app);
     click(&ctx, &mut app, &["Bus löschen"]);
     assert_eq!(app.data.digital.len(), 3);
-    assert!(app.run.measurements.channels.buses.is_empty());
-    assert!(app.run.spec.get("display_buses").is_none());
+    assert!(app.run.project.measurements.channels.buses.is_empty());
+    assert!(app.run.project.spec.get("display_buses").is_none());
 }
 
 /// Verify that counter bus from recorded bits can be saved and hidden.
@@ -315,36 +318,36 @@ fn counter_bus_from_recorded_bits_can_be_saved_and_hidden() {
     };
     app.perform(crate::Action::Example("counter")).unwrap();
     app.hide_left = false;
-    let output = app.run.job().unwrap().digital;
+    let output = app.run.project.job().unwrap().digital;
     let labels = click(&ctx, &mut app, &["+ Bus", "Erstellen"]);
     assert!(labels.contains_key("U1.Q[3:0]"));
-    let bus = &app.run.measurements.channels.buses[0];
+    let bus = &app.run.project.measurements.channels.buses[0];
     assert_eq!(bus.bits, ["U1.Q0", "U1.Q1", "U1.Q2", "U1.Q3"]);
-    assert_eq!(app.run.job().unwrap().digital, output);
+    assert_eq!(app.run.project.job().unwrap().digital, output);
     click(&ctx, &mut app, &["Dez"]);
-    assert_eq!(app.run.measurements.channels.buses[0].radix, 10);
+    assert_eq!(app.run.project.measurements.channels.buses[0].radix, 10);
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("bus.yacs_sim");
-    app.run.save_as(&file).unwrap();
+    app.run.project.save_as(&file).unwrap();
     app.run.load(&file).unwrap();
-    let job = app.run.job().unwrap();
+    let job = app.run.project.job().unwrap();
     let results = dir.path().join("output");
     yacs::run(&job, &results, &std::sync::atomic::AtomicBool::new(false)).unwrap();
     app.data = crate::Data::open(&results).unwrap();
     app.data.apply_visibility(
-        &app.run.measurements.visible,
-        &app.run.measurements.channels,
+        &app.run.project.measurements.visible,
+        &app.run.project.measurements.channels,
     );
     let bus = app.data.digital.last().unwrap();
     assert_eq!(bus.name, "U1.Q[3:0]");
     assert!(bus.visible);
     assert!(bus.events.iter().any(|e| e.2 == "0010"));
     assert_eq!(bus.radix(2), 10);
-    assert_eq!(app.data.selection(), app.run.measurements.visible);
+    assert_eq!(app.data.selection(), app.run.project.measurements.visible);
     app.reset_channels(crate::channels::Selection::Clear);
     assert!(!app.data.digital.last().unwrap().visible);
-    assert_eq!(app.run.measurements.channel_count(), 0);
+    assert_eq!(app.run.project.measurements.channel_count(), 0);
     app.reset_channels(crate::channels::Selection::Restore);
     assert!(app.data.digital.last().unwrap().visible);
 }
@@ -367,12 +370,12 @@ fn hide_all_traces_clears_the_plot_without_losing_recordings() {
         .unwrap()
         .digital;
     app.data
-        .component_voltage("U(R2)", &app.run.measurements.channels);
+        .component_voltage("U(R2)", &app.run.project.measurements.channels);
     app.data.set_visible("U(R2)", true);
     app.data.difference(0, 2);
-    app.run.measurements.visible = app.data.selection();
+    app.run.project.measurements.visible = app.data.selection();
     assert_eq!(app.data.analog.len(), 4);
-    let original = app.run.spec.clone();
+    let original = app.run.project.spec.clone();
     let cursors = app.view.cursor;
     let labels = click(&ctx, &mut app, &["Alle ausblenden"]);
     assert!(labels.contains_key(Language::German.t("no_traces")));
@@ -388,9 +391,9 @@ fn hide_all_traces_clears_the_plot_without_losing_recordings() {
             .iter()
             .all(|c| !c.visible && !c.events.is_empty())
     );
-    assert_eq!(app.run.measurements.channel_count(), 0);
-    assert_eq!(app.run.measurements.visible, app.data.selection());
-    assert_eq!(app.run.spec, original);
+    assert_eq!(app.run.project.measurements.channel_count(), 0);
+    assert_eq!(app.run.project.measurements.visible, app.data.selection());
+    assert_eq!(app.run.project.spec, original);
     assert_eq!(app.view.cursor, cursors);
     app.perform(crate::Action::Recommend).unwrap();
     assert!(app.data.analog[0].visible);
@@ -409,7 +412,7 @@ fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
         app.hide_left = true;
         let original = app.data.selection();
         let cursors = app.view.cursor;
-        let count = app.run.measurements.channel_count();
+        let count = app.run.project.measurements.channel_count();
         let last_visible = |d: &crate::Data| {
             if fixture == "divider" {
                 let c = d.analog.last().unwrap();
@@ -426,11 +429,11 @@ fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
         click(&ctx, &mut app, &["×"]);
         assert!(!last_visible(app.comparison.as_ref().unwrap()));
         assert!(last_visible(&app.data));
-        assert_eq!(app.run.measurements.visible, original);
+        assert_eq!(app.run.project.measurements.visible, original);
         click(&ctx, &mut app, &["×"]);
         assert!(!last_visible(&app.data));
-        assert_eq!(app.run.measurements.channel_count(), count - 1);
-        assert_eq!(app.run.measurements.visible, app.data.selection());
+        assert_eq!(app.run.project.measurements.channel_count(), count - 1);
+        assert_eq!(app.run.project.measurements.visible, app.data.selection());
         assert_eq!(app.view.cursor, cursors);
         app.perform(crate::Action::Recommend).unwrap();
         assert!(last_visible(&app.data));
@@ -452,7 +455,7 @@ fn switch_layout_and_compare_without_changing_probes_or_cursors() {
     app.perform(crate::Action::ResultDir(dir.into())).unwrap();
     app.previous = Some(dir.into());
     let cursors = app.view.cursor;
-    let spec = app.run.spec.clone();
+    let spec = app.run.project.spec.clone();
     let initial = click(&ctx, &mut app, &[]);
     for key in ["Modelleditor", "Programmeinstellungen…"] {
         assert!(!initial.contains_key(key));
@@ -477,5 +480,5 @@ fn switch_layout_and_compare_without_changing_probes_or_cursors() {
     let labels = click(&ctx, &mut app, &["Ansicht", "Mit vorigem Lauf vergleichen"]);
     assert!(labels.contains_key("Vorher · V(out)"));
     assert_eq!(app.view.cursor, cursors);
-    assert_eq!(app.run.spec, spec);
+    assert_eq!(app.run.project.spec, spec);
 }

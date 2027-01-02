@@ -254,7 +254,7 @@ fn live_import_and_attach() {
     let path = dir.join("simulation.yacs_sim");
     run.load(&path).unwrap();
     assert!(run.drawing.is_some(), "{}", run.drawing_issue);
-    let mut spec = run.spec.clone();
+    let mut spec = run.project.spec.clone();
     spec["output"]["analog"] = json!(["I(R9.p)"]);
     assert!(
         kicad::prepare_refresh(source, dir)
@@ -264,14 +264,17 @@ fn live_import_and_attach() {
     );
     let preview = kicad::prepare_refresh(source, dir).unwrap();
     assert!(preview.changes().is_empty());
-    let mut valid = run.spec.clone();
+    let mut valid = run.project.spec.clone();
     valid["output"]["analog"] = json!(["I(R1.p)"]);
     preview.apply(Some(&valid)).unwrap();
     assert!(
-        !Viewer::load(&run.job().unwrap(), &run.measurements.channels)
-            .unwrap()
-            .drawing
-            .generated_layout()
+        !Viewer::load(
+            &run.project.job().unwrap(),
+            &run.project.measurements.channels
+        )
+        .unwrap()
+        .drawing
+        .generated_layout()
     );
     kicad::refresh(&source.with_extension("xml"), dir).unwrap();
     run.load(&path).unwrap();
@@ -451,16 +454,19 @@ fn post_run_probes_use_recorded_signals() {
     let mut run = crate::run::Run::default();
     run.load(Path::new("../examples/mixed/simulation.yacs_sim"))
         .unwrap();
-    let original = run.spec.clone();
-    let job = run.job().unwrap();
+    let original = run.project.spec.clone();
+    let job = run.project.job().unwrap();
     yacs::run(&job, dir.path(), &AtomicBool::new(false)).unwrap();
     let mut data = Data::open(dir.path()).unwrap();
-    data.apply_visibility(&run.measurements.visible, &run.measurements.channels);
+    data.apply_visibility(
+        &run.project.measurements.visible,
+        &run.project.measurements.channels,
+    );
     let viewer = run.drawing.as_mut().unwrap();
     for name in ["V(v5)", "I(C1.p)", "U1A.A"] {
         let hit = || Hit::Signal(name.to_owned());
         let before = data.selection();
-        viewer.click(hit(), &mut run.measurements, &mut data);
+        viewer.click(hit(), &mut run.project.measurements, &mut data);
         assert!(list(&data.selection()[domain(name)]).any(|n| n == name));
         assert!(
             data.analog
@@ -472,29 +478,33 @@ fn post_run_probes_use_recorded_signals() {
                     .any(|c| c.name == name && !c.events.is_empty())
         );
         data.refresh().unwrap();
-        viewer.click(hit(), &mut run.measurements, &mut data);
+        viewer.click(hit(), &mut run.project.measurements, &mut data);
         assert_eq!(data.selection(), before);
-        assert_eq!(run.measurements.visible, before);
+        assert_eq!(run.project.measurements.visible, before);
     }
     viewer.mode = Mode::Difference;
     for name in ["V(v5)", "V(out_n)"] {
-        viewer.click(Hit::Signal(name.into()), &mut run.measurements, &mut data);
+        viewer.click(
+            Hit::Signal(name.into()),
+            &mut run.project.measurements,
+            &mut data,
+        );
     }
-    run.measurements.derive(&mut data);
+    run.project.measurements.derive(&mut data);
     let diff = data.analog.last().unwrap();
     assert_eq!(diff.name, "V(v5) − V(out_n)");
     assert!(diff.visible && !diff.points.is_empty());
-    let saved = run.job().unwrap().spec;
+    let saved = run.project.job().unwrap().spec;
     let mut app = crate::App {
         run,
         data,
         ..Default::default()
     };
-    assert_eq!(app.run.spec, original);
-    app.run.original = saved;
+    assert_eq!(app.run.project.spec, original);
+    app.run.project.original = saved;
     app.data.set_visible("V(v5) − V(out_n)", false);
-    app.run.measurements.derive(&mut app.data);
-    assert!(app.run.measurements.differences.is_empty());
+    app.run.project.measurements.derive(&mut app.data);
+    assert!(app.run.project.measurements.differences.is_empty());
     assert!(!app.data.analog.last().unwrap().visible);
     assert!(
         app.data
@@ -522,7 +532,7 @@ fn spice_sheet() {
     assert_eq!(sheet.parts.len(), 3);
     assert!(sheet.wires.iter().any(|w| w.net.as_deref() == Some("out")));
     assert_eq!(
-        app.run.measurements.visible["analog"],
+        app.run.project.measurements.visible["analog"],
         json!(["V(in)", "V(out)", "I(R1.p)"])
     );
     let ctx = Context::default();
@@ -530,9 +540,10 @@ fn spice_sheet() {
     assert!(app.message.is_empty() && frame.shapes.len() > 20);
     app.action(crate::Action::Drop(dir.path().join("missing.SPICE")));
     assert!(app.message.contains("missing.SPICE"));
-    assert_eq!(app.run.measurements.channel_count(), 3);
+    assert_eq!(app.run.project.measurements.channel_count(), 3);
     assert!(
         app.run
+            .project
             .job()
             .unwrap()
             .analog
@@ -566,8 +577,8 @@ fn ltspice_placement_and_probes() {
     let signals = Signals {
         view: &app.view,
         data: &app.data,
-        out: &app.run.measurements.visible,
-        channels: &app.run.measurements.channels,
+        out: &app.run.project.measurements.visible,
+        channels: &app.run.project.measurements.channels,
     };
     let _ = Context::default().run(Default::default(), |ctx| {
         let pick = |p| {
@@ -673,7 +684,12 @@ fn delta_v_toolbar_measures_two_nodes_and_ground() {
     let mut app = crate::App::default();
     app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
         .unwrap();
-    yacs::run(&app.run.job().unwrap(), dir.path(), &AtomicBool::new(false)).unwrap();
+    yacs::run(
+        &app.run.project.job().unwrap(),
+        dir.path(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     app.open(dir.path());
     app.reset_channels(crate::channels::Selection::Clear);
     app.desktop.panes.layout = crate::panes::Layout::Left;
@@ -765,10 +781,10 @@ fn delta_v_toolbar_measures_two_nodes_and_ground() {
                 )
             });
         assert!((curve.points[0][1] - expected).abs() < 1e-10);
-        assert!(!list(&app.run.measurements.visible["analog"]).any(|n| n == "V(0)"));
-        app.run.spec["recording"] = json!("selected");
-        app.run.spec["output"]["analog"] = json!(["V(in)", "V(out)"]);
-        let saved = app.run.job().unwrap();
+        assert!(!list(&app.run.project.measurements.visible["analog"]).any(|n| n == "V(0)"));
+        app.run.project.spec["recording"] = json!("selected");
+        app.run.project.spec["output"]["analog"] = json!(["V(in)", "V(out)"]);
+        let saved = app.run.project.job().unwrap();
         assert!(
             list(&saved.spec["voltage_differences"])
                 .any(|p| p == &json!([format!("V({a})"), format!("V({b})")]))
@@ -785,11 +801,16 @@ fn compact_toolbar_tools_are_not_duplicated_in_the_sheet_menu() {
     app.load_job(Path::new("../examples/mixed/simulation.yacs_sim"))
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    yacs::run(&app.run.job().unwrap(), dir.path(), &AtomicBool::new(false)).unwrap();
+    yacs::run(
+        &app.run.project.job().unwrap(),
+        dir.path(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     app.open(dir.path());
     app.hide_left = false;
     app.desktop.panes.layout = crate::panes::Layout::Left;
-    let visible = app.run.measurements.visible.clone();
+    let visible = app.run.project.measurements.visible.clone();
     let frame = |app: &mut crate::App, events| {
         ctx.run(
             RawInput {
@@ -837,7 +858,7 @@ fn compact_toolbar_tools_are_not_duplicated_in_the_sheet_menu() {
     assert!(viewer.mode == Mode::Difference);
     viewer.click(
         Hit::Signal("V(clk)".into()),
-        &mut app.run.measurements,
+        &mut app.run.project.measurements,
         &mut app.data,
     );
     assert!(viewer.first.is_some());
@@ -878,7 +899,7 @@ fn compact_toolbar_tools_are_not_duplicated_in_the_sheet_menu() {
     click(&mut app, "↖");
     assert!(ctx.fonts(|fonts| fonts.has_glyph(&FontId::proportional(15.), '↖')));
     assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Select);
-    assert_eq!(app.run.measurements.visible, visible);
+    assert_eq!(app.run.project.measurements.visible, visible);
 }
 
 #[test]
@@ -888,7 +909,7 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
     app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
         .unwrap();
     app.reset_channels(crate::channels::Selection::Clear);
-    app.run.measurements.channels.inspect("R1".into());
+    app.run.project.measurements.channels.inspect("R1".into());
     app.desktop.panes.layout = crate::panes::Layout::Sheet;
     let ctx = Context::default();
     let frame = |app: &mut crate::App, modifiers, events| {
@@ -936,17 +957,20 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
         }
     };
     click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
-    assert_eq!(app.run.measurements.visible["analog"], json!(["U(R1)"]));
+    assert_eq!(
+        app.run.project.measurements.visible["analog"],
+        json!(["U(R1)"])
+    );
     let path = dir.path().join("saved.yacs_sim");
-    app.run.save_as(&path).unwrap();
+    app.run.project.save_as(&path).unwrap();
     app.load_job(&path).unwrap();
-    let job = app.run.job().unwrap();
+    let job = app.run.project.job().unwrap();
     assert_eq!(job.spec["visible"]["analog"], json!(["U(R1)"]));
     assert!(!job.analog.contains(&"U(R1)".to_owned()));
     let results = dir.path().join("results");
     yacs::run(&job, &results, &AtomicBool::new(false)).unwrap();
     app.perform(crate::Action::ResultDir(results)).unwrap();
-    app.run.measurements.channels.inspect("R1".into());
+    app.run.project.measurements.channels.inspect("R1".into());
     assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
     let curve = app.data.analog.iter().find(|c| c.visible).unwrap();
     assert_eq!(curve.unit, "V");
@@ -969,12 +993,12 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
     ))
     .unwrap();
     let before = app.data.selection();
-    app.run.measurements.channels.inspect("R1".into());
+    app.run.project.measurements.channels.inspect("R1".into());
     click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
     assert_eq!(app.data.selection(), before);
-    assert_eq!(app.run.measurements.visible, before);
+    assert_eq!(app.run.project.measurements.visible, before);
     assert!(app.run.drawing.as_ref().unwrap().hover.contains("U(R1)"));
-    app.run.measurements.channels.inspect("R2".into());
+    app.run.project.measurements.channels.inspect("R2".into());
     click(&mut app, PointerButton::Middle, Modifiers::NONE);
     let r2 = app.data.analog.iter().find(|c| c.name == "U(R2)").unwrap();
     assert!(r2.visible && (r2.points[0][1] - 2.5).abs() < 1e-10);
@@ -1017,9 +1041,9 @@ fn right_click_and_selection_inspect_a_component_without_toggling_current() {
     app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
         .unwrap();
     let ctx = Context::default();
-    let before = app.run.spec.clone();
-    app.run.measurements.channels.selected = Some("R1".into());
-    app.run.measurements.channels.properties = true;
+    let before = app.run.project.spec.clone();
+    app.run.project.measurements.channels.selected = Some("R1".into());
+    app.run.project.measurements.channels.properties = true;
     let mut frame = |events| {
         ctx.run(
             RawInput {
@@ -1048,12 +1072,12 @@ fn right_click_and_selection_inspect_a_component_without_toggling_current() {
             .iter()
             .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "0/1"))
     );
-    let visible = app.run.measurements.visible.clone();
+    let visible = app.run.project.measurements.visible.clone();
     for button in [PointerButton::Secondary, PointerButton::Primary] {
         if button == PointerButton::Primary {
             app.run.drawing.as_mut().unwrap().select_tool();
         }
-        app.run.measurements.channels.selected = None;
+        app.run.project.measurements.channels.selected = None;
         for pressed in [true, false] {
             let _ = ctx.run(
                 RawInput {
@@ -1072,11 +1096,11 @@ fn right_click_and_selection_inspect_a_component_without_toggling_current() {
             );
         }
         assert_eq!(
-            app.run.measurements.channels.selected.as_deref(),
+            app.run.project.measurements.channels.selected.as_deref(),
             Some("R1")
         );
-        assert_eq!(app.run.spec, before);
-        assert_eq!(app.run.measurements.visible, visible);
+        assert_eq!(app.run.project.spec, before);
+        assert_eq!(app.run.project.measurements.visible, visible);
     }
 }
 
@@ -1087,9 +1111,9 @@ fn schematic_context_opens_model_without_changing_probes() {
         .unwrap();
     let ctx = Context::default();
     app.hide_left = false;
-    app.run.measurements.channels.selected = Some("D1".into());
-    app.run.measurements.channels.properties = true;
-    let visible = app.run.measurements.visible.clone();
+    app.run.project.measurements.channels.selected = Some("D1".into());
+    app.run.project.measurements.channels.properties = true;
+    let visible = app.run.project.measurements.visible.clone();
     let mut frame = |events| {
         ctx.run(
             RawInput {
@@ -1151,5 +1175,5 @@ fn schematic_context_opens_model_without_changing_probes() {
             .title(Language::English)
             .contains("analog.yacs_lib")
     );
-    assert_eq!(app.run.measurements.visible, visible);
+    assert_eq!(app.run.project.measurements.visible, visible);
 }

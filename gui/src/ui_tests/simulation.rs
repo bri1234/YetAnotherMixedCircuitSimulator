@@ -15,9 +15,9 @@ fn duration_toolbar_converts_minutes_and_hours_and_rejects_bad_input() {
     }
     click(&ctx, &mut app, &["Minuten", "1"]);
     replace_text(&ctx, &mut app, "1,5");
-    assert_eq!(app.run.spec["analysis"]["stop"], "90 s");
+    assert_eq!(app.run.project.spec["analysis"]["stop"], "90 s");
     click(&ctx, &mut app, &["min", "Stunden"]);
-    assert_eq!(app.run.spec["analysis"]["stop"], "5400 s");
+    assert_eq!(app.run.project.spec["analysis"]["stop"], "5400 s");
     click(&ctx, &mut app, &["1,5"]);
     replace_text(&ctx, &mut app, "0");
     assert_eq!(
@@ -26,7 +26,7 @@ fn duration_toolbar_converts_minutes_and_hours_and_rejects_bad_input() {
     );
     assert!(!app.run.busy());
     replace_text(&ctx, &mut app, "0.5");
-    assert_eq!(app.run.spec["analysis"]["stop"], "1800 s");
+    assert_eq!(app.run.project.spec["analysis"]["stop"], "1800 s");
 }
 
 /// Verify that example opens ready to run and duration updates the job.
@@ -49,15 +49,15 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     ] {
         assert!(!labels.contains_key(absent));
     }
-    app.run.automatic = true;
+    app.run.project.automatic = true;
     let dir = tempfile::tempdir().unwrap();
     app.results = dir.path().to_owned();
     click(&ctx, &mut app, &["1"]);
     replace_text(&ctx, &mut app, "500");
     click(&ctx, &mut app, &["µs", "ns"]);
-    assert_eq!(app.run.spec["analysis"]["stop"], "500 ns");
-    assert!((app.run.job().unwrap().max_step - 5e-9).abs() < 1e-18);
-    assert_eq!(app.run.original["analysis"]["stop"], "1 us");
+    assert_eq!(app.run.project.spec["analysis"]["stop"], "500 ns");
+    assert!((app.run.project.job().unwrap().max_step - 5e-9).abs() < 1e-18);
+    assert_eq!(app.run.project.original["analysis"]["stop"], "1 us");
     let dialog = click(&ctx, &mut app, &["⚙  Einstellungen"]);
     assert!(app.dialog.is_some());
     assert!(!dialog.contains_key("Endzeit"));
@@ -66,7 +66,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
         &mut app,
         &["Abbrechen", "Messkanäle (9)", "Alle abwählen"],
     );
-    assert_eq!(app.run.measurements.channel_count(), 0);
+    assert_eq!(app.run.project.measurements.channel_count(), 0);
     click(&ctx, &mut app, &["▶ Simulieren"]);
     let start = std::time::Instant::now();
     while app.run.busy() {
@@ -89,7 +89,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     );
     let result = app.data.dir.clone();
     click(&ctx, &mut app, &["V(clk)"]);
-    assert_eq!(app.run.measurements.channel_count(), 1);
+    assert_eq!(app.run.project.measurements.channel_count(), 1);
     assert!(
         app.data
             .analog
@@ -98,7 +98,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     );
     assert_eq!(app.data.dir, result);
     click(&ctx, &mut app, &["Auswahl zurücksetzen"]);
-    assert_eq!(app.run.measurements.channel_count(), 9);
+    assert_eq!(app.run.project.measurements.channel_count(), 9);
 }
 
 /// Verify that one click demo runs without the tour.
@@ -130,7 +130,7 @@ fn one_click_demo_runs_without_the_tour() {
     assert!(app.data.analog.len() > 5 && app.data.digital.len() > 4);
     assert_eq!(
         app.data.selection(),
-        crate::channels::initial(&app.run.original)
+        crate::channels::initial(&app.run.project.original)
     );
 }
 
@@ -218,7 +218,7 @@ fn recording_dialog_is_independent_of_visible_traces() {
     };
     app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
         .unwrap();
-    let initial = app.run.job().unwrap().analog;
+    let initial = app.run.project.job().unwrap().analog;
     let settings = "⚙  Settings";
     let selected = "Record selected signals only";
     click(
@@ -226,21 +226,21 @@ fn recording_dialog_is_independent_of_visible_traces() {
         &mut app,
         &[settings, selected, "Deselect all", "Cancel"],
     );
-    assert_eq!(app.run.job().unwrap().analog, initial);
+    assert_eq!(app.run.project.job().unwrap().analog, initial);
     click(
         &ctx,
         &mut app,
         &[settings, selected, "Deselect all", "V(out)", "OK"],
     );
     assert!(app.dialog.is_none());
-    assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
-    assert!(!app.run.measurements.channels.records("I(R1.p)"));
+    assert_eq!(app.run.project.job().unwrap().analog, ["V(out)"]);
+    assert!(!app.run.project.measurements.channels.records("I(R1.p)"));
     app.reset_channels(crate::channels::Selection::Clear);
-    assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
+    assert_eq!(app.run.project.job().unwrap().analog, ["V(out)"]);
     app.reset_channels(crate::channels::Selection::Restore);
-    assert_eq!(app.run.measurements.channel_count(), 1);
+    assert_eq!(app.run.project.measurements.channel_count(), 1);
     click(&ctx, &mut app, &[settings, "Record all signals", "OK"]);
-    assert_eq!(app.run.job().unwrap().analog, initial);
+    assert_eq!(app.run.project.job().unwrap().analog, initial);
 }
 
 /// Verify that simulation dialog applies only confirmed edits.
@@ -254,16 +254,16 @@ fn simulation_dialog_applies_only_confirmed_edits() {
     };
     app.load_job(Path::new("../examples/rc/simulation.yacs_sim"))
         .unwrap();
-    let original = app.run.spec.clone();
+    let original = app.run.project.spec.clone();
     let settings = "⚙  Settings";
     let automatic = "Automatic maximum step size";
     click(&ctx, &mut app, &[settings, automatic, "Cancel"]);
-    assert!(!app.run.automatic && app.dialog.is_none());
-    assert_eq!(app.run.spec, original);
+    assert!(!app.run.project.automatic && app.dialog.is_none());
+    assert_eq!(app.run.project.spec, original);
     click(&ctx, &mut app, &[settings, automatic, "Apply"]);
-    assert!(app.run.automatic && app.dialog.is_some());
+    assert!(app.run.project.automatic && app.dialog.is_some());
     click(&ctx, &mut app, &[automatic, "Cancel"]);
-    assert!(app.run.automatic && app.dialog.is_none());
+    assert!(app.run.project.automatic && app.dialog.is_none());
     click(&ctx, &mut app, &[settings, automatic, "OK"]);
-    assert!(!app.run.automatic && app.dialog.is_none());
+    assert!(!app.run.project.automatic && app.dialog.is_none());
 }

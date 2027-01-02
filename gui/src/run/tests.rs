@@ -63,7 +63,7 @@ fn failed_preparation_never_creates_a_run() {
     let mut run = Run::default();
     run.load(Path::new("../examples/rc/simulation.yacs_sim"))
         .unwrap();
-    run.spec["analysis"]["solver"]["max_samples"] = json!(2);
+    run.project.spec["analysis"]["solver"]["max_samples"] = json!(2);
     run.output = Some(dir.path().to_owned());
     assert!(
         run.launch(dir.path())
@@ -74,4 +74,28 @@ fn failed_preparation_never_creates_a_run() {
     assert!(!run.busy());
     assert_eq!(run.output.as_deref(), Some(dir.path()));
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// An unreadable replacement cannot discard the current project or its drawing.
+#[test]
+fn replacing_a_project_is_transactional() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = Run::default();
+    run.load(Path::new("../examples/rc/simulation.yacs_sim"))
+        .unwrap();
+    let before = run.project.file.clone();
+    run.project.duration.value = "88".into();
+    run.project.update_duration();
+    assert!(run.project.modified());
+    assert!(
+        run.replace(&dir.path().join("missing.yacs_sim"), true)
+            .is_err()
+    );
+    assert!(run.drawing.is_some());
+    assert_eq!(run.project.file, before);
+    assert!(run.project.modified());
+    run.project
+        .save_as(&dir.path().join("copy.yacs_sim"))
+        .unwrap();
+    assert!(!run.project.modified());
 }

@@ -1,6 +1,7 @@
 //! Edit a draft of the simulation parameters and recording policy.
 use super::*;
-use yacs::config::{Method, SolverSettings};
+use serde_json::{Value, json};
+use yacs::config::{Analysis, Method, SolverSettings};
 
 const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
 
@@ -19,18 +20,18 @@ pub struct SimulationSettings {
 impl SimulationSettings {
     /// Load a typed draft while preserving optional fields and entered units.
     pub fn new(run: &Run) -> Result<Self> {
-        let selected_only = run.spec["recording"] == "selected";
-        let mut signals = run.spec["output"].clone();
+        let selected_only = run.project.spec["recording"] == "selected";
+        let mut signals = run.project.spec["output"].clone();
         if !selected_only {
-            run.measurements.channels.record_all(&mut signals);
+            run.project.measurements.channels.record_all(&mut signals);
         }
         Ok(Self {
             selected_only,
             signals,
             query: String::new(),
-            analysis: Analysis::read(&run.spec)?,
-            cap: input::positive(&run.original["analysis"]["max_step"], "s")?,
-            automatic: run.automatic,
+            analysis: Analysis::read(&run.project.spec)?,
+            cap: input::positive(&run.project.original["analysis"]["max_step"], "s")?,
+            automatic: run.project.automatic,
             paused_start: run.paused_start,
             output: run.output.clone(),
         })
@@ -41,28 +42,32 @@ impl SimulationSettings {
         if self.automatic {
             self.analysis.auto_limit(self.cap);
         }
-        let mut candidate = run.spec.clone();
+        let mut candidate = run.project.spec.clone();
         candidate["analysis"] = serde_json::to_value(&self.analysis)?;
         if self.selected_only {
             ensure!(self.count() > 0, "record_empty");
             candidate["recording"] = json!("selected");
             candidate["output"] = self.signals.clone();
-            channels::restrict_view(&mut candidate, &run.measurements.channels);
+            channels::restrict_view(&mut candidate, &run.project.measurements.channels);
         } else if candidate["recording"] == "selected" {
             candidate["recording"] = json!("all");
             // Restore the file's order so returning to all signals keeps trace colours stable.
-            candidate["output"] = run.original["output"].clone();
-            run.measurements
+            candidate["output"] = run.project.original["output"].clone();
+            run.project
+                .measurements
                 .channels
                 .record_all(&mut candidate["output"]);
         }
-        let candidate = Job::from_spec(run.file.clone(), candidate)?.spec;
+        let candidate = Job::from_spec(run.project.file.clone(), candidate)?.spec;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
-        run.measurements.channels.update_recording(&candidate);
-        run.spec = candidate;
-        run.automatic = self.automatic;
+        run.project
+            .measurements
+            .channels
+            .update_recording(&candidate);
+        run.project.spec = candidate;
+        run.project.automatic = self.automatic;
         run.paused_start = self.paused_start;
         run.output.clone_from(&self.output);
         Ok(())
@@ -305,6 +310,7 @@ impl SimulationSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::{DURATION_UNITS, DurationInput};
 
     #[test]
     fn selective_recording_round_trips_and_limits_result_files() {
@@ -312,7 +318,7 @@ mod tests {
         let mut run = Run::default();
         run.load(Path::new("../examples/mixed/simulation.yacs_sim"))
             .unwrap();
-        let original = run.spec.clone();
+        let original = run.project.spec.clone();
         let mut draft = SimulationSettings::new(&run).unwrap();
         draft.selected_only = true;
         draft.signals["analog"] = json!([]);
@@ -321,22 +327,22 @@ mod tests {
             draft.apply(&mut run).unwrap_err().to_string(),
             "record_empty"
         );
-        assert_eq!(run.spec, original);
+        assert_eq!(run.project.spec, original);
         draft.signals["analog"] = json!(["V(out_n)"]);
         draft.signals["digital"] = json!(["U1A.Y"]);
         draft.apply(&mut run).unwrap();
-        run.measurements.visible["digital"] = json!([]);
+        run.project.measurements.visible["digital"] = json!([]);
         let file = dir.path().join("limited.yacs_sim");
-        run.save_as(&file).unwrap();
+        run.project.save_as(&file).unwrap();
         let mut saved = Run::default();
         saved.load(&file).unwrap();
         assert_eq!(
-            saved.measurements.visible,
+            saved.project.measurements.visible,
             json!({"analog":["V(out_n)"], "digital":[]})
         );
         assert!(SimulationSettings::new(&saved).unwrap().selected_only);
-        saved.duration.value = "160".into();
-        saved.update_duration();
+        saved.project.duration.value = "160".into();
+        saved.project.update_duration();
         saved.launch(dir.path()).unwrap();
         let worker = saved.worker.take().unwrap();
         let output = worker.finish().unwrap();
@@ -395,24 +401,24 @@ mod tests {
         let mut run = Run::default();
         run.load(Path::new("../examples/divider/simulation.yacs_sim"))
             .unwrap();
-        run.duration = DurationInput {
+        run.project.duration = DurationInput {
             value: "0,25".into(),
             unit: "h",
         };
-        run.update_duration();
+        run.project.update_duration();
         SimulationSettings::new(&run)
             .unwrap()
             .apply(&mut run)
             .unwrap();
-        assert_eq!(run.duration.unit, "h");
+        assert_eq!(run.project.duration.unit, "h");
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("duration.yacs_sim");
-        run.save_as(&file).unwrap();
+        run.project.save_as(&file).unwrap();
         let mut reopened = Run::default();
         reopened.load(&file).unwrap();
-        assert_eq!(reopened.job().unwrap().stop, 900.);
-        assert_eq!(reopened.duration.value, "900");
-        assert_eq!(reopened.duration.unit, "s");
+        assert_eq!(reopened.project.job().unwrap().stop, 900.);
+        assert_eq!(reopened.project.duration.value, "900");
+        assert_eq!(reopened.project.duration.unit, "s");
     }
 
     #[test]
@@ -420,20 +426,20 @@ mod tests {
         let mut run = Run::default();
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
-        let original = run.spec.clone();
+        let original = run.project.spec.clone();
         let mut draft = SimulationSettings::new(&run).unwrap();
         draft.analysis.stop = "0 s".into();
         draft.paused_start = true;
         assert!(draft.apply(&mut run).is_err());
-        assert_eq!(run.spec, original);
+        assert_eq!(run.project.spec, original);
         assert!(!run.paused_start);
         draft.analysis.stop = "3 ms".into();
         draft.apply(&mut run).unwrap();
         draft.analysis.stop = "1 ms".into();
         drop(draft);
         assert!(run.paused_start);
-        assert_eq!(run.spec["analysis"]["stop"], "3 ms");
-        assert_eq!(run.spec["output"], original["output"]);
+        assert_eq!(run.project.spec["analysis"]["stop"], "3 ms");
+        assert_eq!(run.project.spec["output"], original["output"]);
     }
 
     #[test]
@@ -443,28 +449,31 @@ mod tests {
         let mut run = Run::default();
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
-        let old = Job::load(&run.file).unwrap();
-        run.measurements.visible["analog"] = json!(["I(R1.n)"]);
+        let old = Job::load(&run.project.file).unwrap();
+        run.project.measurements.visible["analog"] = json!(["I(R1.n)"]);
         let legacy = dir.path().join("copy.json");
-        assert!(run.save_as(&legacy).is_err());
+        assert!(run.project.save_as(&legacy).is_err());
         assert!(!legacy.exists());
         let mut draft = SimulationSettings::new(&run).unwrap();
         draft.automatic = true;
         draft.analysis.stop = "1 ms".into();
         draft.apply(&mut run).unwrap();
-        assert_eq!(run.job().unwrap().max_step, 1e-5);
+        assert_eq!(run.project.job().unwrap().max_step, 1e-5);
         draft.analysis.solver.get_or_insert_default().initial_step = Some("20 us".into());
         draft.apply(&mut run).unwrap();
-        run.save_as(&copy).unwrap();
+        run.project.save_as(&copy).unwrap();
         let saved = Job::load(&copy).unwrap();
         assert!((saved.max_step - 2e-5).abs() < 1e-18);
         assert_eq!(saved.circuit_file, old.circuit_file);
         assert!(saved.analog.len() > old.analog.len());
-        assert_eq!(saved.spec["visible"], run.measurements.visible);
+        assert_eq!(saved.spec["visible"], run.project.measurements.visible);
         let mut reopened = Run::default();
         reopened.load(&copy).unwrap();
-        assert_eq!(reopened.measurements.visible, run.measurements.visible);
-        assert_eq!(reopened.job().unwrap().analog, saved.analog);
+        assert_eq!(
+            reopened.project.measurements.visible,
+            run.project.measurements.visible
+        );
+        assert_eq!(reopened.project.job().unwrap().analog, saved.analog);
         assert_eq!(Job::load(&old.file).unwrap().spec, old.spec);
         yacs::check(&saved).unwrap();
     }

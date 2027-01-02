@@ -21,7 +21,7 @@ impl App {
     /// Confirm before replacing unsaved simulation settings.
     pub(crate) fn can_replace(&self) -> bool {
         let l = self.preferences.language();
-        self.run.spec == self.run.original
+        !self.run.project.modified()
             || rfd::MessageDialog::new()
                 .set_title(l.t("job"))
                 .set_description(l.t("discard_job"))
@@ -32,19 +32,24 @@ impl App {
     /// Reset the workspace after loading a validated job.
     pub(crate) fn load_job(&mut self, p: &Path) -> Result<()> {
         self.run.load(p)?;
+        self.project_opened();
+        Ok(())
+    }
+
+    /// Reset window state only after the new project has been installed.
+    fn project_opened(&mut self) {
         self.previous = None;
         self.comparison = None;
-        self.desktop.remember(&self.run.file);
+        self.desktop.remember(&self.run.project.file);
         self.page = Page::Work;
         self.data = Data::default();
         self.view = View::default();
-        self.hide_left = self.run.measurements.channel_count() > 0;
+        self.hide_left = self.run.project.measurements.channel_count() > 0;
         self.console = None;
         self.message.clear();
         if self.step.is_some() {
             self.step = Some(2);
         }
-        Ok(())
     }
     /// Persist the imported circuit and show any model warnings.
     pub(crate) fn open_spice(
@@ -126,7 +131,7 @@ impl App {
                 }
             }
             Save => {
-                ensure!(self.run.duration.valid(), "invalid_duration");
+                ensure!(self.run.project.duration.valid(), "invalid_duration");
                 if let Some(mut p) = dialog("save_as")
                     .set_file_name("simulation.yacs_sim")
                     .add_filter(l.t("job"), &[input::SIMULATION_EXT])
@@ -136,11 +141,8 @@ impl App {
                         p.set_extension(input::SIMULATION_EXT);
                         ensure!(!p.exists(), "simulation_exists");
                     }
-                    self.run.save_as(&p)?;
-                    self.run.file = p.canonicalize()?;
-                    self.run.spec = yacs::input::read(&self.run.file, "simulation")?;
-                    self.run.original = self.run.spec.clone();
-                    self.desktop.remember(&self.run.file);
+                    self.run.project.save_as(&p)?;
+                    self.desktop.remember(&self.run.project.file);
                     self.message = "saved".into();
                 }
             }
@@ -153,20 +155,10 @@ impl App {
                     .add_filter("KiCad", &["kicad_sch"])
                     .pick_file()
                 {
-                    let job = self.run.job()?;
-                    let dir = job
-                        .circuit_file
-                        .parent()
-                        .ok_or_else(|| anyhow::anyhow!("no_project"))?;
-                    ensure!(
-                        job.circuit_file.ends_with("circuit.yacs_ckt")
-                            && dir.join("kicad-base.json").is_file(),
-                        "no_project"
-                    );
-                    yacs::kicad::attach(&src, dir)?;
+                    let job = self.run.project.attach(&src)?;
                     self.run.drawing = Some(schematic::Viewer::load(
                         &job,
-                        &self.run.measurements.channels,
+                        &self.run.project.measurements.channels,
                     )?);
                     self.run.drawing_issue.clear();
                     self.message.clear();
@@ -213,28 +205,30 @@ impl App {
                     self.open_spice(&project, &target)?;
                 }
             }
-            ImportFile(path, refresh) => {
-                if (refresh || self.can_replace())
-                    && let Some(file) = self.run.import(&path, refresh, l)?
+            ImportFile(path, true) => {
+                let (preview, target) = self.run.project.preview_refresh(&path)?;
+                let prompt = l
+                    .t("confirm_replace")
+                    .replace("{changes}", &preview.changes().join(", "))
+                    .replace("{folder}", &target.display().to_string());
+                if rfd::MessageDialog::new()
+                    .set_title(l.t("refresh_circuit").trim_end_matches('…'))
+                    .set_description(prompt)
+                    .set_buttons(rfd::MessageButtons::OkCancel)
+                    .show()
+                    == rfd::MessageDialogResult::Ok
                 {
-                    if refresh {
-                        let pending = self.run.spec.clone();
-                        let duration = self.run.duration.clone();
-                        let visible = self.run.measurements.visible.clone();
-                        let differences = self.run.measurements.differences.clone();
-                        let previous = self.run.drawing.take();
-                        self.load_job(&file)?;
-                        if let (Some(new), Some(old)) = (&mut self.run.drawing, previous) {
-                            new.restore(old);
-                        }
-                        self.run
-                            .measurements
-                            .restore(&pending, visible, differences);
-                        self.run.spec = pending;
-                        self.run.duration = duration;
-                    } else {
-                        self.load_job(&file)?;
-                    }
+                    let file = self.run.project.apply_refresh(preview)?;
+                    self.run.replace(&file, true)?;
+                    self.project_opened();
+                }
+            }
+            ImportFile(path, false) => {
+                if self.can_replace()
+                    && let Some(target) = dialog("project_folder").pick_folder()
+                {
+                    let file = crate::project::Project::import_kicad(&path, &target)?;
+                    self.load_job(&file)?;
                 }
             }
             Results => {
@@ -254,21 +248,21 @@ impl App {
                     if let Some(path) = self.data.meta["simulation"].as_str() {
                         let _ = self.run.load(&dir.join(path));
                     }
-                    if !self.run.spec.is_null() {
-                        self.run.measurements.apply_to(&mut self.data);
+                    if !self.run.project.spec.is_null() {
+                        self.run.project.measurements.apply_to(&mut self.data);
                     }
-                    self.run.measurements.visible = self.data.selection();
+                    self.run.project.measurements.visible = self.data.selection();
                     self.hide_left = false;
                     self.step = self.step.map(|_| 6);
                 }
             }
             Reload => {
                 self.open(&self.data.dir.clone());
-                self.run.measurements.apply_to(&mut self.data);
+                self.run.project.measurements.apply_to(&mut self.data);
             }
             Library(file) => self.editor.open_file(&file, l)?,
             Check => {
-                self.run.job()?;
+                self.run.project.job()?;
                 if self.step == Some(2) {
                     self.set_step(3);
                 } else {
@@ -278,7 +272,7 @@ impl App {
             Start => {
                 self.run.launch(&self.results)?;
                 if self.desktop.panes.layout == panes::Layout::Sheet
-                    || self.run.measurements.channel_count() == 0
+                    || self.run.project.measurements.channel_count() == 0
                         && self.desktop.panes.layout == panes::Layout::Plots
                 {
                     self.desktop.panes.layout = panes::Layout::Left;

@@ -37,7 +37,7 @@ impl App {
         };
         match crate::Data::open(path) {
             Ok(mut old) => {
-                old.sync_buses(&self.run.measurements.channels.buses);
+                old.sync_buses(&self.run.project.measurements.channels.buses);
                 let analog = self.data.analog.iter().any(|c| {
                     old.analog
                         .iter()
@@ -62,8 +62,8 @@ impl App {
     }
 
     fn toggle_channels(&mut self, ctx: &Context) {
-        if self.run.measurements.channels.properties && ctx.screen_rect().width() < 980. {
-            self.run.measurements.channels.properties = false;
+        if self.run.project.measurements.channels.properties && ctx.screen_rect().width() < 980. {
+            self.run.project.measurements.channels.properties = false;
             self.hide_left = false;
         } else {
             self.hide_left = !self.hide_left;
@@ -76,7 +76,7 @@ impl App {
     }
 
     fn duration_input(&mut self, ui: &mut Ui, l: Language) {
-        let duration = &mut self.run.duration;
+        let duration = &mut self.run.project.duration;
         ui.label(l.t("duration")).on_hover_text(l.tip("duration"));
         let field = ui.add(
             TextEdit::singleline(&mut duration.value)
@@ -95,7 +95,7 @@ impl App {
             .width(58.)
             .height(320.)
             .show_ui(ui, |ui| {
-                for unit in crate::run::DURATION_UNITS {
+                for unit in crate::project::DURATION_UNITS {
                     changed |= ui
                         .selectable_value(&mut duration.unit, unit, unit_label(unit))
                         .changed();
@@ -115,7 +115,7 @@ impl App {
             field.on_hover_text(l.t("stop_hint"));
         }
         if changed {
-            self.run.update_duration();
+            self.run.project.update_duration();
             if self.message == "valid_job" || self.message == "invalid_duration" {
                 self.message.clear();
             }
@@ -125,11 +125,12 @@ impl App {
     pub fn toolbar(&mut self, ctx: &Context, l: Language) {
         let idle = !self.run.busy();
         let work = self.page == Page::Work;
-        let job = !self.run.spec.is_null();
+        let job = !self.run.project.spec.is_null();
         let results = !self.data.meta.is_null();
         let has_workspace = job || results;
         let mut channels_visible = !self.hide_left
-            && !(self.run.measurements.channels.properties && ctx.screen_rect().width() < 980.);
+            && !(self.run.project.measurements.channels.properties
+                && ctx.screen_rect().width() < 980.);
         let channels_tip = l.tip(if channels_visible {
             "hide_channels"
         } else {
@@ -235,14 +236,14 @@ impl App {
                         .add_enabled(
                             work && job,
                             Button::new(l.t("properties"))
-                                .selected(self.run.measurements.channels.properties),
+                                .selected(self.run.project.measurements.channels.properties),
                         )
                         .on_hover_text(l.tip("properties"))
                         .on_disabled_hover_text(l.tip("properties"))
                         .clicked()
                     {
-                        self.run.measurements.channels.properties =
-                            !self.run.measurements.channels.properties;
+                        self.run.project.measurements.channels.properties =
+                            !self.run.project.measurements.channels.properties;
                         ui.close_menu();
                     }
                     if ui
@@ -346,7 +347,7 @@ impl App {
                             format!(
                                 "{} ({})",
                                 l.t("channels"),
-                                self.run.measurements.channel_count()
+                                self.run.project.measurements.channel_count()
                             )
                         } else {
                             l.t("channels").to_owned()
@@ -411,7 +412,7 @@ impl App {
                         assert!(class == ViewportClass::Immediate);
                     }
                     self.editor
-                        .show(ctx, l, &self.run.measurements.channels.libraries);
+                        .show(ctx, l, &self.run.project.measurements.channels.libraries);
                 },
             );
         }

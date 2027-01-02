@@ -14,6 +14,7 @@ mod home;
 mod i18n;
 mod measurements;
 mod panes;
+mod project;
 mod run;
 mod schematic;
 #[cfg(test)]
@@ -85,10 +86,11 @@ impl App {
     fn update_title(&mut self, ctx: &Context) {
         let name = if self.page != Page::Work {
             None
-        } else if self.run.file.ends_with("simulation.yacs_sim") {
-            self.run.file.parent().and_then(Path::file_name)
+        } else if self.run.project.file.ends_with("simulation.yacs_sim") {
+            self.run.project.file.parent().and_then(Path::file_name)
         } else {
             self.run
+                .project
                 .file
                 .file_stem()
                 .or_else(|| self.data.dir.file_name())
@@ -269,7 +271,7 @@ mod workflow {
         };
         app.perform(Action::Example("counter")).unwrap();
         check(&mut app, "counter – YACS");
-        app.run.file.set_file_name("test.v2.yacs_sim");
+        app.run.project.file.set_file_name("test.v2.yacs_sim");
         check(&mut app, "test.v2 – YACS");
         app.perform(Action::Home).unwrap();
         check(&mut app, "YACS");
@@ -289,18 +291,21 @@ mod workflow {
         frame(&mut app, &ctx, vec2(760., 500.));
         app.perform(Action::Example("counter")).unwrap();
         assert_eq!(app.step, Some(2));
-        let original = app.run.spec.clone();
+        let original = app.run.project.spec.clone();
         app.perform(Action::Check).unwrap();
         assert_eq!(app.step, Some(3));
-        app.run.measurements.visible["analog"] = json!([]);
+        app.run.project.measurements.visible["analog"] = json!([]);
         app.perform(Action::Recommend).unwrap();
-        assert_eq!(app.run.spec, original);
-        assert_eq!(app.run.measurements.visible, channels::initial(&original));
+        assert_eq!(app.run.project.spec, original);
+        assert_eq!(
+            app.run.project.measurements.visible,
+            channels::initial(&original)
+        );
         app.set_step(4);
         for theme in [Theme::Light, Theme::Dark] {
             ctx.set_theme(theme);
             frame(&mut app, &ctx, vec2(1180., 650.));
-            assert_eq!(app.run.spec, original);
+            assert_eq!(app.run.project.spec, original);
         }
         app.dialog = None;
         app.set_step(5);
@@ -316,7 +321,7 @@ mod workflow {
         assert_eq!(app.data.meta["status"], "completed");
         let results = app.data.dir.clone();
         app.perform(Action::Drop(results)).unwrap();
-        assert!(!app.run.spec.is_null());
+        assert!(!app.run.project.spec.is_null());
         assert_eq!(app.data.selection(), channels::initial(&original));
         assert!(app.data.digital.len() > 4);
         assert!(app.data.analog.len() > 5);

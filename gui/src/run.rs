@@ -7,77 +7,19 @@ use crate::{
     view::View,
     worker::{Worker, WorkerState},
 };
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Result, ensure};
 use eframe::egui::*;
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::json;
 use std::{
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use yacs::{
-    config::Analysis,
-    input::{self, Job, text},
-    kicad,
-};
+use yacs::input::{self, Job};
 
 mod settings;
 pub use settings::SimulationSettings;
-pub const DURATION_UNITS: [&str; 7] = ["ps", "ns", "µs", "ms", "s", "min", "h"];
-
-/// Keep in-progress input separate from the last valid simulation request.
-#[derive(Clone, Default)]
-pub struct DurationInput {
-    pub value: String,
-    pub unit: &'static str,
-}
-
-impl DurationInput {
-    fn from_stop(stop: &Value, seconds: f64) -> Self {
-        let (number, unit) = text(stop).split_once(' ').unwrap();
-        let unit = if unit == "us" { "µs" } else { unit };
-        if let Some(unit) = DURATION_UNITS.into_iter().find(|&u| u == unit) {
-            Self {
-                value: number.to_owned(),
-                unit,
-            }
-        } else if unit == "fs" {
-            Self {
-                value: (seconds / 1e-12).to_string(),
-                unit: "ps",
-            }
-        } else {
-            // Older projects can also use ks, Ms or Gs.
-            Self {
-                value: seconds.to_string(),
-                unit: "s",
-            }
-        }
-    }
-
-    /// The file format uses SI units even when the toolbar shows minutes or hours.
-    fn parsed(&self) -> Option<(f64, &'static str)> {
-        let text = self.value.trim();
-        let value = if text.contains(',') {
-            text.replace(',', ".").parse::<f64>().ok()?
-        } else {
-            text.parse::<f64>().ok()?
-        };
-        let (value, unit) = match self.unit {
-            "min" => (value * 60., "s"),
-            "h" => (value * 3600., "s"),
-            "µs" => (value, "us"),
-            unit => (value, unit),
-        };
-        let seconds = value * input::scale(unit, "s").ok()?;
-        (seconds.is_finite() && seconds > 0.).then_some((value, unit))
-    }
-
-    pub fn valid(&self) -> bool {
-        self.parsed().is_some()
-    }
-}
-
 /// Terminal states belong to the result, including results opened from disk.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RunState {
@@ -106,14 +48,9 @@ impl RunState {
 pub struct Run {
     worker: Option<Worker>,
     pub attempts: crate::attempts::History,
-    pub file: PathBuf,
-    pub spec: Value,
-    pub original: Value,
-    pub measurements: crate::measurements::Measurements,
-    pub duration: DurationInput,
+    pub project: crate::project::Project,
     pub drawing: Option<crate::schematic::Viewer>,
     pub drawing_issue: String,
-    pub automatic: bool,
     pub diagnostics: bool,
     paused_start: bool,
     output: Option<PathBuf>,
@@ -141,85 +78,42 @@ impl Run {
         self.worker.as_ref().map(|w| w.elapsed().as_secs_f64())
     }
 
-    /// Update the next request only when the duration is valid.
-    pub fn update_duration(&mut self) {
-        if let Some((value, unit)) = self.duration.parsed() {
-            self.spec["analysis"]["stop"] = json!(format!("{value} {unit}"));
-            if self.automatic
-                && let Ok(mut analysis) = Analysis::read(&self.spec)
-                && let Ok(cap) = input::positive(&self.original["analysis"]["max_step"], "s")
-            {
-                analysis.auto_limit(cap);
-                self.spec["analysis"]["max_step"] = json!(analysis.max_step);
-            }
-        }
+    /// Open a new project with fresh presentation settings.
+    pub fn load(&mut self, path: &Path) -> Result<()> {
+        self.replace(path, false)
     }
 
-    /// Build the channel list before replacing the current job.
-    pub fn load(&mut self, path: &Path) -> Result<()> {
+    /// Install a complete replacement and optionally restore an edited import.
+    pub fn replace(&mut self, path: &Path, refresh: bool) -> Result<()> {
         ensure!(!self.busy(), "busy");
-        let file = path.canonicalize()?;
-        let spec = input::read(&file, "simulation")?;
-        let job = Job::from_spec(file.clone(), spec.clone())?;
-        let channels = Channels::discover(job.clone())?;
-        self.drawing_issue.clear();
-        self.drawing = match crate::schematic::Viewer::load(&job, &channels) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                self.drawing_issue = format!("{e:#}");
-                Some(crate::schematic::Viewer::from_netlist(&job, &channels))
-            }
+        let (mut project, job) = crate::project::Project::open(path)?;
+        let channels = &project.measurements.channels;
+        let (mut drawing, issue) = match crate::schematic::Viewer::load(&job, channels) {
+            Ok(viewer) => (viewer, String::new()),
+            Err(e) => (
+                crate::schematic::Viewer::from_netlist(&job, channels),
+                format!("{e:#}"),
+            ),
         };
-        self.duration = DurationInput::from_stop(&spec["analysis"]["stop"], job.stop);
-        self.file = file;
-        self.measurements = crate::measurements::Measurements::new(channels, &spec);
-        self.original = spec.clone();
-        self.spec = spec;
+        if refresh {
+            project.restore_edits(&self.project);
+            if let Some(old) = self.drawing.take() {
+                drawing.restore(old);
+            }
+        }
+        self.project = project;
+        self.drawing = Some(drawing);
+        self.drawing_issue = issue;
         self.output = None;
-        self.automatic = false;
         self.paused_start = false;
         self.attempts.clear();
-        Ok(())
-    }
-
-    /// Build a request without compiling a second solver on launch.
-    fn request(&self) -> Result<Job> {
-        ensure!(self.duration.valid(), "invalid_duration");
-        let mut spec = self.spec.clone();
-        self.measurements.write_to(&mut spec);
-        Job::from_spec(self.file.clone(), spec)
-    }
-
-    /// Explicit validation and Save As also check the compiled netlist.
-    pub fn job(&self) -> Result<Job> {
-        let job = self.request()?;
-        yacs::check(&job)?;
-        Ok(job)
-    }
-
-    pub fn save_as(&self, path: &Path) -> Result<()> {
-        ensure!(
-            path.extension()
-                .is_some_and(|ext| ext == input::SIMULATION_EXT),
-            "simulation_extension"
-        );
-        let job = self.job()?;
-        let dir = path.parent().context("missing_folder")?;
-        let mut spec = job.spec;
-        if dir.canonicalize()? != self.file.parent().context("missing_folder")? {
-            spec["circuit"] = json!(job.circuit_file);
-        }
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(tmp.as_file_mut(), &spec)?;
-        tmp.as_file_mut().sync_all()?;
-        tmp.persist(path)?;
         Ok(())
     }
 
     /// Keep a job snapshot for every run, even when the result files go elsewhere.
     pub fn launch(&mut self, results: &Path) -> Result<()> {
         ensure!(!self.busy(), "busy");
-        let mut simulation = yacs::Simulation::prepare_owned(self.request()?)?;
+        let mut simulation = yacs::Simulation::prepare_owned(self.project.request()?)?;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
@@ -238,54 +132,11 @@ impl Run {
         let root = root.canonicalize()?;
         let job = simulation.save_snapshot(&root.join("simulation.yacs_sim"))?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
-        self.measurements.visible = job.spec["visible"].clone();
+        self.project.measurements.visible = job.spec["visible"].clone();
         self.worker = Some(Worker::start(simulation, output, self.paused_start));
         self.attempts.clear();
         Ok(())
     }
-    /// Import a project or refresh the currently selected KiCad conversion.
-    pub fn import(&self, src: &Path, refresh: bool, lang: Language) -> Result<Option<PathBuf>> {
-        let dir = if refresh {
-            let circuit = self
-                .file
-                .parent()
-                .context("no_project")?
-                .join(text(&self.spec["circuit"]))
-                .canonicalize()?;
-            ensure!(circuit.ends_with("circuit.yacs_ckt"), "no_project");
-            let target = circuit.parent().context("no_project")?;
-            let preview = kicad::prepare_refresh(src, target)?;
-            let changes = preview.changes();
-            let prompt = lang
-                .t("confirm_replace")
-                .replace("{changes}", &changes.join(", "))
-                .replace("{folder}", &target.display().to_string());
-            if rfd::MessageDialog::new()
-                .set_title(lang.t("refresh_circuit").trim_end_matches('…'))
-                .set_description(prompt)
-                .set_buttons(rfd::MessageButtons::OkCancel)
-                .show()
-                != rfd::MessageDialogResult::Ok
-            {
-                return Ok(None);
-            }
-            preview.apply(Some(&self.spec))?;
-            return Ok(Some(self.file.clone()));
-        } else {
-            let Some(target) = rfd::FileDialog::new()
-                .set_title(lang.t("project_folder"))
-                .pick_folder()
-            else {
-                return Ok(None);
-            };
-            kicad::import_project(src, &target)?;
-            target
-        };
-        Ok(Some(dir.join("simulation.yacs_sim")))
-    }
-}
-
-impl Run {
     /// Display controls for the active worker and its acknowledged state.
     pub fn playback(&self, ui: &mut Ui, lang: Language) {
         if let Some(worker) = &self.worker {
@@ -332,7 +183,7 @@ impl App {
             self.data.refresh()
         } else if w.dir.join("metadata.json").is_file() {
             Data::open(&w.dir).map(|mut d| {
-                self.run.measurements.apply_to(&mut d);
+                self.run.project.measurements.apply_to(&mut d);
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);

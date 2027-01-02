@@ -168,7 +168,7 @@ impl App {
                 Layout::top_down(Align::Min),
                 |ui| {
                     if self.step.is_none()
-                        && (!self.run.spec.is_null() || !self.data.meta.is_null())
+                        && (!self.run.project.spec.is_null() || !self.data.meta.is_null())
                         && ui
                             .button(lang.t("workspace"))
                             .on_hover_text(lang.tip("workspace"))

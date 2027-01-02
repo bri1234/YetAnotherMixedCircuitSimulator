@@ -43,7 +43,7 @@ impl Dialog {
                     return false;
                 }
                 if app.data.meta.is_null() {
-                    app.run.measurements.restrict_visibility();
+                    app.run.project.measurements.restrict_visibility();
                 }
                 error.clear();
                 if app.message == "valid_job" {
@@ -92,7 +92,7 @@ impl App {
     }
 
     pub fn simulation_settings(&mut self) {
-        if !self.run.busy() && !self.run.spec.is_null() {
+        if !self.run.busy() && !self.run.project.spec.is_null() {
             match SimulationSettings::new(&self.run) {
                 Ok(draft) => {
                     self.dialog = Some(Dialog::Simulation {
@@ -163,7 +163,7 @@ impl App {
                             ui.checkbox(reverse, l.t("swap"));
                         }
                         Dialog::Simulation { draft, .. } => {
-                            draft.show(ui, l, &self.run.measurements.channels)
+                            draft.show(ui, l, &self.run.project.measurements.channels)
                         }
                         Dialog::Bus(draft) => draft.show(ui, l),
                     });

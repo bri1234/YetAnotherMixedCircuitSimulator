@@ -151,8 +151,8 @@ impl App {
                         },
                         l.t(status.key()),
                     );
-                    if !self.run.spec.is_null() {
-                        state.on_hover_text(crate::home::display_path(&self.run.file));
+                    if !self.run.project.spec.is_null() {
+                        state.on_hover_text(crate::home::display_path(&self.run.project.file));
                     }
                     if let Some(stop) = self.data.meta["stop_s"].as_f64() {
                         ui.monospace(format!("{} / {}", si(self.data.last(), "s"), si(stop, "s")));
@@ -331,9 +331,9 @@ impl App {
                 });
                 ui.label(l.t(advice(code)));
                 if advice(code) == "tip_solver"
-                    && !self.run.spec.is_null()
+                    && !self.run.project.spec.is_null()
                     && !self.run.busy()
-                    && let Ok(a) = Analysis::read(&self.run.spec)
+                    && let Ok(a) = Analysis::read(&self.run.project.spec)
                     && let Ok(step) = a.max_seconds()
                 {
                     let floor = a.solver.as_ref().map_or(1e-15, SolverSettings::step_floor);
@@ -343,8 +343,9 @@ impl App {
                             .on_hover_text(l.tip("halve"))
                             .clicked()
                     {
-                        self.run.automatic = false;
-                        self.run.spec["analysis"]["max_step"] = json!(format!("{:e} s", step / 2.));
+                        self.run.project.automatic = false;
+                        self.run.project.spec["analysis"]["max_step"] =
+                            json!(format!("{:e} s", step / 2.));
                         open_settings = true;
                         self.message = "step_changed".into();
                     }
