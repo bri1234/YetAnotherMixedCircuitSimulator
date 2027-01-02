@@ -3,7 +3,7 @@ use super::{Curve, Data, Lane};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -15,34 +15,55 @@ use yacs::input::{list, text};
 pub(super) struct Reader {
     analog: u64,
     digital: u64,
-    lanes: HashMap<String, usize>,
+    lanes: HashMap<String, (usize, usize)>,
+    last_event: Option<(f64, u64, usize)>,
+    analog_header: String,
 }
 
 /// Append only newline-terminated rows up to the published watermark.
 fn rows(
     path: PathBuf,
     offset: &mut u64,
-    last: f64,
+    header: &str,
+    last: Option<f64>,
+    live: bool,
     mut append: impl FnMut(f64, std::str::Split<'_, char>) -> Result<()>,
 ) -> Result<()> {
     let mut input = BufReader::new(File::open(path)?);
-    input.seek(SeekFrom::Start(*offset))?;
     let mut line = String::new();
+    if *offset == 0 {
+        let size = input.read_line(&mut line)?;
+        ensure!(
+            line.trim_end_matches(['\r', '\n']) == header,
+            "unknown_format"
+        );
+        *offset = size as u64;
+    } else {
+        ensure!(
+            input.get_ref().metadata()?.len() >= *offset,
+            "unknown_format"
+        );
+        input.seek(SeekFrom::Start(*offset))?;
+    }
+    let Some(last) = last else { return Ok(()) };
     loop {
         line.clear();
         let size = input.read_line(&mut line)?;
-        if !line.ends_with('\n') {
+        if size == 0 || (live && !line.ends_with('\n')) {
             break;
         }
-        if *offset != 0 {
-            let mut cells = line.trim_end().split(',');
-            let t = cells.next().context("missing_time")?.parse::<f64>()?;
-            if t > last {
-                break;
-            }
-            ensure!(t.is_finite() && t >= 0., "invalid_time");
-            append(t, cells)?;
+        let mut cells = line.trim_end_matches(['\r', '\n']).split(',');
+        let t = cells
+            .next()
+            .context("missing_time")?
+            .parse::<f64>()
+            .context("invalid_time")?;
+        ensure!(t.is_finite() && t >= 0., "invalid_time");
+        if t > last {
+            ensure!(live, "invalid_time");
+            break;
         }
+        append(t, cells)?;
         *offset += size as u64;
     }
     Ok(())
@@ -69,6 +90,18 @@ impl Data {
             "unknown_format"
         );
         if self.meta.is_null() {
+            ensure!(
+                m["analog"].is_array() && m["digital"].is_array(),
+                "unknown_format"
+            );
+            let mut names = HashSet::new();
+            self.reader.analog_header = "time_s".into();
+            for c in list(&m["analog"]) {
+                let name = text(&c["signal"]);
+                ensure!(!name.is_empty() && names.insert(name), "invalid_analog");
+                self.reader.analog_header.push(',');
+                self.reader.analog_header.push_str(name);
+            }
             self.analog = list(&m["analog"])
                 .map(|c| {
                     Ok(Curve {
@@ -88,8 +121,17 @@ impl Data {
                 })
                 .collect();
             for (index, lane) in self.digital.iter().enumerate() {
+                let width = m["digital"][index]["width"]
+                    .as_u64()
+                    .filter(|w| *w > 0)
+                    .context("invalid_digital")?;
                 ensure!(
-                    self.reader.lanes.insert(lane.name.clone(), index).is_none(),
+                    !lane.name.is_empty()
+                        && self
+                            .reader
+                            .lanes
+                            .insert(lane.name.clone(), (index, usize::try_from(width)?))
+                            .is_none(),
                     "invalid_digital"
                 );
             }
@@ -99,9 +141,13 @@ impl Data {
                 "unknown_format"
             );
         }
-        if let Some(last) = m["last_time_s"].as_f64() {
-            self.append_rows(last, list(&m["analog"]).count())?;
-        }
+        let last = m["last_time_s"].as_f64();
+        ensure!(
+            last.is_some_and(|t| t >= self.last())
+                || (m["last_time_s"].is_null() && self.meta["last_time_s"].is_null()),
+            "invalid_time"
+        );
+        self.append_rows(last, list(&m["analog"]).count(), m["status"] == "running")?;
         self.meta = m;
         if self.meta["status"] != "running" {
             self.stats = read(&self.dir, "statistics.json").unwrap_or_default();
@@ -111,7 +157,7 @@ impl Data {
     }
 
     /// Roll back only appended rows on a read error. Never clone the sample history.
-    fn append_rows(&mut self, last: f64, count: usize) -> Result<()> {
+    fn append_rows(&mut self, last: Option<f64>, count: usize, live: bool) -> Result<()> {
         let offsets = (self.reader.analog, self.reader.digital);
         let points = self
             .analog
@@ -125,7 +171,7 @@ impl Data {
             .take(self.reader.lanes.len())
             .map(|c| c.events.len())
             .collect::<Vec<_>>();
-        if let Err(error) = self.read_rows(last, count) {
+        if let Err(error) = self.read_rows(last, count, live) {
             (self.reader.analog, self.reader.digital) = offsets;
             for (c, len) in self.analog.iter_mut().zip(points) {
                 c.points.truncate(len);
@@ -141,17 +187,29 @@ impl Data {
     }
 
     /// Read raw rows only. Derived curves wait until both streams have succeeded.
-    fn read_rows(&mut self, last: f64, count: usize) -> Result<()> {
+    fn read_rows(&mut self, last: Option<f64>, count: usize, live: bool) -> Result<()> {
         let mut values = Vec::with_capacity(count);
+        let mut previous = self
+            .analog
+            .first()
+            .and_then(|c| c.points.last())
+            .map(|p| p[0]);
         rows(
             self.dir.join("analog.csv"),
             &mut self.reader.analog,
+            &self.reader.analog_header,
             last,
+            live,
             |t, cells| {
                 // Validate the entire row before touching a single trace.
+                ensure!(
+                    count > 0 && previous.is_none_or(|t0| t >= t0),
+                    "invalid_time"
+                );
+                previous = Some(t);
                 values.clear();
                 for cell in cells {
-                    let v = cell.parse::<f64>()?;
+                    let v = cell.parse::<f64>().context("invalid_sample")?;
                     ensure!(v.is_finite(), "invalid_sample");
                     values.push(v);
                 }
@@ -162,20 +220,37 @@ impl Data {
                 Ok(())
             },
         )?;
+        let mut event = self.reader.last_event;
         rows(
             self.dir.join("digital.csv"),
             &mut self.reader.digital,
+            "time_s,delta,signal,value",
             last,
+            live,
             |t, mut cells| {
-                let delta = cells.next().context("invalid_digital")?.parse()?;
+                let delta = cells
+                    .next()
+                    .context("invalid_digital")?
+                    .parse()
+                    .context("invalid_digital")?;
                 let name = cells.next().context("invalid_digital")?;
                 let word = cells.next().context("invalid_digital")?;
                 ensure!(cells.next().is_none(), "invalid_digital");
-                let &index = self.reader.lanes.get(name).context("unknown_signal")?;
+                let &(index, width) = self.reader.lanes.get(name).context("unknown_signal")?;
+                ensure!(
+                    word.len() == width
+                        && word.bytes().all(|b| matches!(b, b'0' | b'1' | b'X' | b'Z')),
+                    "invalid_digital"
+                );
+                let key = (t, delta, index);
+                ensure!(event.is_none_or(|prev| prev < key), "invalid_digital");
+                event = Some(key);
                 self.digital[index].events.push((t, delta, word.into()));
                 Ok(())
             },
-        )
+        )?;
+        self.reader.last_event = event;
+        Ok(())
     }
 }
 
@@ -194,7 +269,7 @@ mod tests {
                 dir.path().join("metadata.json"),
                 json!({
                     "schema_version":1,"stop_s":2.,"last_time_s":last,"status":"running",
-                    "analog":[],"digital":[{"signal":"b"},{"signal":"a"}]
+                    "analog":[],"digital":[{"signal":"b","width":1},{"signal":"a","width":1}]
                 })
                 .to_string(),
             )
@@ -236,5 +311,41 @@ mod tests {
         .unwrap();
         data.refresh().unwrap();
         assert_eq!(data.digital[1].events.len(), 3);
+    }
+
+    /// Never label an analog sample using the wrong metadata or interpolate out of order.
+    #[test]
+    fn verify_csv_columns_and_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        fs::write(
+            file("metadata.json"),
+            json!({"schema_version":1,"stop_s":2.,"last_time_s":2.,"status":"completed",
+            "analog":[{"signal":"V(a)","unit":"V"},{"signal":"I(R.p)","unit":"A"}],
+            "digital":[{"signal":"x","width":2},{"signal":"y","width":1}]})
+            .to_string(),
+        )
+        .unwrap();
+        let analog = "time_s,V(a),I(R.p)\r\n0,1,2\n0,2,3\n";
+        let digital = "time_s,delta,signal,value\n0,0,x,XZ\n0,0,y,1\n";
+        let open = |a: &str, d: &str| {
+            fs::write(file("analog.csv"), a).unwrap();
+            fs::write(file("digital.csv"), d).unwrap();
+            Data::open(dir.path())
+        };
+        assert!(open(analog, digital).is_ok());
+        assert!(open("time_s,I(R.p),V(a)\n0,2,1\n", digital).is_err());
+        assert!(open(&format!("{analog}2,1,2\n1,2,4\n"), digital).is_err());
+        assert!(open(analog, "time_s,signal,delta,value\n").is_err());
+        for row in [
+            "1,0,x,1",
+            "1,0,x,12",
+            "0,0,x,00",
+            "0,0,y,0",
+            "1,2,x,00\n1,1,y,1",
+            "2,0,x,00\n1,0,y,0",
+        ] {
+            assert!(open(analog, &format!("{digital}{row}\n")).is_err(), "{row}");
+        }
     }
 }
