@@ -175,3 +175,139 @@ impl Viewer {
         }
     }
 }
+
+impl Viewer {
+    /// Update playback and return the layout used for canvas tooltips.
+    pub(super) fn controls(
+        &mut self,
+        ui: &mut Ui,
+        l: Language,
+        measurements: &mut Measurements,
+        data: &mut Data,
+        view: &mut View,
+    ) -> bool {
+        let ready = !data.meta.is_null();
+        let channels = &measurements.channels;
+        if !ready {
+            self.playing = false;
+        }
+        let t = &mut view.cursor[view.active];
+        if self.playing {
+            *t = (*t + data.last() * ui.input(|i| i.stable_dt.min(0.1)) as f64 / 10.)
+                .min(data.last());
+            self.playing = *t < data.last();
+            ui.ctx().request_repaint();
+        }
+
+        let full_width = if ready { 840. } else { 680. };
+        let compact = ui.available_width() < full_width || ui.available_height() < 300.;
+        let fit_inline = ui.available_width() >= 370.;
+        let logic = if ready {
+            !data.digital.is_empty()
+        } else {
+            channels.has_logic()
+        };
+        if !logic && self.mode == Mode::Logic {
+            self.select_tool();
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            ui.spacing_mut().button_padding.x = 4.;
+            self.tools(ui, l, logic);
+            ui.separator();
+            if compact {
+                ui.menu_button(l.t("sheet"), |ui| {
+                    self.navigation(ui, l);
+                    if !fit_inline {
+                        self.fit_button(ui, l);
+                    }
+                    if ready {
+                        ui.separator();
+                        self.playback(ui, data, view, l);
+                    }
+                })
+                .response
+                .on_hover_text(l.tip("sheet"));
+            } else {
+                self.navigation(ui, l);
+            }
+            if fit_inline {
+                self.fit_button(ui, l);
+            }
+            Self::difference_menu(ui, l, measurements, data, view);
+        });
+        self.hints(ui, l, data, view, compact);
+        compact
+    }
+
+    /// Allow removal of an existing differential probe without selecting its nodes again.
+    fn difference_menu(
+        ui: &mut Ui,
+        l: Language,
+        measurements: &mut Measurements,
+        data: &mut Data,
+        view: &View,
+    ) {
+        let channels = &measurements.channels;
+        let out = &measurements.visible;
+        if !measurements.differences.is_empty() {
+            ui.menu_button(format!("ΔV ({})", measurements.differences.len()), |ui| {
+                measurements.differences.retain(|[a, b]| {
+                    let curve = format!("{a} − {b}");
+                    let label = Signals {
+                        view,
+                        out,
+                        channels,
+                        data,
+                    }
+                    .label(&curve)
+                    .0;
+                    let keep = !ui
+                        .small_button(format!("{label}  ×"))
+                        .on_hover_text(l.t("remove_difference"))
+                        .clicked();
+                    if !keep {
+                        data.set_visible(&curve, false);
+                    }
+                    keep
+                });
+            })
+            .response
+            .on_hover_text(l.tip("differences"));
+        }
+    }
+
+    /// Show guidance for the active tool and the current half of a voltage pair.
+    fn hints(&mut self, ui: &mut Ui, l: Language, data: &Data, view: &mut View, compact: bool) {
+        let ready = !data.meta.is_null();
+        if !compact || self.mode == Mode::Difference {
+            ui.horizontal_wrapped(|ui| {
+                if !compact && ready {
+                    self.playback(ui, data, view, l);
+                }
+                let key = match self.mode {
+                    Mode::Select => "select_hint",
+                    Mode::Difference => {
+                        if self.first.is_some() {
+                            "probe_second"
+                        } else {
+                            "probe_first"
+                        }
+                    }
+                    Mode::Logic => "probe_logic",
+                    Mode::Auto if ready => "probe_again",
+                    Mode::Auto => "probe_hint",
+                };
+                let hint = if let Some(first) = &self.first {
+                    format!("+ {first}  ·  {}", l.t(key))
+                } else if self.hover.is_empty() || self.mode == Mode::Difference {
+                    l.t(key).to_owned()
+                } else {
+                    self.hover.clone()
+                };
+                ui.add(Label::new(RichText::new(&hint).small()).truncate())
+                    .on_hover_text(hint);
+            });
+        }
+    }
+}

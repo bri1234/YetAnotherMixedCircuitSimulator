@@ -162,7 +162,7 @@ impl Measurements {
     }
 
     /// Handle a schematic click before, during or after simulation.
-    pub fn toggle(&mut self, name: &str, data: &mut Data) {
+    pub fn toggle(&mut self, name: &str, data: &mut Data) -> bool {
         let enable = self.visible.index(name).is_none();
         self.visible.set(name, enable);
         if enable && name.starts_with("U(") && !data.meta.is_null() {
@@ -170,6 +170,7 @@ impl Measurements {
         }
         data.set_visible(name, enable);
         self.derive(data);
+        enable
     }
 
     /// A closed bus stays defined, and closing a difference preserves both inputs.

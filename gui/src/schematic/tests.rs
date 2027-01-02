@@ -78,7 +78,7 @@ fn divider_probes_and_results() {
     viewer.click(Hit::Signal("I(R1.p)".into()), &mut m, &mut data);
     viewer.mode = Mode::Difference;
     for name in ["V(in)", "V(out)"] {
-        viewer.click(Hit::Signal(name.into()), &mut m, &mut data)
+        viewer.click(Hit::Signal(name.into()), &mut m, &mut data);
     }
     assert_eq!(
         m.visible.to_value()["analog"],
