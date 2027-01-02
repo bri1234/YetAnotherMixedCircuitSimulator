@@ -6,7 +6,7 @@ use crate::{
     home,
     i18n::Language,
     list, panes, text,
-    view::HideTrace,
+    view::TraceAction,
 };
 use eframe::egui::*;
 
@@ -106,6 +106,7 @@ impl App {
         ui.label(l.t("layout_help"));
         ui.label(l.t("inspect_hint"));
         ui.label(l.t("cursor_help"));
+        ui.label(l.t("arrange_help"));
         ui.label(l.t("model_hint"));
         ui.label(l.t("import_hint"));
         ui.label(l.t("spice_hint"));
@@ -403,13 +404,25 @@ impl App {
                             ui.small(l.t("compare_active"));
                         });
                     }
-                    if let Some(hidden) =
-                        self.view
-                            .show(&mut scope, &self.data, self.comparison.as_ref(), l)
-                    {
-                        match hidden {
-                            HideTrace::All => self.reset_channels(Selection::Clear),
-                            HideTrace::Current(name) => {
+                    if let Some(action) = self.view.show(
+                        &mut scope,
+                        &self.data,
+                        self.comparison.as_ref(),
+                        &self.run.plots,
+                        l,
+                    ) {
+                        match action {
+                            TraceAction::Move(name, destination) => {
+                                self.run.plots.move_trace(
+                                    &self.data,
+                                    &name,
+                                    destination,
+                                    &mut self.run.spec,
+                                );
+                                self.view.reveal = Some(name);
+                            }
+                            TraceAction::HideAll => self.reset_channels(Selection::Clear),
+                            TraceAction::HideCurrent(name) => {
                                 if let Some(bus) =
                                     self.run.channels.buses.iter_mut().find(|b| b.name == name)
                                 {
@@ -418,7 +431,7 @@ impl App {
                                 self.data.set_visible(&name, false);
                                 self.run.visible = self.data.selection();
                             }
-                            HideTrace::Previous(name) => {
+                            TraceAction::HidePrevious(name) => {
                                 if let Some(old) = &mut self.comparison {
                                     old.set_visible(&name, false);
                                 }

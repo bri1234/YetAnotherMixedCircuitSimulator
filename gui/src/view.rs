@@ -1,8 +1,10 @@
 //! Synchronized analog and digital waveform display.
+mod plots;
 use crate::channels::{Row, grouped};
 use crate::data::{Data, Lane, display, reduce};
 use crate::i18n::Language;
 use eframe::egui::{self, Color32 as Color, *};
+pub use plots::{Destination, Plots};
 
 const BLUE: Color = Color::from_rgb(99, 200, 248);
 const GOLD: Color = Color::from_rgb(255, 191, 99);
@@ -43,7 +45,7 @@ impl TraceLayout {
     fn new(row: Rect) -> Self {
         let stacked = row.width() < STACK_HEADER_BELOW;
         let mut plot = row;
-        plot.min.y += if stacked { 44. } else { 26. };
+        plot.min.y += header_height(row.width());
         let readings = Rect::from_min_max(
             pos2(
                 if stacked {
@@ -154,7 +156,9 @@ pub fn signal_color(index: usize) -> Color {
         Color::from_rgb(255, 132, 147),
         Color::from_rgb(184, 226, 101),
     ];
-    palette[index % palette.len()]
+    palette.get(index).copied().unwrap_or_else(|| {
+        ecolor::Hsva::new((index as f32 * 0.618_034).fract(), 0.55, 1., 1.).into()
+    })
 }
 /// Format SI values in human-readable engineering units.
 pub fn si(v: f64, unit: &str) -> String {
@@ -170,10 +174,11 @@ fn format_si(v: f64, unit: &str, precision: usize) -> String {
     format!("{:.precision$} {prefix}{unit}", v / 10f64.powi(e * 3))
 }
 /// Apply the click after rendering, once all rows have released their samples.
-pub enum HideTrace {
-    All,
-    Current(String),
-    Previous(String),
+pub enum TraceAction {
+    HideAll,
+    HideCurrent(String),
+    HidePrevious(String),
+    Move(String, Destination),
 }
 
 /// Keep ownership until release, even if Shift is released or Esc cancels the drag.
@@ -482,15 +487,16 @@ impl View {
         ui: &mut Ui,
         d: &Data,
         comparison: Option<&Data>,
+        plots: &Plots,
         lang: Language,
-    ) -> Option<HideTrace> {
+    ) -> Option<TraceAction> {
         let stop = d.meta["stop_s"].as_f64().unwrap_or(1.);
         self.duration = comparison.map_or(stop, |old| stop.max(old.last()));
         self.span = self.span.min(self.duration);
         self.pan_to(self.start);
         let width = ui.available_width();
         let small = width < 850.;
-        let mut hidden = None;
+        let mut action = None;
         ui.horizontal_wrapped(|ui| {
             // Wrap whole readings as the pane narrows, keeping each number with its unit.
             ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
@@ -515,7 +521,7 @@ impl View {
                 .on_hover_text(lang.tip("clear_channels"))
                 .clicked()
             {
-                hidden = Some(HideTrace::All);
+                action = Some(TraceAction::HideAll);
             }
             ui.separator();
             for i in 0..2 {
@@ -545,19 +551,8 @@ impl View {
                 .on_hover_text(lang.t("y_guides_hint"));
         });
         let w = ui.available_width().max(20.);
-        // Compare matching signals on separate rows with a shared time axis.
-        let mut analog = Vec::new();
+        let analog = plots.rows(d, comparison);
         let mut digital = Vec::new();
-        for (i, c) in d.analog.iter().enumerate().filter(|(_, c)| c.visible) {
-            analog.push((i, c, false));
-            if let Some(old) = comparison.and_then(|data| {
-                data.analog
-                    .iter()
-                    .find(|p| p.visible && p.name == c.name && p.unit == c.unit)
-            }) {
-                analog.push((i, old, true));
-            }
-        }
         for (i, c) in d.digital.iter().enumerate().filter(|(_, c)| c.visible) {
             digital.push((i, c, false, d.last()));
             if let Some(data) = comparison
@@ -578,18 +573,29 @@ impl View {
 
         // Decide before drawing the axis so the zoom anchor and the grid use
         // the same width as the traces from the very first frame.
-        let min_height = |width| if width < STACK_HEADER_BELOW { 82. } else { 64. };
+        let extra_headers = analog.iter().map(|g| g.traces.len() - 1).sum::<usize>();
         let gap = ui.spacing().item_spacing.y;
-        let available = (ui.available_height() + gap) / count as f32 - gap;
-        let overflow = available < min_height(w);
+        let total = ui.available_height() + gap;
+        let space =
+            |width| (total - extra_headers as f32 * header_height(width)) / count as f32 - gap;
+        let overflow = space(w) < header_height(w) + 38.;
         style_trace_scrollbar(ui);
         let w = if overflow {
             w - ui.spacing().scroll.allocated_width()
         } else {
             w
         };
-        let height = available.max(min_height(w));
-        let plot_area = plot_area.with_max_x(plot_area.left() + w);
+        let height = space(w).max(header_height(w) + 38.);
+        // All rows retain the same time origin, including digital and single-unit rows.
+        let gutter = if analog.iter().any(plots::Plot::mixed) {
+            (w * 0.22).min(78.)
+        } else {
+            0.
+        };
+        let plot_area = plot_area
+            .with_max_x(plot_area.left() + w)
+            .shrink2(vec2(gutter, 0.));
+        let w = plot_area.width();
         self.begin_range(ui, plot_area);
         if !self.selecting_range() {
             self.wheel_zoom(ui, plot_area);
@@ -597,7 +603,7 @@ impl View {
         let ticks = (w / 130.).floor().max(2.) as usize;
         for i in 0..=ticks {
             let f = i as f64 / ticks as f64;
-            let pos = pos2(axis.left() + w * f as f32, axis.center().y);
+            let pos = pos2(plot_area.left() + w * f as f32, axis.center().y);
             ui.painter().text(
                 pos,
                 if i == 0 {
@@ -621,67 +627,45 @@ impl View {
             })
             .drag_to_scroll(false)
             .show(ui, |ui| {
-                let mut row = |view: &mut View, ui: &mut Ui, name: &str, old: bool| {
-                    let title = if old {
-                        format!("{} · {name}", lang.t("previous_run"))
-                    } else {
-                        name.to_owned()
-                    };
-                    let (layout, p, close) = view.row(ui, height, ticks, &title, lang);
-                    if !view.selecting_range() && close.clicked() {
-                        hidden = Some(if old {
-                            HideTrace::Previous(name.to_owned())
-                        } else {
-                            HideTrace::Current(name.to_owned())
-                        });
+                let mut rects = Vec::with_capacity(analog.len());
+                for group in &analog {
+                    let frame = self.row(ui, height, ticks, group.traces.len(), gutter);
+                    rects.push(frame.outer);
+                    if !group.previous
+                        && group
+                            .traces
+                            .iter()
+                            .any(|(_, c)| self.reveal.as_deref() == Some(&c.name))
+                    {
+                        ui.scroll_to_rect(frame.outer, None);
+                        self.reveal = None;
                     }
-                    (layout, p, close.rect)
-                };
-                for (i, c, old) in analog {
-                    let (layout, p, close) = row(self, ui, &c.name, old);
-                    let r = layout.plot;
-                    let values = self.cursor.map(|t| c.at(t));
-                    let precision = if layout.readings.width() < 305. { 2 } else { 4 };
-                    layout.paint_readings(ui, &p, analog_readings(values, &c.unit, precision));
-                    let samples =
-                        reduce(&c.points, self.start, self.span, r.width().max(1.) as usize);
-                    let lo = samples.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
-                    let hi = samples
-                        .iter()
-                        .map(|p| p[1])
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    if samples.is_empty() {
-                        continue;
+                    if let Some(clicked) = group.paint(ui, self, &frame, &analog, lang) {
+                        action = Some(clicked);
                     }
-                    let color = signal_color(i);
-                    layout.paint_range(
-                        &p,
-                        close,
-                        format!("{}  …  {}", si(lo, &c.unit), si(hi, &c.unit)),
-                        color,
-                    );
-                    let y = |v: f64| {
-                        let u = if hi > lo {
-                            ((v - lo) / (hi - lo)) as f32
-                        } else {
-                            0.5
-                        };
-                        r.bottom() - 8. - u * (r.height() - 16.)
-                    };
-                    let data: Vec<_> = samples
-                        .iter()
-                        .map(|&[t, v]| pos2(self.x(r, t), y(v)))
-                        .collect();
-                    if data.len() == 1 {
-                        p.circle_filled(data[0], 3., color);
-                    } else {
-                        p.add(Shape::line(data, Stroke::new(1.7_f32, color)));
-                    }
-                    self.markers(&p, r, values.map(|v| v.map(y)));
+                }
+                if !self.selecting_range()
+                    && let Some(drop) = plots::drop_target(ui, &analog, &rects, lang)
+                {
+                    action = Some(drop);
                 }
                 for (lane, c, old, last) in digital {
-                    let (layout, p, close) = row(self, ui, &c.name, old);
-                    let r = layout.plot;
+                    let frame = self.row(ui, height, ticks, 1, gutter);
+                    if !old && self.reveal.as_deref() == Some(&c.name) {
+                        ui.scroll_to_rect(frame.outer, None);
+                        self.reveal = None;
+                    }
+                    let (layout, _, close) = frame.header(ui, 0, &c.name, old, None, lang);
+                    if !self.selecting_range() && close.clicked() {
+                        action = Some(if old {
+                            TraceAction::HidePrevious(c.name.clone())
+                        } else {
+                            TraceAction::HideCurrent(c.name.clone())
+                        });
+                    }
+                    let close = close.rect;
+                    let p = frame.painter;
+                    let r = frame.plot;
                     let (top, bot) = (r.top() + 8., r.bottom() - 8.);
                     let radix = c.radix(self.base);
                     if let Some((_, _, word)) = c.events.first()
@@ -711,6 +695,7 @@ impl View {
                         .events
                         .partition_point(|e| e.0 < self.start)
                         .saturating_sub(1);
+                    let p = p.with_clip_rect(r);
                     let mut previous = None;
                     for (i, (t, _, word)) in c.events.iter().enumerate().skip(first) {
                         if *t > self.start + self.span {
@@ -757,7 +742,7 @@ impl View {
                 }
             });
         self.draw_range(ui, plot_area);
-        hidden
+        action
     }
 
     /// Headers still report both readings when a cursor lies outside the zoomed window.
@@ -795,26 +780,23 @@ impl View {
     fn row(
         &mut self,
         ui: &mut Ui,
-        h: f32,
+        height: f32,
         ticks: usize,
-        name: &str,
-        lang: Language,
-    ) -> (TraceLayout, Painter, Response) {
-        let (r, response) = ui.allocate_exact_size(
-            vec2(ui.available_width().max(1.), h),
-            Sense::click_and_drag(),
-        );
-        if self.reveal.as_deref() == Some(name) {
-            ui.scroll_to_rect(r, None);
-            self.reveal = None;
-        }
-        let p = ui.painter_at(r);
-        p.rect_filled(r, 5., PLOT_BG);
-        let layout = TraceLayout::new(r);
-        let plot = layout.plot;
+        headers: usize,
+        gutter: f32,
+    ) -> PlotFrame {
+        let w = ui.available_width().max(1.);
+        let h = height + (headers - 1) as f32 * header_height(w);
+        let (outer, allocated) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        let plot = outer
+            .with_min_y(outer.top() + headers as f32 * header_height(w))
+            .shrink2(vec2(gutter, 0.));
+        let response = ui.interact(plot, allocated.id.with("graph"), Sense::click_and_drag());
+        let p = ui.painter_at(outer);
+        p.rect_filled(outer, 5., PLOT_BG);
         p.hline(plot.x_range(), plot.top(), Stroke::new(1_f32, GRID));
         if !self.selecting_range() && response.dragged_by(PointerButton::Secondary) {
-            self.pan_to(self.start - self.span * (response.drag_delta().x / r.width()) as f64);
+            self.pan_to(self.start - self.span * (response.drag_delta().x / plot.width()) as f64);
         }
         if !self.selecting_range()
             && (response.clicked() || response.dragged_by(PointerButton::Primary))
@@ -835,7 +817,7 @@ impl View {
                     response
                         .clicked()
                         .then_some((pos, self.active, self.cursor[self.active]));
-                let f = ((pos.x - r.left()) / r.width()).clamp(0., 1.);
+                let f = ((pos.x - plot.left()) / plot.width()).clamp(0., 1.);
                 self.cursor[self.active] = self.start + self.span * f64::from(f);
             }
             // Synchronize earlier rows and the common time readout after a click.
@@ -843,26 +825,65 @@ impl View {
         }
         for i in 1..ticks {
             p.vline(
-                r.left() + r.width() * i as f32 / ticks as f32,
+                plot.left() + plot.width() * i as f32 / ticks as f32,
                 plot.y_range(),
                 Stroke::new(1_f32, GRID),
             );
         }
         for i in 1..4 {
             p.hline(
-                r.x_range(),
+                plot.x_range(),
                 plot.top() + plot.height() * i as f32 / 4.,
                 Stroke::new(0.6_f32, GRID),
             );
         }
         for (t, col) in self.cursor.into_iter().zip(CURSORS) {
-            p.vline(self.x(r, t), plot.y_range(), Stroke::new(1.2_f32, col));
+            if (self.start..=self.start + self.span).contains(&t) {
+                p.vline(self.x(plot, t), plot.y_range(), Stroke::new(1.2_f32, col));
+            }
         }
-        let mut title = text::LayoutJob::simple_singleline(
-            name.to_owned(),
-            FontId::monospace(13.),
-            Color::WHITE,
-        );
+        PlotFrame {
+            outer,
+            plot,
+            painter: p,
+        }
+    }
+}
+
+fn header_height(width: f32) -> f32 {
+    if width < STACK_HEADER_BELOW { 44. } else { 26. }
+}
+
+struct PlotFrame {
+    outer: Rect,
+    plot: Rect,
+    painter: Painter,
+}
+
+impl PlotFrame {
+    fn header(
+        &self,
+        ui: &mut Ui,
+        index: usize,
+        name: &str,
+        old: bool,
+        swatch: Option<Color>,
+        lang: Language,
+    ) -> (TraceLayout, Response, Response) {
+        let p = &self.painter;
+        let r = self
+            .outer
+            .with_min_y(self.outer.top() + index as f32 * header_height(self.outer.width()));
+        let mut layout = TraceLayout::new(r);
+        layout.plot = self.plot;
+        let color = swatch.unwrap_or(Color::WHITE);
+        let label = if old {
+            format!("{} · {name}", lang.t("previous_run"))
+        } else {
+            name.to_owned()
+        };
+        let id = ui.id().with(("trace", name, old));
+        let mut title = text::LayoutJob::simple_singleline(label, FontId::monospace(13.), color);
         title.wrap =
             text::TextWrapping::truncate_at_width((layout.title_right - r.left() - 34.).max(1.));
         let title = p.layout_job(title);
@@ -870,10 +891,20 @@ impl View {
             r.left_top() + vec2(12. + title.size().x, 2.),
             Vec2::splat(22.),
         );
-        p.galley(r.left_top() + vec2(8., 5.), title, Color::WHITE);
+        let handle = Rect::from_min_max(
+            r.left_top() + vec2(4., 1.),
+            pos2(button.left(), button.bottom()),
+        );
+        let sense = if swatch.is_some() && !old {
+            Sense::click_and_drag()
+        } else {
+            Sense::hover()
+        };
+        let response = ui.interact(handle, id, sense);
+        p.galley(r.left_top() + vec2(8., 5.), title, color);
         let hint = format!("{} · {name}", lang.t("hide_trace"));
         let close = ui
-            .interact(button, ui.id().with(("hide_trace", name)), Sense::click())
+            .interact(button, id.with("hide"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(&hint);
         close.widget_info(|| {
@@ -900,7 +931,7 @@ impl View {
                 Color::from_rgb(201, 218, 234)
             },
         );
-        (layout, p, close)
+        (layout, response, close)
     }
 }
 
@@ -997,7 +1028,7 @@ mod tests {
             },
             |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
-                    view.show(ui, d, None, Language::English);
+                    view.show(ui, d, None, &Plots::default(), Language::English);
                 });
             },
         )
@@ -1195,7 +1226,7 @@ mod tests {
                 },
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        view.show(ui, &d, None, Language::German);
+                        view.show(ui, &d, None, &Plots::default(), Language::German);
                     });
                 },
             );

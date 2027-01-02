@@ -24,6 +24,13 @@
       "required": ["kind","initial","method","stop","max_step"],
       "additionalProperties": false
     },
+    "plot_groups": {
+      "type": "array",
+      "items": {
+        "type": "array", "minItems": 1, "uniqueItems": true,
+        "items": {"type":"string","minLength":1}
+      }
+    },
     "display_buses": {
       "type": "array",
       "items": {

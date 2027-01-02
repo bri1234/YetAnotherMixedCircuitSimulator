@@ -789,6 +789,156 @@ mod tests {
     }
 
     #[test]
+    fn drag_overlay_split_and_save_analog_plots() {
+        use eframe::egui::{
+            Color32, Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, vec2,
+        };
+        let ctx = Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::ResultDir(
+            "../examples/divider/results".into(),
+        ))
+        .unwrap();
+        app.desktop.panes.layout = crate::panes::Layout::Plots;
+        app.hide_left = true;
+        let cursors = app.view.cursor;
+        let selection = app.data.selection();
+        let frame = |app: &mut crate::App, events| {
+            ctx.run(
+                RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100., 680.))),
+                    ..Default::default()
+                },
+                |ctx| app.show(ctx),
+            )
+        };
+        let rows = |out: &eframe::egui::FullOutput| {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.fill == Color32::from_rgb(15, 24, 35) => Some(r.rect),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let label = |out: &eframe::egui::FullOutput, key: &str| {
+            out.shapes
+                .iter()
+                .rev()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == key => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {key}"))
+        };
+        let mouse = |pos, button, pressed| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        let primary = PointerButton::Primary;
+        let drag = |app: &mut crate::App, from, to, hint: &str| {
+            frame(app, mouse(from, primary, true));
+            let preview = frame(app, vec![Event::PointerMoved(to)]);
+            assert!(
+                preview
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text().contains(hint))),
+                "missing preview {hint}"
+            );
+            frame(app, mouse(to, primary, false));
+            frame(app, vec![])
+        };
+        frame(&mut app, vec![]);
+        let initial = frame(&mut app, vec![]);
+        assert_eq!(rows(&initial).len(), 2);
+        let merged = drag(
+            &mut app,
+            label(&initial, "V(out)"),
+            rows(&initial)[1].center(),
+            "Hier zusammen anzeigen",
+        );
+        assert_eq!(rows(&merged).len(), 1);
+        assert_eq!(
+            app.run.spec["plot_groups"],
+            serde_json::json!([["I(R1.p)", "V(out)"]])
+        );
+        assert_eq!(app.view.cursor, cursors);
+        assert_eq!(app.data.selection(), selection);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("overlay.yacs_sim");
+        app.run.save_as(&path).unwrap();
+        app.run.load(&path).unwrap();
+        assert_eq!(rows(&frame(&mut app, vec![])).len(), 1);
+        let split = drag(
+            &mut app,
+            label(&merged, "V(out)"),
+            rows(&merged)[0].center_top() + vec2(0., 2.),
+            "Hier eigenes Diagramm",
+        );
+        assert_eq!(rows(&split).len(), 2);
+        assert_eq!(
+            app.run.spec["plot_groups"],
+            serde_json::json!([["V(out)"], ["I(R1.p)"]])
+        );
+        let merged = drag(
+            &mut app,
+            label(&split, "I(R1.p)"),
+            rows(&split)[0].center(),
+            "Hier zusammen anzeigen",
+        );
+        let open_menu = |app: &mut crate::App, at| {
+            frame(app, mouse(at, PointerButton::Secondary, true));
+            frame(app, mouse(at, PointerButton::Secondary, false));
+            frame(app, vec![])
+        };
+        let menu = open_menu(&mut app, label(&merged, "V(out)"));
+        let at = label(&menu, "In eigenes Diagramm verschieben");
+        for down in [true, false] {
+            frame(&mut app, mouse(at, primary, down));
+        }
+        let split = frame(&mut app, vec![]);
+        assert_eq!(rows(&split).len(), 2);
+        let menu = open_menu(&mut app, label(&split, "V(out)"));
+        let at = label(&menu, "In anderes Diagramm verschieben");
+        frame(&mut app, vec![Event::PointerMoved(at)]);
+        frame(&mut app, vec![]);
+        let submenu = frame(&mut app, vec![]);
+        let target = label(&submenu, "I(R1.p)");
+        assert_ne!(target, label(&split, "I(R1.p)"));
+        for down in [true, false] {
+            frame(&mut app, mouse(target, primary, down));
+        }
+        let merged = frame(&mut app, vec![]);
+        assert_eq!(rows(&merged).len(), 1);
+        assert!(label(&merged, "2.50 V").x < rows(&merged)[0].center().x);
+        assert!(label(&merged, "2.50 mA").x > rows(&merged)[0].center().x);
+        let close = label(&merged, "×");
+        for down in [true, false] {
+            frame(&mut app, mouse(close, primary, down));
+        }
+        assert!(!app.data.analog[0].visible && app.data.analog[1].visible);
+        app.perform(crate::Action::Recommend).unwrap();
+        assert_eq!(rows(&frame(&mut app, vec![])).len(), 1);
+        assert_eq!(app.view.cursor, cursors);
+        assert_eq!(app.data.selection(), selection);
+    }
+
+    #[test]
     fn edit_a_bus_on_existing_results_without_rerunning() {
         use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
         let ctx = Context::default();

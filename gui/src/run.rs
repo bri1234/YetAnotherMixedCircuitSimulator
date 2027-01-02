@@ -98,6 +98,7 @@ pub struct Run {
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
+    pub plots: crate::view::Plots,
     pub duration: DurationInput,
     /// Only the presentation changes when the user clicks a probe.
     pub visible: Value,
@@ -162,6 +163,7 @@ impl Run {
         self.file = file;
         self.channels = channels;
         self.visible = channels::initial(&spec);
+        self.plots = crate::view::Plots::load(&spec);
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;

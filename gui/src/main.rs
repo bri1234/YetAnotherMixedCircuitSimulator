@@ -294,6 +294,7 @@ impl App {
                             }
                         }
                         self.run.visible = visible;
+                        self.run.plots = view::Plots::load(&pending);
                         self.run.channels.buses = bus::load(&pending);
                         self.run.channels.update_recording(&pending);
                         self.run.spec = pending;
