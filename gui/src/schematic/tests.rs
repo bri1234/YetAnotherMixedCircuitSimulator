@@ -2,6 +2,7 @@
 use super::*;
 use serde_json::json;
 use std::{fs, path::Path, sync::atomic::AtomicBool};
+use yacs::input::list;
 use yacs::kicad;
 
 /// Create a temporary project from a checked-in reference export without a KiCad process.
@@ -41,6 +42,7 @@ fn divider_probes_and_results() {
     let ctx = Context::default();
     let out = &mut job.spec["output"];
     out["analog"] = json!([]);
+    let out = &SignalList::read(out);
     let sheet = &viewer.drawing.sheets[0];
     assert_eq!(sheet.wires.len(), 5);
     assert!(sheet.wires.iter().all(|w| w.net.is_some()));
@@ -78,9 +80,12 @@ fn divider_probes_and_results() {
     for name in ["V(in)", "V(out)"] {
         viewer.click(Hit::Signal(name.into()), &mut m, &mut data)
     }
-    assert_eq!(m.visible["analog"], json!(["I(R1.p)", "V(in)", "V(out)"]));
+    assert_eq!(
+        m.visible.to_value()["analog"],
+        json!(["I(R1.p)", "V(in)", "V(out)"])
+    );
     job.spec["recording"] = json!("selected");
-    job.spec["output"]["analog"] = m.visible["analog"].clone();
+    job.spec["output"]["analog"] = m.visible.to_value()["analog"].clone();
     m.write_to(&mut job.spec);
     let mut invalid = job.spec.clone();
     invalid["voltage_differences"] = json!([["V(in)", "V(missing)"]]);
@@ -91,7 +96,7 @@ fn divider_probes_and_results() {
     let dir = temp.path().join("results");
     yacs::run(&job, &dir, &AtomicBool::new(false)).unwrap();
     data = Data::open(&dir).unwrap();
-    let out = &job.spec["output"];
+    let out = &SignalList::read(&job.spec["output"]);
     m.derive(&mut data);
     m.derive(&mut data);
     assert_eq!(data.analog.len(), 4);
@@ -143,7 +148,7 @@ fn sheets_logic_and_changes() {
     }
     let mut data = Data::default();
     let mut m = Measurements::new(channels, &job.spec);
-    m.visible = job.spec["output"].clone();
+    m.visible = SignalList::read(&job.spec["output"]);
     viewer.click(Hit::Sheet(1), &mut m, &mut data);
     viewer.mode = Mode::Logic;
     let ctx = Context::default();
@@ -173,7 +178,7 @@ fn sheets_logic_and_changes() {
         );
     });
     viewer.click(Hit::Signal("U1A.Y".into()), &mut m, &mut data);
-    assert_eq!(m.visible["digital"], json!(["U1A.Y"]));
+    assert_eq!(m.visible.to_value()["digital"], json!(["U1A.Y"]));
     let _ = ctx.run(Default::default(), |ctx| {
         CentralPanel::default().show(ctx, |ui| {
             viewer.show(ui, Language::German, &mut m, &mut data, &mut view);
@@ -201,7 +206,7 @@ fn ambiguous_crossing() {
     let data = Data::default();
     let signals = Signals {
         channels: &channels,
-        out: &job.spec["output"],
+        out: &SignalList::read(&job.spec["output"]),
         view: &view,
         data: &data,
     };
@@ -368,7 +373,7 @@ fn automatic_example_sheets() {
         }
         let ctx = Context::default();
         let mut m = Measurements::new(channels, &job.spec);
-        m.visible = job.spec["output"].clone();
+        m.visible = SignalList::read(&job.spec["output"]);
         let frame = ctx.run(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 570.))),
@@ -387,7 +392,7 @@ fn automatic_example_sheets() {
             },
         );
         assert!(frame.shapes.len() > 12);
-        assert_eq!(m.visible, job.spec["output"]);
+        assert_eq!(m.visible, SignalList::read(&job.spec["output"]));
         assert!(viewer.update_source(&ctx).is_none());
     }
 }
@@ -418,7 +423,7 @@ fn generated_counter_probes() {
         view: &view,
         data: &data,
         channels: &channels,
-        out: &job.spec["output"],
+        out: &SignalList::read(&job.spec["output"]),
     };
     let map = canvas::Map {
         center: sheet.bounds.center(),
@@ -467,7 +472,7 @@ fn post_run_probes_use_recorded_signals() {
         let hit = || Hit::Signal(name.to_owned());
         let before = data.selection();
         viewer.click(hit(), &mut run.project.measurements, &mut data);
-        assert!(list(&data.selection()[domain(name)]).any(|n| n == name));
+        assert!(data.selection().index(name).is_some());
         assert!(
             data.analog
                 .iter()
@@ -532,7 +537,7 @@ fn spice_sheet() {
     assert_eq!(sheet.parts.len(), 3);
     assert!(sheet.wires.iter().any(|w| w.net.as_deref() == Some("out")));
     assert_eq!(
-        app.run.project.measurements.visible["analog"],
+        app.run.project.measurements.visible.to_value()["analog"],
         json!(["V(in)", "V(out)", "I(R1.p)"])
     );
     let ctx = Context::default();
@@ -781,7 +786,7 @@ fn delta_v_toolbar_measures_two_nodes_and_ground() {
                 )
             });
         assert!((curve.points[0][1] - expected).abs() < 1e-10);
-        assert!(!list(&app.run.project.measurements.visible["analog"]).any(|n| n == "V(0)"));
+        assert!(!app.run.project.measurements.visible.index("V(0)").is_some());
         app.run.project.spec["recording"] = json!("selected");
         app.run.project.spec["output"]["analog"] = json!(["V(in)", "V(out)"]);
         let saved = app.run.project.job().unwrap();
@@ -958,7 +963,7 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
     };
     click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
     assert_eq!(
-        app.run.project.measurements.visible["analog"],
+        app.run.project.measurements.visible.to_value()["analog"],
         json!(["U(R1)"])
     );
     let path = dir.path().join("saved.yacs_sim");
@@ -971,21 +976,24 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
     yacs::run(&job, &results, &AtomicBool::new(false)).unwrap();
     app.perform(crate::Action::ResultDir(results)).unwrap();
     app.run.project.measurements.channels.inspect("R1".into());
-    assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
+    assert_eq!(app.data.selection().to_value()["analog"], json!(["U(R1)"]));
     let curve = app.data.analog.iter().find(|c| c.visible).unwrap();
     assert_eq!(curve.quantity.unit(), "V");
     assert!(!curve.points.is_empty());
     assert!(curve.points.iter().all(|p| (p[1] - 2.5).abs() < 1e-10));
     let count = app.data.analog.len();
     click(&mut app, PointerButton::Middle, Modifiers::NONE);
-    assert_eq!(app.data.selection()["analog"], json!([]));
+    assert_eq!(app.data.selection().to_value()["analog"], json!([]));
     click(&mut app, PointerButton::Middle, Modifiers::NONE);
-    assert_eq!(app.data.selection()["analog"], json!(["U(R1)"]));
+    assert_eq!(app.data.selection().to_value()["analog"], json!(["U(R1)"]));
     assert_eq!(app.data.analog.len(), count);
     click(&mut app, PointerButton::Primary, Modifiers::SHIFT);
-    assert_eq!(app.data.selection()["analog"], json!([]));
+    assert_eq!(app.data.selection().to_value()["analog"], json!([]));
     click(&mut app, PointerButton::Primary, Modifiers::NONE);
-    assert_eq!(app.data.selection()["analog"], json!(["I(R1.p)"]));
+    assert_eq!(
+        app.data.selection().to_value()["analog"],
+        json!(["I(R1.p)"])
+    );
 
     // The published divider result contains V(out), but not V(in).
     app.perform(crate::Action::ResultDir(
@@ -1019,7 +1027,7 @@ fn component_voltages_use_pin_polarity_and_require_only_non_ground_nodes() {
     let channels = Channels::discover(job).unwrap();
     let mut data = Data::open(Path::new("../examples/divider/results")).unwrap();
     let visible = json!({"analog":["U(R1)", "U(D1)","U(C1)"],"digital":[]});
-    data.apply_visibility(&visible, &channels);
+    data.apply_visibility(&SignalList::read(&visible), &channels);
     for (name, expected) in [("U(R1)", -2.5), ("U(D1)", 2.5), ("U(C1)", 2.5)] {
         let c = data.analog.iter().find(|c| c.name == name).unwrap();
         assert!(c.visible && (c.points[0][1] - expected).abs() < 1e-10);

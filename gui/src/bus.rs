@@ -222,11 +222,18 @@ impl Draft {
         names.dedup();
         let suggestions = suggestions(&names);
         let mut bus = index
-            .map(|i| channels.buses[i].clone())
+            .map(|i| app.run.project.measurements.buses[i].clone())
             .or_else(|| {
                 suggestions
                     .iter()
-                    .find(|b| !channels.buses.iter().any(|old| old.bits == b.bits))
+                    .find(|b| {
+                        !app.run
+                            .project
+                            .measurements
+                            .buses
+                            .iter()
+                            .any(|old| old.bits == b.bits)
+                    })
                     .cloned()
             })
             .unwrap_or_else(|| Bus {
@@ -264,7 +271,6 @@ fn available_name(app: &App, name: &str, except: Option<usize>) -> bool {
             .run
             .project
             .measurements
-            .channels
             .buses
             .iter()
             .enumerate()
@@ -331,13 +337,13 @@ impl Draft {
             app.reveal_plots();
         }
         if let Some(i) = self.index {
-            app.run.project.measurements.channels.buses[i] = bus;
+            app.run.project.measurements.buses[i] = bus;
         } else {
-            app.run.project.measurements.channels.buses.push(bus);
+            app.run.project.measurements.buses.push(bus);
         }
         app.run.project.measurements.channels.query.clear();
         app.desktop.collapsed_channels.remove("display_buses");
-        app.bus_changed(true);
+        app.bus_changed();
     }
 
     pub fn show(&mut self, ui: &mut Ui, l: Language) {
@@ -458,11 +464,9 @@ impl Draft {
 }
 
 impl App {
-    fn bus_changed(&mut self, definition: bool) {
-        let buses = &self.run.project.measurements.channels.buses;
-        if definition {
-            save(&mut self.run.project.spec, buses);
-        }
+    /// Update current and comparison lanes from the shared definitions.
+    fn bus_changed(&mut self) {
+        let buses = &self.run.project.measurements.buses;
         self.data.sync_buses(buses);
         if let Some(old) = &mut self.comparison {
             old.sync_buses(buses);
@@ -474,7 +478,7 @@ impl App {
             self.dialog = Some(Dialog::Bus(Box::new(Draft::new(self, None))));
         }
         let query = self.run.project.measurements.channels.filter();
-        let buses = &self.run.project.measurements.channels.buses;
+        let buses = &self.run.project.measurements.buses;
         if !buses.iter().any(|b| b.name.to_lowercase().contains(&query)) {
             return;
         }
@@ -571,13 +575,12 @@ impl App {
             collapsed.insert(key.into());
         }
         if let Some(i) = delete {
-            self.run.project.measurements.channels.buses.remove(i);
-            self.bus_changed(true);
+            self.run.project.measurements.buses.remove(i);
+            self.bus_changed();
         } else if let Some(i) = edit {
             self.dialog = Some(Dialog::Bus(Box::new(Draft::new(self, Some(i)))));
         } else if let Some((i, visible, base)) = update {
-            let bus = &mut self.run.project.measurements.channels.buses[i];
-            let changed = bus.radix != base;
+            let bus = &mut self.run.project.measurements.buses[i];
             let reveal = visible && !bus.visible;
             bus.visible = visible;
             bus.radix = base;
@@ -585,7 +588,7 @@ impl App {
                 self.view.reveal = Some(bus.name.clone());
                 self.reveal_plots();
             }
-            self.bus_changed(changed);
+            self.bus_changed();
         }
     }
 }

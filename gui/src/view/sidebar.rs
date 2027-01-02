@@ -28,7 +28,7 @@ impl View {
         ui: &mut Ui,
         d: &mut Data,
         lang: Language,
-        channels: &crate::channels::Channels,
+        measurements: &crate::measurements::Measurements,
         collapsed: &mut std::collections::BTreeSet<String>,
     ) -> (bool, bool) {
         let mut changed = false;
@@ -52,7 +52,8 @@ impl View {
         let add_bus = grouped(
             ui,
             lang,
-            channels,
+            &measurements.channels,
+            &measurements.buses,
             collapsed,
             analog.chain(digital),
             |ui, row| {

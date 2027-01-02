@@ -1,6 +1,7 @@
 //! Edit a draft of the simulation parameters and recording policy.
 use super::*;
-use serde_json::{Value, json};
+use crate::measurements::SignalList;
+use serde_json::json;
 use yacs::config::{Analysis, Method, SolverSettings};
 
 const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
@@ -10,7 +11,7 @@ pub struct SimulationSettings {
     analysis: Analysis,
     cap: f64,
     selected_only: bool,
-    signals: Value,
+    signals: SignalList,
     query: String,
     automatic: bool,
     paused_start: bool,
@@ -21,7 +22,7 @@ impl SimulationSettings {
     /// Load a typed draft while preserving optional fields and entered units.
     pub fn new(run: &Run) -> Result<Self> {
         let selected_only = run.project.spec["recording"] == "selected";
-        let mut signals = run.project.spec["output"].clone();
+        let mut signals = SignalList::read(&run.project.spec["output"]);
         if !selected_only {
             run.project.measurements.channels.record_all(&mut signals);
         }
@@ -45,9 +46,9 @@ impl SimulationSettings {
         let mut candidate = run.project.spec.clone();
         candidate["analysis"] = serde_json::to_value(&self.analysis)?;
         if self.selected_only {
-            ensure!(self.count() > 0, "record_empty");
+            ensure!(self.signals.len() > 0, "record_empty");
             candidate["recording"] = json!("selected");
-            candidate["output"] = self.signals.clone();
+            self.signals.write_to(&mut candidate["output"]);
             channels::restrict_view(&mut candidate, &run.project.measurements.channels);
         } else if candidate["recording"] == "selected" {
             candidate["recording"] = json!("all");
@@ -56,7 +57,7 @@ impl SimulationSettings {
             run.project
                 .measurements
                 .channels
-                .record_all(&mut candidate["output"]);
+                .record_all_in(&mut candidate);
         }
         let candidate = Job::from_spec(run.project.file.clone(), candidate)?.spec;
         if let Some(dir) = &self.output {
@@ -116,13 +117,6 @@ impl SimulationSettings {
         change
     }
 
-    fn count(&self) -> usize {
-        ["analog", "digital"]
-            .iter()
-            .map(|kind| input::list(&self.signals[kind]).count())
-            .sum()
-    }
-
     fn recording(&mut self, ui: &mut Ui, lang: Language, channels: &Channels) {
         ui.strong(lang.t("recording"));
         ui.radio_value(&mut self.selected_only, false, lang.t("record_all"));
@@ -136,10 +130,10 @@ impl SimulationSettings {
                 channels.record_all(&mut self.signals);
             }
             if ui.button(lang.t("clear_channels")).clicked() {
-                self.signals["analog"] = json!([]);
-                self.signals["digital"] = json!([]);
+                self.signals.analog.clear();
+                self.signals.digital.clear();
             }
-            ui.label(format!("{} {}", self.count(), lang.t("record_count")));
+            ui.label(format!("{} {}", self.signals.len(), lang.t("record_count")));
         });
         ui.add(
             TextEdit::singleline(&mut self.query)
@@ -321,23 +315,23 @@ mod tests {
         let original = run.project.spec.clone();
         let mut draft = SimulationSettings::new(&run).unwrap();
         draft.selected_only = true;
-        draft.signals["analog"] = json!([]);
-        draft.signals["digital"] = json!([]);
+        draft.signals.analog.clear();
+        draft.signals.digital.clear();
         assert_eq!(
             draft.apply(&mut run).unwrap_err().to_string(),
             "record_empty"
         );
         assert_eq!(run.project.spec, original);
-        draft.signals["analog"] = json!(["V(out_n)"]);
-        draft.signals["digital"] = json!(["U1A.Y"]);
+        draft.signals.analog = vec!["V(out_n)".into()];
+        draft.signals.digital = vec!["U1A.Y".into()];
         draft.apply(&mut run).unwrap();
-        run.project.measurements.visible["digital"] = json!([]);
+        run.project.measurements.visible.digital.clear();
         let file = dir.path().join("limited.yacs_sim");
         run.project.save_as(&file).unwrap();
         let mut saved = Run::default();
         saved.load(&file).unwrap();
         assert_eq!(
-            saved.project.measurements.visible,
+            saved.project.measurements.visible.to_value(),
             json!({"analog":["V(out_n)"], "digital":[]})
         );
         assert!(SimulationSettings::new(&saved).unwrap().selected_only);
@@ -348,7 +342,7 @@ mod tests {
         let output = worker.finish().unwrap();
         let data = Data::open(&output).unwrap();
         assert_eq!(
-            data.meta_selection(),
+            data.meta_selection().to_value(),
             json!({"analog":["V(out_n)"], "digital":["U1A.Y"]})
         );
         assert!(!data.digital[0].events.is_empty());
@@ -450,7 +444,7 @@ mod tests {
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
         let old = Job::load(&run.project.file).unwrap();
-        run.project.measurements.visible["analog"] = json!(["I(R1.n)"]);
+        run.project.measurements.visible.analog = vec!["I(R1.n)".into()];
         let legacy = dir.path().join("copy.json");
         assert!(run.project.save_as(&legacy).is_err());
         assert!(!legacy.exists());
@@ -466,7 +460,10 @@ mod tests {
         assert!((saved.max_step - 2e-5).abs() < 1e-18);
         assert_eq!(saved.circuit_file, old.circuit_file);
         assert!(saved.analog.len() > old.analog.len());
-        assert_eq!(saved.spec["visible"], run.project.measurements.visible);
+        assert_eq!(
+            saved.spec["visible"],
+            run.project.measurements.visible.to_value()
+        );
         let mut reopened = Run::default();
         reopened.load(&copy).unwrap();
         assert_eq!(

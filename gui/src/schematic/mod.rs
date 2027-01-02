@@ -6,8 +6,9 @@ mod model;
 mod sexpr;
 mod toolbar;
 use crate::measurements::Measurements;
+use crate::measurements::SignalList;
 use crate::{
-    channels::{Channels, PartAction, domain, part_menu},
+    channels::{Channels, PartAction, part_menu},
     data::Data,
     i18n::Language,
     view::{View, si, signal_color},
@@ -16,9 +17,8 @@ use anyhow::Result;
 use canvas::{Camera, Hit};
 use eframe::egui::*;
 use model::Drawing;
-use serde_json::Value;
 use std::time::{Duration, Instant};
-use yacs::input::{Job, list};
+use yacs::input::Job;
 
 /// Electrical pins may support a current, a logic value and a voltage.
 #[derive(Default, PartialEq, Clone, Copy)]
@@ -33,14 +33,14 @@ enum Mode {
 /// Read-only snapshot for painting the current probe selection.
 struct Signals<'a> {
     channels: &'a Channels,
-    out: &'a Value,
+    out: &'a SignalList,
     view: &'a View,
     data: &'a Data,
 }
 impl Signals<'_> {
     /// Find a probe in the job, retaining its colour before the first run.
     fn index(&self, name: &str) -> Option<usize> {
-        list(&self.out[domain(name)]).position(|v| v == name)
+        self.out.index(name)
     }
     /// The same selection drives schematic markers and visible plots.
     fn selected(&self, name: &str) -> bool {

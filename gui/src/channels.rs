@@ -1,8 +1,10 @@
 //! Measurement choices are built once from the same compiled circuit as the solver.
-use crate::i18n::Language;
+use crate::{i18n::Language, measurements::SignalList};
 use anyhow::Result;
 use eframe::egui::*;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -19,7 +21,6 @@ pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
     pub parts: BTreeMap<String, Value>,
     wide_signals: BTreeSet<String>,
-    pub buses: Vec<crate::bus::Bus>,
     pub ground: String,
     pub voltages: BTreeMap<String, [Option<String>; 2]>,
     model_sources: BTreeMap<String, ModelSource>,
@@ -69,7 +70,6 @@ impl Channels {
     pub fn discover(job: Job) -> Result<Self> {
         let mut choices = Self {
             ground: job.ground_voltage(),
-            buses: crate::bus::load(&job.spec),
             ..Default::default()
         };
         for entry in input::list(&job.circuit["libraries"]) {
@@ -223,18 +223,27 @@ impl Channels {
         self.voltages.contains_key(name) || self.groups.values().any(|g| g.contains(name))
     }
     /// Keep the file's order for existing channels, then append every other probe once.
-    pub fn record_all(&self, out: &mut Value) {
-        for kind in ["analog", "digital"] {
-            let entries = out[kind].as_array_mut().unwrap();
-            let known: BTreeSet<_> = entries.iter().map(|v| text(v).to_owned()).collect();
-            entries.extend(
-                self.groups
-                    .values()
-                    .flatten()
-                    .filter(|n| domain(n) == kind && !known.contains(*n))
-                    .map(|n| json!(n)),
-            );
+    pub fn record_all(&self, out: &mut SignalList) {
+        let known = out.names();
+        for name in self
+            .groups
+            .values()
+            .flatten()
+            .filter(|n| !known.contains(*n))
+        {
+            if domain(name) == "analog" {
+                out.analog.push(name.clone());
+            } else {
+                out.digital.push(name.clone());
+            }
         }
+    }
+
+    /// Populate the recording columns at the simulation document boundary.
+    pub fn record_all_in(&self, spec: &mut Value) {
+        let mut out = SignalList::read(&spec["output"]);
+        self.record_all(&mut out);
+        out.write_to(&mut spec["output"]);
     }
 
     pub fn update_recording(&mut self, spec: &Value) {
@@ -287,11 +296,12 @@ impl Channels {
     pub fn select(
         &self,
         ui: &mut Ui,
-        out: &mut Value,
+        out: &mut SignalList,
+        buses: &[crate::bus::Bus],
         lang: Language,
         collapsed: &mut BTreeSet<String>,
     ) -> bool {
-        let checked = names(out);
+        let checked = out.names();
         let rows = self
             .groups
             .values()
@@ -303,19 +313,19 @@ impl Channels {
                 available: self.records(name),
                 source: (),
             });
-        grouped(ui, lang, self, collapsed, rows, |ui, row| {
+        grouped(ui, lang, self, buses, collapsed, rows, |ui, row| {
             let response = ui
                 .add_enabled(row.available, Checkbox::new(&mut row.active, row.name))
                 .on_disabled_hover_text(lang.t("record_disabled"));
             if response.changed() {
-                set_selected(out, row.name, row.active);
+                out.set(row.name, row.active);
             }
         })
     }
 
     /// The recording dialog keeps its component-based selection independent of the sidebar.
-    pub fn recording_picker(&self, ui: &mut Ui, out: &mut Value, lang: Language, query: &str) {
-        let checked = names(out);
+    pub fn recording_picker(&self, ui: &mut Ui, out: &mut SignalList, lang: Language, query: &str) {
+        let checked = out.names();
         let mut any = false;
         let mut groups = self.groups.iter().collect::<Vec<_>>();
         groups.sort_by_key(|(name, _)| !matches!(name.as_str(), "voltages" | "digital"));
@@ -339,7 +349,7 @@ impl Channels {
                     for signal in items.iter().filter(matches) {
                         let mut enabled = checked.contains(signal);
                         if ui.checkbox(&mut enabled, signal).changed() {
-                            set_selected(out, signal, enabled);
+                            out.set(signal, enabled);
                         }
                     }
                 });
@@ -350,31 +360,11 @@ impl Channels {
     }
 }
 
-/// Keep the persisted order stable when multiple controls select the same signal.
-pub(crate) fn set_selected(out: &mut Value, signal: &str, enabled: bool) {
-    let Some(selected) = out[domain(signal)].as_array_mut() else {
-        return;
-    };
-    if !enabled {
-        selected.retain(|v| v != signal);
-    } else if !selected.iter().any(|v| v == signal) {
-        selected.push(json!(signal));
-    }
-}
-
 mod rows;
 pub(crate) use rows::{Row, grouped, natural_cmp};
 
-fn names(out: &Value) -> BTreeSet<String> {
-    ["analog", "digital"]
-        .into_iter()
-        .flat_map(|key| input::list(&out[key]))
-        .map(|v| text(v).to_owned())
-        .collect()
-}
-
 fn recording(spec: &Value) -> Option<BTreeSet<String>> {
-    (spec["recording"] == "selected").then(|| names(&spec["output"]))
+    (spec["recording"] == "selected").then(|| SignalList::read(&spec["output"]).names())
 }
 
 /// A saved view may only refer to signals in that run's output.
@@ -397,9 +387,8 @@ pub fn restrict_view(spec: &mut Value, channels: &Channels) {
 }
 
 /// Project files predating the separate view use their output list as the initial view.
-pub fn initial(spec: &Value) -> Value {
-    let source = spec.get("visible").unwrap_or(&spec["output"]);
-    json!({"analog":source["analog"], "digital":source["digital"]})
+pub fn initial(spec: &Value) -> SignalList {
+    SignalList::read(spec.get("visible").unwrap_or(&spec["output"]))
 }
 
 #[cfg(test)]
@@ -413,7 +402,7 @@ mod tests {
         ] {
             channels.add("probes", name.into());
         }
-        let mut visible = json!({"analog":["I(R2.10)"], "digital":[]});
+        let mut visible = SignalList::read(&json!({"analog":["I(R2.10)"], "digital":[]}));
         let mut collapsed = BTreeSet::new();
         let ctx = Context::default();
         ctx.style_mut(|s| s.animation_time = 0.);
@@ -425,7 +414,7 @@ mod tests {
             };
             ctx.run(input, |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
-                    channels.select(ui, &mut visible, Language::German, &mut collapsed);
+                    channels.select(ui, &mut visible, &[], Language::German, &mut collapsed);
                 });
             })
             .shapes

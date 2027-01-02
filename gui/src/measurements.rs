@@ -7,11 +7,75 @@ use crate::{
 use serde_json::{Value, json};
 use yacs::input::{list, text};
 
+/// Ordered names keep trace colors stable across edits and round trips.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignalList {
+    pub analog: Vec<String>,
+    pub digital: Vec<String>,
+}
+
+impl SignalList {
+    /// Decode either an output definition or an explicit display selection.
+    pub fn read(source: &Value) -> Self {
+        let names = |key: &str| list(&source[key]).map(|v| text(v).to_owned()).collect();
+        Self {
+            analog: names("analog"),
+            digital: names("digital"),
+        }
+    }
+
+    /// Keep unrelated output options intact when publishing a recording draft.
+    pub fn write_to(&self, out: &mut Value) {
+        out["analog"] = json!(self.analog);
+        out["digital"] = json!(self.digital);
+    }
+
+    /// Serialize display choices at the project boundary.
+    pub fn to_value(&self) -> Value {
+        json!({"analog": self.analog, "digital": self.digital})
+    }
+
+    /// Locate a trace within its own domain.
+    pub fn index(&self, name: &str) -> Option<usize> {
+        let entries = if domain(name) == "analog" {
+            &self.analog
+        } else {
+            &self.digital
+        };
+        entries.iter().position(|v| v == name)
+    }
+
+    /// Select each name once and preserve the original order of all other signals.
+    pub fn set(&mut self, signal: &str, enabled: bool) {
+        let entries = if domain(signal) == "analog" {
+            &mut self.analog
+        } else {
+            &mut self.digital
+        };
+        if !enabled {
+            entries.retain(|v| v != signal);
+        } else if !entries.iter().any(|v| v == signal) {
+            entries.push(signal.to_owned());
+        }
+    }
+
+    /// Count all explicitly selected signals.
+    pub fn len(&self) -> usize {
+        self.analog.len() + self.digital.len()
+    }
+
+    /// Snapshot membership for sidebar edits without borrowing the live selection.
+    pub fn names(&self) -> std::collections::BTreeSet<String> {
+        self.analog.iter().chain(&self.digital).cloned().collect()
+    }
+}
+
 /// Keep display choices separate from raw samples and the recording filter.
 #[derive(Default)]
 pub struct Measurements {
     pub channels: Channels,
-    pub visible: Value,
+    pub visible: SignalList,
+    pub buses: Vec<crate::bus::Bus>,
     pub plots: Plots,
     pub differences: Vec<[String; 2]>,
 }
@@ -22,6 +86,7 @@ impl Measurements {
         Self {
             channels,
             visible: channels::initial(spec),
+            buses: crate::bus::load(spec),
             plots: Plots::load(spec),
             differences: Self::pairs(spec),
         }
@@ -35,10 +100,10 @@ impl Measurements {
     /// Serialize only the measurements available under the next recording policy.
     pub fn write_to(&self, spec: &mut Value) {
         if spec["recording"] != "selected" {
-            self.channels.record_all(&mut spec["output"]);
+            self.channels.record_all_in(spec);
         }
-        spec["visible"] = self.visible.clone();
-        crate::bus::save(spec, &self.channels.buses);
+        spec["visible"] = self.visible.to_value();
+        crate::bus::save(spec, &self.buses);
         if self.differences.is_empty() {
             if let Some(s) = spec.as_object_mut() {
                 s.remove("voltage_differences");
@@ -50,28 +115,23 @@ impl Measurements {
     }
 
     /// Reconcile unsaved display choices with a newly imported circuit.
-    pub fn restore(&mut self, pending: &Value, mut visible: Value, differences: Vec<[String; 2]>) {
+    pub fn restore(&mut self, pending: &Value, previous: &Self) {
+        let mut visible = previous.visible.clone();
         self.plots = Plots::load(pending);
-        self.channels.buses = crate::bus::load(pending);
+        self.buses.clone_from(&previous.buses);
         self.channels.update_recording(pending);
-        for kind in ["analog", "digital"] {
-            if let Some(names) = visible[kind].as_array_mut() {
-                names.retain(|name| self.channels.contains(text(name)));
-            }
+        for names in [&mut visible.analog, &mut visible.digital] {
+            names.retain(|name| self.channels.contains(name));
         }
         self.visible = visible;
-        self.differences = differences;
+        self.differences.clone_from(&previous.differences);
         self.restrict_visibility();
     }
 
     /// Count visible raw channels and available buses before a run.
     pub fn channel_count(&self) -> usize {
-        ["analog", "digital"]
-            .iter()
-            .map(|key| self.visible[key].as_array().map_or(0, Vec::len))
-            .sum::<usize>()
+        self.visible.len()
             + self
-                .channels
                 .buses
                 .iter()
                 .filter(|b| b.visible && b.bits.iter().all(|n| self.channels.records(n)))
@@ -80,16 +140,15 @@ impl Measurements {
 
     /// Remove probes excluded by the current recording filter.
     pub fn restrict_visibility(&mut self) {
-        for kind in ["analog", "digital"] {
-            if let Some(names) = self.visible[kind].as_array_mut() {
-                names.retain(|v| self.channels.records(text(v)));
-            }
+        for names in [&mut self.visible.analog, &mut self.visible.digital] {
+            names.retain(|name| self.channels.records(name));
         }
     }
 
     /// Project the selection onto a fresh set of result buffers.
     pub fn apply_to(&mut self, data: &mut Data) {
         data.apply_visibility(&self.visible, &self.channels);
+        data.sync_buses(&self.buses);
         for [a, b] in &self.differences {
             data.set_visible(&format!("{a} − {b}"), true);
         }
@@ -104,8 +163,8 @@ impl Measurements {
 
     /// Handle a schematic click before, during or after simulation.
     pub fn toggle(&mut self, name: &str, data: &mut Data) {
-        let enable = !list(&self.visible[domain(name)]).any(|n| n == name);
-        channels::set_selected(&mut self.visible, name, enable);
+        let enable = self.visible.index(name).is_none();
+        self.visible.set(name, enable);
         if enable && name.starts_with("U(") && !data.meta.is_null() {
             data.component_voltage(name, &self.channels);
         }
@@ -115,7 +174,7 @@ impl Measurements {
 
     /// A closed bus stays defined, and closing a difference preserves both inputs.
     pub fn hide(&mut self, name: &str, data: &mut Data) {
-        if let Some(bus) = self.channels.buses.iter_mut().find(|b| b.name == name) {
+        if let Some(bus) = self.buses.iter_mut().find(|b| b.name == name) {
             bus.visible = false;
         }
         data.set_visible(name, false);
@@ -126,7 +185,7 @@ impl Measurements {
     pub fn add_difference(&mut self, pair: [String; 2], data: &mut Data) {
         for node in &pair {
             if node != &self.channels.ground {
-                channels::set_selected(&mut self.visible, node, true);
+                self.visible.set(node, true);
                 data.set_visible(node, true);
             }
         }
@@ -142,7 +201,7 @@ impl Measurements {
         let ground = &self.channels.ground;
         self.differences.retain(|pair| {
             pair.iter()
-                .all(|n| n == ground || list(&self.visible["analog"]).any(|v| v == n))
+                .all(|n| n == ground || self.visible.analog.contains(n))
                 && data.probe_difference(pair, ground)
         });
     }
@@ -150,12 +209,12 @@ impl Measurements {
     /// Clear or restore the complete view without changing recorded samples.
     pub fn reset(&mut self, action: Selection, original_spec: &Value, data: &mut Data) {
         let original = crate::bus::load(original_spec);
-        for bus in &mut self.channels.buses {
+        for bus in &mut self.buses {
             bus.visible = matches!(action, Selection::Restore)
                 && original.iter().any(|b| b.name == bus.name && b.visible);
         }
         self.visible = match action {
-            Selection::Clear => serde_json::json!({"analog": [], "digital": []}),
+            Selection::Clear => SignalList::default(),
             Selection::Restore if original_spec.is_null() => data.meta_selection(),
             Selection::Restore => crate::channels::initial(original_spec),
         };

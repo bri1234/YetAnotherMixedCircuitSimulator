@@ -5,7 +5,7 @@ use crate::{
     design::*,
     home,
     i18n::Language,
-    list, panes, text,
+    panes, text,
     view::TraceAction,
 };
 use eframe::egui::*;
@@ -145,6 +145,7 @@ impl App {
                 && self.run.project.measurements.channels.select(
                     ui,
                     &mut self.run.project.measurements.visible,
+                    &self.run.project.measurements.buses,
                     l,
                     &mut self.desktop.collapsed_channels,
                 );
@@ -154,7 +155,7 @@ impl App {
                 ui,
                 &mut self.data,
                 l,
-                &self.run.project.measurements.channels,
+                &self.run.project.measurements,
                 &mut self.desktop.collapsed_channels,
             );
             self.bus_panel(ui, l, add_bus);
@@ -465,10 +466,9 @@ impl App {
                         text(&self.run.project.spec["analysis"]["max_step"])
                     ));
                 });
-                for key in ["analog", "digital"] {
-                    let selected = list(&self.run.project.measurements.visible[key])
-                        .map(text)
-                        .collect::<Vec<_>>();
+                let visible = &self.run.project.measurements.visible;
+                for (key, selected) in [("analog", &visible.analog), ("digital", &visible.digital)]
+                {
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(format!("{}  ({})", l.t(key), selected.len()));
                         for name in selected {

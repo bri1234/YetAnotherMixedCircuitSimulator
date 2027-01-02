@@ -131,7 +131,7 @@ impl Run {
         let root = root.canonicalize()?;
         let job = simulation.save_snapshot(&root.join("simulation.yacs_sim"))?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
-        self.project.measurements.visible = job.spec["visible"].clone();
+        self.project.measurements.visible = channels::initial(&job.spec);
         self.worker = Some(Worker::start(simulation, output, self.paused_start));
         self.attempts.clear();
         Ok(())

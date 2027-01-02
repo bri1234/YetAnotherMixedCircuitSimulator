@@ -279,10 +279,7 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     pointer(&mut app, labels["b"], primary, None);
     pointer(&mut app, labels["b"], primary, Some(false));
     click(&ctx, &mut app, &["Erstellen"]);
-    assert_eq!(
-        app.run.project.measurements.channels.buses[0].bits,
-        ["b", "a"]
-    );
+    assert_eq!(app.run.project.measurements.buses[0].bits, ["b", "a"]);
     assert_eq!(app.data.digital[3].at(0., 0, 2), "0x1");
     assert!(app.data.digital[..3].iter().all(|c| !c.visible));
 
@@ -303,7 +300,7 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     menu(&mut app);
     click(&ctx, &mut app, &["Bus löschen"]);
     assert_eq!(app.data.digital.len(), 3);
-    assert!(app.run.project.measurements.channels.buses.is_empty());
+    assert!(app.run.project.measurements.buses.is_empty());
     assert!(app.run.project.spec.get("display_buses").is_none());
 }
 
@@ -321,24 +318,23 @@ fn counter_bus_from_recorded_bits_can_be_saved_and_hidden() {
     let output = app.run.project.job().unwrap().digital;
     let labels = click(&ctx, &mut app, &["+ Bus", "Erstellen"]);
     assert!(labels.contains_key("U1.Q[3:0]"));
-    let bus = &app.run.project.measurements.channels.buses[0];
+    let bus = &app.run.project.measurements.buses[0];
     assert_eq!(bus.bits, ["U1.Q0", "U1.Q1", "U1.Q2", "U1.Q3"]);
     assert_eq!(app.run.project.job().unwrap().digital, output);
     click(&ctx, &mut app, &["Dez"]);
-    assert_eq!(app.run.project.measurements.channels.buses[0].radix, 10);
+    assert_eq!(app.run.project.measurements.buses[0].radix, 10);
+    assert!(app.run.project.modified());
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("bus.yacs_sim");
     app.run.project.save_as(&file).unwrap();
+    assert!(!app.run.project.modified());
     app.run.load(&file).unwrap();
     let job = app.run.project.job().unwrap();
     let results = dir.path().join("output");
     yacs::run(&job, &results, &std::sync::atomic::AtomicBool::new(false)).unwrap();
     app.data = crate::Data::open(&results).unwrap();
-    app.data.apply_visibility(
-        &app.run.project.measurements.visible,
-        &app.run.project.measurements.channels,
-    );
+    app.run.project.measurements.apply_to(&mut app.data);
     let bus = app.data.digital.last().unwrap();
     assert_eq!(bus.name, "U1.Q[3:0]");
     assert!(bus.visible);

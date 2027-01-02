@@ -1,9 +1,9 @@
 //! Incremental reader for versioned result directories.
 use crate::channels::Channels;
 mod reader;
+use crate::measurements::SignalList;
 use serde_json::Value;
 use std::path::PathBuf;
-use yacs::input::{list, text};
 
 /// A missing input column represents the fixed ground potential.
 #[derive(Default, PartialEq, Eq)]
@@ -146,27 +146,26 @@ pub struct Data {
 }
 impl Data {
     /// Apply a view once, leaving the sample buffers and time axis untouched.
-    pub fn apply_visibility(&mut self, visible: &Value, channels: &Channels) {
-        for name in list(&visible["analog"])
-            .map(text)
-            .filter(|n| n.starts_with("U("))
-        {
+    pub fn apply_visibility(&mut self, visible: &SignalList, channels: &Channels) {
+        for name in visible.analog.iter().filter(|n| n.starts_with("U(")) {
             self.component_voltage(name, channels);
         }
-        let names = |kind: &str| {
-            list(&visible[kind])
-                .map(text)
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        let analog = names("analog");
-        let digital = names("digital");
+        let analog = visible
+            .analog
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
+        let digital = visible
+            .digital
+            .iter()
+            .map(String::as_str)
+            .collect::<std::collections::BTreeSet<_>>();
         for c in &mut self.analog {
             c.visible = analog.contains(c.name.as_str());
         }
         for c in &mut self.digital {
             c.visible = digital.contains(c.name.as_str());
         }
-        self.sync_buses(&channels.buses);
     }
 
     pub fn set_visible(&mut self, name: &str, visible: bool) {
@@ -177,20 +176,40 @@ impl Data {
         }
     }
 
-    pub fn meta_selection(&self) -> Value {
-        let names = |kind: &str| {
-            list(&self.meta[kind])
-                .map(|c| &c["signal"])
-                .collect::<Vec<_>>()
-        };
-        serde_json::json!({"analog":names("analog"),"digital":names("digital")})
+    /// Restore the raw result columns in file order.
+    pub fn meta_selection(&self) -> SignalList {
+        SignalList {
+            analog: self
+                .analog
+                .iter()
+                .filter(|c| c.source == Source::Recorded)
+                .map(|c| c.name.clone())
+                .collect(),
+            digital: self
+                .digital
+                .iter()
+                .filter(|c| c.bus.is_none())
+                .map(|c| c.name.clone())
+                .collect(),
+        }
     }
 
-    pub fn selection(&self) -> Value {
-        serde_json::json!({
-            "analog": self.analog.iter().filter(|c| c.visible && !matches!(c.source, Source::Difference(_))).map(|c| &c.name).collect::<Vec<_>>(),
-            "digital": self.digital.iter().filter(|c| c.visible && c.bus.is_none()).map(|c| &c.name).collect::<Vec<_>>()
-        })
+    /// Buses and differences are tracked separately in the measurement model.
+    pub fn selection(&self) -> SignalList {
+        SignalList {
+            analog: self
+                .analog
+                .iter()
+                .filter(|c| c.visible && !matches!(c.source, Source::Difference(_)))
+                .map(|c| c.name.clone())
+                .collect(),
+            digital: self
+                .digital
+                .iter()
+                .filter(|c| c.visible && c.bus.is_none())
+                .map(|c| c.name.clone())
+                .collect(),
+        }
     }
 
     /// Return the last committed time or zero before initialization.

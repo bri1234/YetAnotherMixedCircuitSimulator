@@ -243,7 +243,6 @@ fn render() {
 #[cfg(test)]
 mod workflow {
     use super::*;
-    use serde_json::json;
     use std::time::{Duration, Instant};
 
     fn frame(app: &mut App, ctx: &Context, size: Vec2) {
@@ -295,7 +294,7 @@ mod workflow {
         let original = app.run.project.spec.clone();
         app.perform(Action::Check).unwrap();
         assert_eq!(app.step, Some(3));
-        app.run.project.measurements.visible["analog"] = json!([]);
+        app.run.project.measurements.visible.analog.clear();
         app.perform(Action::Recommend).unwrap();
         assert_eq!(app.run.project.spec, original);
         assert_eq!(

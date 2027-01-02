@@ -71,6 +71,7 @@ pub struct Project {
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
+    original_buses: Vec<crate::bus::Bus>,
     pub measurements: Measurements,
     pub duration: DurationInput,
     pub automatic: bool,
@@ -88,6 +89,7 @@ impl Project {
             measurements: Measurements::new(channels, spec),
             spec: spec.clone(),
             original: spec.clone(),
+            original_buses: crate::bus::load(spec),
             automatic: false,
         };
         Ok((project, job))
@@ -95,7 +97,18 @@ impl Project {
 
     /// Compare only persisted project edits, as before the worker was separated.
     pub fn modified(&self) -> bool {
+        /// Visibility is a transient view choice, unlike the bit order and display base.
+        fn definition(bus: &crate::bus::Bus) -> (&str, &[String], u32) {
+            (&bus.name, &bus.bits, bus.radix)
+        }
         self.spec != self.original
+            || (!self.spec.is_null()
+                && !self
+                    .measurements
+                    .buses
+                    .iter()
+                    .map(definition)
+                    .eq(self.original_buses.iter().map(definition)))
     }
 
     /// Reconcile pending edits with freshly discovered KiCad channels.
@@ -103,11 +116,8 @@ impl Project {
         self.spec.clone_from(&previous.spec);
         self.duration.clone_from(&previous.duration);
         self.automatic = previous.automatic;
-        self.measurements.restore(
-            &self.spec,
-            previous.measurements.visible.clone(),
-            previous.measurements.differences.clone(),
-        );
+        self.measurements
+            .restore(&self.spec, &previous.measurements);
     }
 
     /// Bind an external drawing only to a compatible imported circuit.
@@ -194,6 +204,7 @@ impl Project {
         tmp.as_file_mut().sync_all()?;
         tmp.persist(path)?;
         self.file = path.canonicalize()?;
+        self.original_buses.clone_from(&self.measurements.buses);
         self.original = spec.clone();
         self.spec = spec;
         Ok(())

@@ -13,6 +13,7 @@ pub fn grouped<'a, T>(
     ui: &mut Ui,
     lang: Language,
     channels: &Channels,
+    buses: &[crate::bus::Bus],
     collapsed: &mut BTreeSet<String>,
     rows: impl Iterator<Item = Row<'a, T>>,
     mut draw: impl FnMut(&mut Ui, &mut Row<'a, T>),
@@ -93,12 +94,7 @@ pub fn grouped<'a, T>(
             }
         });
     }
-    if !any
-        && !channels
-            .buses
-            .iter()
-            .any(|b| b.name.to_lowercase().contains(&query))
-    {
+    if !any && !buses.iter().any(|b| b.name.to_lowercase().contains(&query)) {
         ui.weak(lang.t("no_channels"));
     }
     add_bus
