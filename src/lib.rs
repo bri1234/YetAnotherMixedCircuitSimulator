@@ -23,11 +23,11 @@ pub mod transient;
 pub mod wave;
 use anyhow::Result;
 use input::Job;
-use std::path::Path;
+use std::{borrow::Cow, path::Path};
 
 /// A validated one-shot solver instance with immutable access to its request.
 pub struct Simulation<'a> {
-    job: &'a Job,
+    job: Cow<'a, Job>,
     analog: Option<(analog::Analog, probes::ProbePlan)>,
     digital: digital::Digital,
     limits: transient::Limits,
@@ -35,6 +35,26 @@ pub struct Simulation<'a> {
 impl<'a> Simulation<'a> {
     /// Compile the netlist, probes and numerical limits without opening result files.
     pub fn prepare(job: &'a Job) -> Result<Self> {
+        Self::compile(Cow::Borrowed(job))
+    }
+
+    /// Own the immutable request so a worker can take over without recompiling it.
+    pub fn prepare_owned(job: Job) -> Result<Simulation<'static>> {
+        Simulation::compile(Cow::Owned(job))
+    }
+
+    /// Publish an independent request with absolute circuit references for this run.
+    pub fn save_snapshot(&mut self, path: &Path) -> Result<&Job> {
+        let job = self.job.to_mut();
+        job.spec["circuit"] = serde_json::json!(job.circuit_file);
+        std::fs::write(path, serde_json::to_vec_pretty(&job.spec)?)?;
+        job.file = path.to_owned();
+        Ok(job)
+    }
+
+    /// Compile borrowed and owned requests through the same validation path.
+    fn compile(request: Cow<'a, Job>) -> Result<Self> {
+        let job = request.as_ref();
         let domains = job.domains()?;
         let limits = transient::Limits::new(job)?;
         let digital = digital::Digital::compile(job)?;
@@ -50,7 +70,7 @@ impl<'a> Simulation<'a> {
             None
         };
         Ok(Self {
-            job,
+            job: request,
             analog,
             digital,
             limits,
@@ -58,10 +78,10 @@ impl<'a> Simulation<'a> {
     }
     /// Run the compiled project once and finalize the result even on failure.
     pub fn execute(mut self, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
-        let mut out = output::Output::create(self.job, dir)?;
+        let mut out = output::Output::create(&self.job, dir)?;
         let result = if let Some((net, probes)) = &mut self.analog {
             transient::simulate_prepared(
-                self.job,
+                &self.job,
                 net,
                 self.digital,
                 &mut out,
@@ -71,7 +91,7 @@ impl<'a> Simulation<'a> {
             )
         } else {
             self.digital
-                .run_prepared(self.job, &mut out, cancel, self.limits)
+                .run_prepared(&self.job, &mut out, cancel, self.limits)
         };
         out.finish(&result)?;
         result

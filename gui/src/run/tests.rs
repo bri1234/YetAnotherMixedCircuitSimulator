@@ -55,3 +55,23 @@ fn active_run_rejects_replacement_and_finalizes_on_drop() {
     drop(run);
     assert_eq!(Data::open(&output).unwrap().meta["status"], "cancelled");
 }
+
+/// Compilation failures must precede writes and preserve the one-shot output choice.
+#[test]
+fn failed_preparation_never_creates_a_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut run = Run::default();
+    run.load(Path::new("../examples/rc/simulation.yacs_sim"))
+        .unwrap();
+    run.spec["analysis"]["solver"]["max_samples"] = json!(2);
+    run.output = Some(dir.path().to_owned());
+    assert!(
+        run.launch(dir.path())
+            .unwrap_err()
+            .to_string()
+            .contains("max_samples")
+    );
+    assert!(!run.busy());
+    assert_eq!(run.output.as_deref(), Some(dir.path()));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}

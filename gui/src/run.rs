@@ -183,11 +183,17 @@ impl Run {
         Ok(())
     }
 
-    pub fn job(&self) -> Result<Job> {
+    /// Build a request without compiling a second solver on launch.
+    fn request(&self) -> Result<Job> {
         ensure!(self.duration.valid(), "invalid_duration");
         let mut spec = self.spec.clone();
         self.measurements.write_to(&mut spec);
-        let job = Job::from_spec(self.file.clone(), spec)?;
+        Job::from_spec(self.file.clone(), spec)
+    }
+
+    /// Explicit validation and Save As also check the compiled netlist.
+    pub fn job(&self) -> Result<Job> {
+        let job = self.request()?;
         yacs::check(&job)?;
         Ok(job)
     }
@@ -214,7 +220,7 @@ impl Run {
     /// Keep a job snapshot for every run, even when the result files go elsewhere.
     pub fn launch(&mut self, results: &Path) -> Result<()> {
         ensure!(!self.busy(), "busy");
-        let mut job = self.job()?;
+        let mut simulation = yacs::Simulation::prepare_owned(self.request()?)?;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
@@ -231,12 +237,10 @@ impl Run {
             fs::create_dir_all(&root)?;
         }
         let root = root.canonicalize()?;
-        job.file = root.join("simulation.yacs_sim");
-        job.spec["circuit"] = json!(job.circuit_file);
-        fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
+        let job = simulation.save_snapshot(&root.join("simulation.yacs_sim"))?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
         self.measurements.visible = job.spec["visible"].clone();
-        self.worker = Some(Worker::start(job, output, self.paused_start));
+        self.worker = Some(Worker::start(simulation, output, self.paused_start));
         self.attempts.clear();
         Ok(())
     }

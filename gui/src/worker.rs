@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 use yacs::{
+    Simulation,
     control::{Attempt, Control},
-    input::Job,
     output::Output,
 };
 
@@ -113,12 +113,12 @@ impl Worker {
     }
 
     /// Start a job in a new directory without blocking the GUI thread.
-    pub fn start(job: Job, dir: PathBuf, paused: bool) -> Self {
+    pub fn start(simulation: Simulation<'static>, dir: PathBuf, paused: bool) -> Self {
         let session = Arc::new(Session::default());
         session.pause.store(paused, SeqCst);
         let control = session.clone();
         let path = dir.clone();
-        let handle = thread::spawn(move || yacs::run(&job, &path, control.as_ref()));
+        let handle = thread::spawn(move || simulation.execute(&path, control.as_ref()));
         Self {
             started: Instant::now(),
             session,
@@ -135,11 +135,16 @@ mod tests {
     #[test]
     fn pause_and_cancel() {
         let folder = tempfile::tempdir().unwrap();
-        let job = || Job::load(Path::new("../examples/mixed/simulation.yacs_sim")).unwrap();
+        let job =
+            || yacs::input::Job::load(Path::new("../examples/mixed/simulation.yacs_sim")).unwrap();
         let base = folder.path().join("base");
         yacs::run(&job(), &base, &AtomicBool::new(false)).unwrap();
         for cancel in [false, true] {
-            let w = Worker::start(job(), folder.path().join(cancel.to_string()), true);
+            let w = Worker::start(
+                Simulation::prepare_owned(job()).unwrap(),
+                folder.path().join(cancel.to_string()),
+                true,
+            );
             let start = Instant::now();
             while w.state() != WorkerState::Paused {
                 assert!(start.elapsed() < Duration::from_secs(8) && !w.handle.is_finished());
