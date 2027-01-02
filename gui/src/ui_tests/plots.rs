@@ -361,7 +361,7 @@ fn hide_all_traces_clears_the_plot_without_losing_recordings() {
     app.perform(crate::Action::ResultDir(dir.into())).unwrap();
     app.desktop.panes.layout = crate::panes::Layout::Plots;
     app.hide_left = true;
-    app.comparison = Some(crate::Data::open(dir).unwrap());
+    app.comparison = Some(crate::Data::open(dir).unwrap().into());
     app.data.digital = crate::Data::open(Path::new("../examples/digital/results"))
         .unwrap()
         .digital;
@@ -421,9 +421,24 @@ fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
             }
         };
         // The last × belongs to the last comparison row, then to its current signal.
-        app.comparison = Some(crate::Data::open(&dir).unwrap());
+        app.comparison = Some(crate::Data::open(&dir).unwrap().into());
         click(&ctx, &mut app, &["×"]);
-        assert!(!last_visible(app.comparison.as_ref().unwrap()));
+        let comparison = app.comparison.as_ref().unwrap();
+        if fixture == "divider" {
+            assert!(
+                !comparison
+                    .curve(app.data.analog.last().unwrap())
+                    .unwrap()
+                    .visible
+            );
+        } else {
+            assert!(
+                !comparison
+                    .lane(&app.data.digital.last().unwrap().name)
+                    .unwrap()
+                    .visible
+            );
+        }
         assert!(last_visible(&app.data));
         assert_eq!(app.run.project.measurements.visible, original);
         click(&ctx, &mut app, &["×"]);

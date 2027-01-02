@@ -67,7 +67,7 @@ struct App {
     run: run::Run,
     data: Data,
     previous: Option<PathBuf>,
-    comparison: Option<Data>,
+    comparison: Option<data::Comparison>,
     view: View,
     page: Page,
     step: Option<u8>,

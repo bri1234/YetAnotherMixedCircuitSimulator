@@ -413,7 +413,7 @@ impl App {
                             }
                             TraceAction::HidePrevious(name) => {
                                 if let Some(old) = &mut self.comparison {
-                                    old.set_visible(&name, false);
+                                    old.hide(&name);
                                 }
                             }
                         }

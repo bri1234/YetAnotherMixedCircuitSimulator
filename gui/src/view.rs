@@ -7,7 +7,7 @@ mod navigation;
 mod plots;
 mod sidebar;
 use crate::channels::{Row, grouped};
-use crate::data::{Data, Lane, display, reduce};
+use crate::data::{Comparison, Data, Lane, display, reduce};
 use crate::i18n::Language;
 use cursor::analog_readings;
 use eframe::egui::{self, Color32 as Color, *};
@@ -257,7 +257,7 @@ impl View {
         &mut self,
         ui: &mut Ui,
         d: &Data,
-        comparison: Option<&Data>,
+        comparison: Option<&Comparison>,
         plots: &Plots,
         lang: Language,
     ) -> Option<TraceAction> {
@@ -272,7 +272,7 @@ impl View {
         for (i, c) in d.digital.iter().enumerate().filter(|(_, c)| c.visible) {
             digital.push((i, c, false, d.last()));
             if let Some(data) = comparison
-                && let Some(old) = data.digital.iter().find(|p| p.visible && p.name == c.name)
+                && let Some(old) = data.lane(&c.name).filter(|p| p.visible)
             {
                 digital.push((i, old, true, data.last()));
             }

@@ -41,17 +41,8 @@ impl App {
         match crate::Data::open(path) {
             Ok(mut old) => {
                 old.sync_buses(&self.run.project.measurements.buses);
-                let analog = self.data.analog.iter().any(|c| {
-                    old.analog
-                        .iter()
-                        .any(|p| p.name == c.name && p.quantity == c.quantity)
-                });
-                let digital = self
-                    .data
-                    .digital
-                    .iter()
-                    .any(|c| old.digital.iter().any(|p| p.name == c.name));
-                if !analog && !digital {
+                let old = crate::data::Comparison::from(old);
+                if !old.overlaps(&self.data) {
                     self.message = "no_matching_channels".into();
                     return;
                 }

@@ -1,7 +1,9 @@
 //! Incremental reader for versioned result directories.
 use crate::channels::Channels;
+mod comparison;
 mod reader;
 use crate::measurements::SignalList;
+pub use comparison::Comparison;
 use serde_json::Value;
 use std::path::PathBuf;
 

@@ -59,7 +59,11 @@ impl Plots {
         }
     }
 
-    pub(super) fn rows<'a>(&self, d: &'a Data, comparison: Option<&'a Data>) -> Vec<Plot<'a>> {
+    pub(super) fn rows<'a>(
+        &self,
+        d: &'a Data,
+        comparison: Option<&'a Comparison>,
+    ) -> Vec<Plot<'a>> {
         let mut remaining: HashMap<_, _> = d
             .analog
             .iter()
@@ -76,12 +80,7 @@ impl Plots {
                 .map(|data| {
                     traces
                         .iter()
-                        .filter_map(|&(i, c)| {
-                            data.analog
-                                .iter()
-                                .find(|p| p.visible && p.name == c.name && p.quantity == c.quantity)
-                                .map(|p| (i, p))
-                        })
+                        .filter_map(|&(i, c)| data.curve(c).filter(|p| p.visible).map(|p| (i, p)))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -337,7 +336,7 @@ mod tests {
     fn overlay_skips_missing_or_hidden_signals_and_mirrors_comparison() {
         let mut d = Data::open(Path::new("../examples/divider/results")).unwrap();
         let plots = Plots::load(&json!({"plot_groups":[["missing"],["I(R1.p)","V(out)"]]}));
-        let old = Data::open(&d.dir).unwrap();
+        let old = Comparison::from(Data::open(&d.dir).unwrap());
         let rows = plots.rows(&d, Some(&old));
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].previous && rows[1].previous);
