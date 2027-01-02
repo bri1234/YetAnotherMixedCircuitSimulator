@@ -66,7 +66,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
         &mut app,
         &["Abbrechen", "Messkanäle (9)", "Alle abwählen"],
     );
-    assert_eq!(app.run.channel_count(), 0);
+    assert_eq!(app.run.measurements.channel_count(), 0);
     click(&ctx, &mut app, &["▶ Simulieren"]);
     let start = std::time::Instant::now();
     while app.run.worker.is_some() {
@@ -89,7 +89,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     );
     let result = app.data.dir.clone();
     click(&ctx, &mut app, &["V(clk)"]);
-    assert_eq!(app.run.channel_count(), 1);
+    assert_eq!(app.run.measurements.channel_count(), 1);
     assert!(
         app.data
             .analog
@@ -98,7 +98,7 @@ fn example_opens_ready_to_run_and_duration_updates_the_job() {
     );
     assert_eq!(app.data.dir, result);
     click(&ctx, &mut app, &["Auswahl zurücksetzen"]);
-    assert_eq!(app.run.channel_count(), 9);
+    assert_eq!(app.run.measurements.channel_count(), 9);
 }
 
 /// Verify that one click demo runs without the tour.
@@ -234,11 +234,11 @@ fn recording_dialog_is_independent_of_visible_traces() {
     );
     assert!(app.dialog.is_none());
     assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
-    assert!(!app.run.channels.records("I(R1.p)"));
+    assert!(!app.run.measurements.channels.records("I(R1.p)"));
     app.reset_channels(crate::channels::Selection::Clear);
     assert_eq!(app.run.job().unwrap().analog, ["V(out)"]);
     app.reset_channels(crate::channels::Selection::Restore);
-    assert_eq!(app.run.channel_count(), 1);
+    assert_eq!(app.run.measurements.channel_count(), 1);
     click(&ctx, &mut app, &[settings, "Record all signals", "OK"]);
     assert_eq!(app.run.job().unwrap().analog, initial);
 }

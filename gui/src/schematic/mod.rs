@@ -5,6 +5,7 @@ mod geometry;
 mod model;
 mod sexpr;
 mod toolbar;
+use crate::measurements::Measurements;
 use crate::{
     channels::{Channels, PartAction, domain, part_menu},
     data::Data,
@@ -15,7 +16,7 @@ use anyhow::Result;
 use canvas::{Camera, Hit};
 use eframe::egui::*;
 use model::Drawing;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::time::{Duration, Instant};
 use yacs::input::{Job, list};
 
@@ -138,8 +139,6 @@ pub struct Viewer {
     mode: Mode,
     shift_click: bool,
     first: Option<String>,
-    differences: Vec<[String; 2]>,
-    ground: String,
     query: String,
     heat: bool,
     playing: bool,
@@ -152,16 +151,16 @@ impl Viewer {
     pub fn load(job: &Job, channels: &Channels) -> Result<Self> {
         let drawing =
             Drawing::load(job, channels)?.unwrap_or_else(|| Drawing::generated(job, channels));
-        Ok(Self::new(job, drawing))
+        Ok(Self::new(drawing))
     }
 
     /// Keep a usable schematic from the current job when an external link is stale.
     pub fn from_netlist(job: &Job, channels: &Channels) -> Self {
-        Self::new(job, Drawing::generated(job, channels))
+        Self::new(Drawing::generated(job, channels))
     }
 
     /// Initialise common navigation and measurement state for either source.
-    fn new(job: &Job, drawing: Drawing) -> Self {
+    fn new(drawing: Drawing) -> Self {
         Self {
             drawing,
             page: 0,
@@ -171,9 +170,6 @@ impl Viewer {
             mode: Mode::Auto,
             shift_click: false,
             first: None,
-            ground: job.ground_voltage(),
-            differences: serde_json::from_value(job.spec["voltage_differences"].clone())
-                .unwrap_or_default(),
             query: String::new(),
             heat: false,
             playing: false,
@@ -184,7 +180,6 @@ impl Viewer {
     }
     /// Recover view options after validating a changed project.
     pub fn restore(&mut self, old: Self) {
-        self.differences = old.differences;
         self.heat = old.heat;
         self.page = self
             .drawing
@@ -205,10 +200,14 @@ impl Viewer {
         ctx.request_repaint_after(Duration::from_secs(1));
         self.changed.then(|| self.drawing.source.clone())
     }
-    /// Keep derived measurements current even when only the scope is visible.
-    pub fn hidden(&mut self, out: &Value, data: &mut Data) {
+    /// Stop cursor playback when the schematic is hidden.
+    pub fn hidden(&mut self) {
         self.playing = false;
-        self.derive(out, data);
+    }
+
+    /// Discard an unfinished voltage pair when clearing or restoring probes.
+    pub fn cancel_probe(&mut self) {
+        self.first = None;
     }
 
     pub fn locate(&mut self, id: &str) {
@@ -224,20 +223,8 @@ impl Viewer {
         }
     }
 
-    /// Add or remove a measurement without affecting existing result files.
-    fn select(out: &mut Value, name: &str, on: bool) {
-        let Some(items) = out[domain(name)].as_array_mut() else {
-            return;
-        };
-        if on && !items.iter().any(|v| v == name) {
-            items.push(json!(name))
-        }
-        if !on {
-            items.retain(|v| v != name)
-        }
-    }
     /// Preserve the order of the two clicks for V(first) minus V(second).
-    fn click(&mut self, hit: Hit, out: &mut Value, data: &mut Data) {
+    fn click(&mut self, hit: Hit, measurements: &mut Measurements, data: &mut Data) {
         match hit {
             Hit::Sheet(i) => {
                 self.page = i;
@@ -254,79 +241,30 @@ impl Viewer {
                             self.first = Some(a);
                             return;
                         }
-                        for node in [&a, &name] {
-                            if node != &self.ground {
-                                Self::select(out, node, true);
-                            }
-                        }
-                        for c in &mut data.analog {
-                            if c.name == a || c.name == name {
-                                c.visible = true;
-                            }
-                        }
-                        let curve = format!("{a} − {name}");
-                        if let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
-                            c.visible = true
-                        }
-                        let pair = [a, name];
-                        if !self.differences.contains(&pair) {
-                            self.differences.push(pair)
-                        }
+                        measurements.add_difference([a, name], data);
                         self.set_mode(Mode::Auto);
                     } else {
                         self.first = Some(name)
                     }
                 } else {
-                    let enable = !list(&out[domain(&name)]).any(|v| v == &name);
-                    Self::select(out, &name, enable);
-                    data.set_visible(&name, enable);
+                    measurements.toggle(&name, data);
                 }
             }
         }
     }
-    /// Resolve derived traces as soon as both underlying curves have been recorded.
-    fn derive(&mut self, out: &Value, data: &mut Data) {
-        self.differences.retain(|pair| {
-            pair.iter()
-                .all(|n| n == &self.ground || list(&out["analog"]).any(|v| v == n))
-                && data.probe_difference(pair, &self.ground)
-        });
-    }
-    /// Restore saved probes even if their derived samples are already cached.
-    pub fn reset_differences(&mut self, spec: &Value, data: &mut Data) {
-        self.first = None;
-        self.differences =
-            serde_json::from_value(spec["voltage_differences"].clone()).unwrap_or_default();
-        for [a, b] in &self.differences {
-            let name = format!("{a} − {b}");
-            if let Some(c) = data.analog.iter_mut().find(|c| c.name == name) {
-                c.visible = true;
-            }
-        }
-    }
-
-    /// Persist ordered voltage pairs with the job and run snapshot.
-    pub fn sync(&self, spec: &mut Value) {
-        if self.differences.is_empty() {
-            if let Some(s) = spec.as_object_mut() {
-                s.remove("voltage_differences");
-            }
-        } else {
-            spec["voltage_differences"] = json!(self.differences);
-        }
-    }
+    /// Render the drawing and dispatch probe edits to the shared model.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         l: Language,
-        channels: &Channels,
-        out: &mut Value,
+        measurements: &mut Measurements,
         data: &mut Data,
         view: &mut View,
     ) -> bool {
         let ready = !data.meta.is_null();
         let mut edited = false;
-        self.derive(out, data);
+        let channels = &measurements.channels;
+        let out = &measurements.visible;
         if !ready {
             self.playing = false;
         }
@@ -373,9 +311,9 @@ impl Viewer {
             if fit_inline {
                 self.fit_button(ui, l);
             }
-            if !self.differences.is_empty() {
-                ui.menu_button(format!("ΔV ({})", self.differences.len()), |ui| {
-                    self.differences.retain(|[a, b]| {
+            if !measurements.differences.is_empty() {
+                ui.menu_button(format!("ΔV ({})", measurements.differences.len()), |ui| {
+                    measurements.differences.retain(|[a, b]| {
                         let curve = format!("{a} − {b}");
                         let label = Signals {
                             view,
@@ -389,8 +327,8 @@ impl Viewer {
                             .small_button(format!("{label}  ×"))
                             .on_hover_text(l.t("remove_difference"))
                             .clicked();
-                        if !keep && let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
-                            c.visible = false
+                        if !keep {
+                            data.set_visible(&curve, false);
                         }
                         keep
                     });
@@ -483,13 +421,9 @@ impl Viewer {
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(&self.hover);
             if clicked && available {
-                Self::select(out, name, enable);
-                if ready {
-                    if enable {
-                        data.component_voltage(name, channels);
-                        view.reveal = Some(name.to_owned());
-                    }
-                    data.set_visible(name, enable);
+                measurements.toggle(name, data);
+                if ready && enable {
+                    view.reveal = Some(name.to_owned());
                 }
                 return true;
             }
@@ -615,8 +549,7 @@ impl Viewer {
                     view.reveal = added;
                 }
             }
-            self.click(hit, out, data);
-            self.derive(out, data);
+            self.click(hit, measurements, data);
         }
         edited
     }

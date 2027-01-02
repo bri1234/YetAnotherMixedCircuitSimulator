@@ -354,12 +354,15 @@ impl Channels {
     }
 }
 
-fn set_selected(out: &mut Value, signal: &str, enabled: bool) {
-    let selected = out[domain(signal)].as_array_mut().unwrap();
-    if enabled {
-        selected.push(json!(signal));
-    } else {
+/// Keep the persisted order stable when multiple controls select the same signal.
+pub(crate) fn set_selected(out: &mut Value, signal: &str, enabled: bool) {
+    let Some(selected) = out[domain(signal)].as_array_mut() else {
+        return;
+    };
+    if !enabled {
         selected.retain(|v| v != signal);
+    } else if !selected.iter().any(|v| v == signal) {
+        selected.push(json!(signal));
     }
 }
 

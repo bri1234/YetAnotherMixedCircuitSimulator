@@ -48,7 +48,7 @@ fn result_layouts_keep_traces_in_view() {
                 let channels = button(&format!(
                     "{} ({})",
                     l.t("channels"),
-                    app.run.channel_count()
+                    app.run.measurements.channel_count()
                 ));
                 // Font metrics determine whether the caption fits in narrow windows.
                 let settings = if size.x == 760.
@@ -279,7 +279,7 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     pointer(&mut app, labels["b"], primary, None);
     pointer(&mut app, labels["b"], primary, Some(false));
     click(&ctx, &mut app, &["Erstellen"]);
-    assert_eq!(app.run.channels.buses[0].bits, ["b", "a"]);
+    assert_eq!(app.run.measurements.channels.buses[0].bits, ["b", "a"]);
     assert_eq!(app.data.digital[3].at(0., 0, 2), "0x1");
     assert!(app.data.digital[..3].iter().all(|c| !c.visible));
 
@@ -300,7 +300,7 @@ fn edit_a_bus_on_existing_results_without_rerunning() {
     menu(&mut app);
     click(&ctx, &mut app, &["Bus löschen"]);
     assert_eq!(app.data.digital.len(), 3);
-    assert!(app.run.channels.buses.is_empty());
+    assert!(app.run.measurements.channels.buses.is_empty());
     assert!(app.run.spec.get("display_buses").is_none());
 }
 
@@ -318,11 +318,11 @@ fn counter_bus_from_recorded_bits_can_be_saved_and_hidden() {
     let output = app.run.job().unwrap().digital;
     let labels = click(&ctx, &mut app, &["+ Bus", "Erstellen"]);
     assert!(labels.contains_key("U1.Q[3:0]"));
-    let bus = &app.run.channels.buses[0];
+    let bus = &app.run.measurements.channels.buses[0];
     assert_eq!(bus.bits, ["U1.Q0", "U1.Q1", "U1.Q2", "U1.Q3"]);
     assert_eq!(app.run.job().unwrap().digital, output);
     click(&ctx, &mut app, &["Dez"]);
-    assert_eq!(app.run.channels.buses[0].radix, 10);
+    assert_eq!(app.run.measurements.channels.buses[0].radix, 10);
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("bus.yacs_sim");
@@ -332,17 +332,19 @@ fn counter_bus_from_recorded_bits_can_be_saved_and_hidden() {
     let results = dir.path().join("output");
     yacs::run(&job, &results, &std::sync::atomic::AtomicBool::new(false)).unwrap();
     app.data = crate::Data::open(&results).unwrap();
-    app.data
-        .apply_visibility(&app.run.visible, &app.run.channels);
+    app.data.apply_visibility(
+        &app.run.measurements.visible,
+        &app.run.measurements.channels,
+    );
     let bus = app.data.digital.last().unwrap();
     assert_eq!(bus.name, "U1.Q[3:0]");
     assert!(bus.visible);
     assert!(bus.events.iter().any(|e| e.2 == "0010"));
     assert_eq!(bus.radix(2), 10);
-    assert_eq!(app.data.selection(), app.run.visible);
+    assert_eq!(app.data.selection(), app.run.measurements.visible);
     app.reset_channels(crate::channels::Selection::Clear);
     assert!(!app.data.digital.last().unwrap().visible);
-    assert_eq!(app.run.channel_count(), 0);
+    assert_eq!(app.run.measurements.channel_count(), 0);
     app.reset_channels(crate::channels::Selection::Restore);
     assert!(app.data.digital.last().unwrap().visible);
 }
@@ -364,10 +366,11 @@ fn hide_all_traces_clears_the_plot_without_losing_recordings() {
     app.data.digital = crate::Data::open(Path::new("../examples/digital/results"))
         .unwrap()
         .digital;
-    app.data.component_voltage("U(R2)", &app.run.channels);
+    app.data
+        .component_voltage("U(R2)", &app.run.measurements.channels);
     app.data.set_visible("U(R2)", true);
     app.data.difference(0, 2);
-    app.run.visible = app.data.selection();
+    app.run.measurements.visible = app.data.selection();
     assert_eq!(app.data.analog.len(), 4);
     let original = app.run.spec.clone();
     let cursors = app.view.cursor;
@@ -385,8 +388,8 @@ fn hide_all_traces_clears_the_plot_without_losing_recordings() {
             .iter()
             .all(|c| !c.visible && !c.events.is_empty())
     );
-    assert_eq!(app.run.channel_count(), 0);
-    assert_eq!(app.run.visible, app.data.selection());
+    assert_eq!(app.run.measurements.channel_count(), 0);
+    assert_eq!(app.run.measurements.visible, app.data.selection());
     assert_eq!(app.run.spec, original);
     assert_eq!(app.view.cursor, cursors);
     app.perform(crate::Action::Recommend).unwrap();
@@ -406,7 +409,7 @@ fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
         app.hide_left = true;
         let original = app.data.selection();
         let cursors = app.view.cursor;
-        let count = app.run.channel_count();
+        let count = app.run.measurements.channel_count();
         let last_visible = |d: &crate::Data| {
             if fixture == "divider" {
                 let c = d.analog.last().unwrap();
@@ -423,11 +426,11 @@ fn close_trace_keeps_samples_selection_and_cursors_in_sync() {
         click(&ctx, &mut app, &["×"]);
         assert!(!last_visible(app.comparison.as_ref().unwrap()));
         assert!(last_visible(&app.data));
-        assert_eq!(app.run.visible, original);
+        assert_eq!(app.run.measurements.visible, original);
         click(&ctx, &mut app, &["×"]);
         assert!(!last_visible(&app.data));
-        assert_eq!(app.run.channel_count(), count - 1);
-        assert_eq!(app.run.visible, app.data.selection());
+        assert_eq!(app.run.measurements.channel_count(), count - 1);
+        assert_eq!(app.run.measurements.visible, app.data.selection());
         assert_eq!(app.view.cursor, cursors);
         app.perform(crate::Action::Recommend).unwrap();
         assert!(last_visible(&app.data));

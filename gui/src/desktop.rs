@@ -37,7 +37,7 @@ impl App {
         };
         match crate::Data::open(path) {
             Ok(mut old) => {
-                old.sync_buses(&self.run.channels.buses);
+                old.sync_buses(&self.run.measurements.channels.buses);
                 let analog = self.data.analog.iter().any(|c| {
                     old.analog
                         .iter()
@@ -62,8 +62,8 @@ impl App {
     }
 
     fn toggle_channels(&mut self, ctx: &Context) {
-        if self.run.channels.properties && ctx.screen_rect().width() < 980. {
-            self.run.channels.properties = false;
+        if self.run.measurements.channels.properties && ctx.screen_rect().width() < 980. {
+            self.run.measurements.channels.properties = false;
             self.hide_left = false;
         } else {
             self.hide_left = !self.hide_left;
@@ -128,8 +128,8 @@ impl App {
         let job = !self.run.spec.is_null();
         let results = !self.data.meta.is_null();
         let has_workspace = job || results;
-        let mut channels_visible =
-            !self.hide_left && !(self.run.channels.properties && ctx.screen_rect().width() < 980.);
+        let mut channels_visible = !self.hide_left
+            && !(self.run.measurements.channels.properties && ctx.screen_rect().width() < 980.);
         let channels_tip = l.tip(if channels_visible {
             "hide_channels"
         } else {
@@ -234,13 +234,15 @@ impl App {
                     if ui
                         .add_enabled(
                             work && job,
-                            Button::new(l.t("properties")).selected(self.run.channels.properties),
+                            Button::new(l.t("properties"))
+                                .selected(self.run.measurements.channels.properties),
                         )
                         .on_hover_text(l.tip("properties"))
                         .on_disabled_hover_text(l.tip("properties"))
                         .clicked()
                     {
-                        self.run.channels.properties = !self.run.channels.properties;
+                        self.run.measurements.channels.properties =
+                            !self.run.measurements.channels.properties;
                         ui.close_menu();
                     }
                     if ui
@@ -341,7 +343,11 @@ impl App {
                             ui.separator();
                         }
                         let label = if job {
-                            format!("{} ({})", l.t("channels"), self.run.channel_count())
+                            format!(
+                                "{} ({})",
+                                l.t("channels"),
+                                self.run.measurements.channel_count()
+                            )
                         } else {
                             l.t("channels").to_owned()
                         };
@@ -404,7 +410,8 @@ impl App {
                     if self.smoke_test {
                         assert!(class == ViewportClass::Immediate);
                     }
-                    self.editor.show(ctx, l, &self.run.channels.libraries);
+                    self.editor
+                        .show(ctx, l, &self.run.measurements.channels.libraries);
                 },
             );
         }

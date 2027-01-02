@@ -203,7 +203,7 @@ pub struct Draft {
 
 impl Draft {
     fn new(app: &App, index: Option<usize>) -> Self {
-        let channels = &app.run.channels;
+        let channels = &app.run.measurements.channels;
         let mut names: Vec<_> = if app.data.meta.is_null() {
             channels
                 .digital_names()
@@ -254,7 +254,7 @@ impl Draft {
 }
 
 fn available_name(app: &App, name: &str, except: Option<usize>) -> bool {
-    !app.run.channels.contains(name)
+    !app.run.measurements.channels.contains(name)
         && !app
             .data
             .digital
@@ -262,6 +262,7 @@ fn available_name(app: &App, name: &str, except: Option<usize>) -> bool {
             .any(|c| c.bus.is_none() && c.name == name)
         && !app
             .run
+            .measurements
             .channels
             .buses
             .iter()
@@ -329,11 +330,11 @@ impl Draft {
             app.reveal_plots();
         }
         if let Some(i) = self.index {
-            app.run.channels.buses[i] = bus;
+            app.run.measurements.channels.buses[i] = bus;
         } else {
-            app.run.channels.buses.push(bus);
+            app.run.measurements.channels.buses.push(bus);
         }
-        app.run.channels.query.clear();
+        app.run.measurements.channels.query.clear();
         app.desktop.collapsed_channels.remove("display_buses");
         app.bus_changed(true);
     }
@@ -457,7 +458,7 @@ impl Draft {
 
 impl App {
     fn bus_changed(&mut self, definition: bool) {
-        let buses = &self.run.channels.buses;
+        let buses = &self.run.measurements.channels.buses;
         if definition {
             save(&mut self.run.spec, buses);
         }
@@ -471,15 +472,20 @@ impl App {
         if add {
             self.dialog = Some(Dialog::Bus(Box::new(Draft::new(self, None))));
         }
-        let query = self.run.channels.filter();
-        let buses = &self.run.channels.buses;
+        let query = self.run.measurements.channels.filter();
+        let buses = &self.run.measurements.channels.buses;
         if !buses.iter().any(|b| b.name.to_lowercase().contains(&query)) {
             return;
         }
         let active = if self.data.meta.is_null() {
             buses
                 .iter()
-                .filter(|b| b.visible && b.bits.iter().all(|n| self.run.channels.records(n)))
+                .filter(|b| {
+                    b.visible
+                        && b.bits
+                            .iter()
+                            .all(|n| self.run.measurements.channels.records(n))
+                })
                 .count()
         } else {
             self.data
@@ -511,7 +517,8 @@ impl App {
                         let ready = lane.is_some()
                             || self.data.meta.is_null()
                                 && bus.bits.iter().all(|n| {
-                                    self.run.channels.contains(n) && self.run.channels.records(n)
+                                    self.run.measurements.channels.contains(n)
+                                        && self.run.measurements.channels.records(n)
                                 });
                         let mut visible = bus.visible && ready;
                         let mut base = bus.radix;
@@ -563,12 +570,12 @@ impl App {
             collapsed.insert(key.into());
         }
         if let Some(i) = delete {
-            self.run.channels.buses.remove(i);
+            self.run.measurements.channels.buses.remove(i);
             self.bus_changed(true);
         } else if let Some(i) = edit {
             self.dialog = Some(Dialog::Bus(Box::new(Draft::new(self, Some(i)))));
         } else if let Some((i, visible, base)) = update {
-            let bus = &mut self.run.channels.buses[i];
+            let bus = &mut self.run.measurements.channels.buses[i];
             let changed = bus.radix != base;
             let reveal = visible && !bus.visible;
             bus.visible = visible;

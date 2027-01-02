@@ -13,7 +13,7 @@ use eframe::egui::*;
 impl App {
     pub fn choose_channels(&mut self) {
         self.hide_left = false;
-        self.run.channels.properties = false;
+        self.run.measurements.channels.properties = false;
     }
 
     pub fn set_step(&mut self, n: u8) {
@@ -119,10 +119,10 @@ impl App {
     fn handle_part(&mut self, ctx: &Context, l: Language, action: PartAction) {
         match action {
             PartAction::Properties(id) => {
-                self.run.channels.inspect(id);
+                self.run.measurements.channels.inspect(id);
             }
             PartAction::EditModel(id) => {
-                if let Some(source) = self.run.channels.model(&id) {
+                if let Some(source) = self.run.measurements.channels.model(&id) {
                     let was_open = self.editor.open;
                     match self.editor.open_model(source, l) {
                         Ok(true) if was_open => {
@@ -137,14 +137,14 @@ impl App {
     }
 
     fn channels_panel(&mut self, ui: &mut Ui, l: Language) {
-        if let Some(reset) = self.run.channels.controls(ui, l) {
+        if let Some(reset) = self.run.measurements.channels.controls(ui, l) {
             self.reset_channels(reset);
         }
         if self.data.meta.is_null() {
             let add_bus = !self.run.spec.is_null()
-                && self.run.channels.select(
+                && self.run.measurements.channels.select(
                     ui,
-                    &mut self.run.visible,
+                    &mut self.run.measurements.visible,
                     l,
                     &mut self.desktop.collapsed_channels,
                 );
@@ -154,16 +154,16 @@ impl App {
                 ui,
                 &mut self.data,
                 l,
-                &self.run.channels,
+                &self.run.measurements.channels,
                 &mut self.desktop.collapsed_channels,
             );
             self.bus_panel(ui, l, add_bus);
             if self
                 .view
-                .trace_options(ui, &mut self.data, l, &self.run.channels)
+                .trace_options(ui, &mut self.data, l, &self.run.measurements.channels)
                 || changed
             {
-                self.run.visible = self.data.selection();
+                self.run.measurements.read_selection(&mut self.data);
                 self.reveal_plots();
             }
         }
@@ -177,35 +177,17 @@ impl App {
 
     pub fn reset_channels(&mut self, action: Selection) {
         self.view.reveal = None;
-        let original = crate::bus::load(&self.run.original);
-        for bus in &mut self.run.channels.buses {
-            bus.visible = matches!(action, Selection::Restore)
-                && original.iter().any(|b| b.name == bus.name && b.visible);
-        }
-        self.run.visible = match action {
-            Selection::Clear => serde_json::json!({"analog": [], "digital": []}),
-            Selection::Restore if self.run.original.is_null() => self.data.meta_selection(),
-            Selection::Restore => crate::channels::initial(&self.run.original),
-        };
-        if self.data.meta.is_null() {
-            self.run.restrict_visibility();
-        } else {
-            self.data
-                .apply_visibility(&self.run.visible, &self.run.channels);
-            self.run.visible = self.data.selection();
-            self.reveal_plots();
-        }
+        self.run
+            .measurements
+            .reset(action, &self.run.original, &mut self.data);
         if let Some(drawing) = &mut self.run.drawing {
-            let spec = match action {
-                Selection::Clear => &serde_json::Value::Null,
-                Selection::Restore => &self.run.original,
-            };
-            drawing.reset_differences(spec, &mut self.data);
+            drawing.cancel_probe();
         }
+        self.reveal_plots();
     }
 
     fn properties(&mut self, ui: &mut Ui, l: Language) {
-        let c = &mut self.run.channels;
+        let c = &mut self.run.measurements.channels;
         ui.horizontal(|ui| {
             ui.heading(l.t("properties"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -222,12 +204,12 @@ impl App {
         }
         ui.separator();
         ScrollArea::vertical()
-            .id_salt(("property_scroll", &self.run.channels.selected))
+            .id_salt(("property_scroll", &self.run.measurements.channels.selected))
             .show(ui, |ui| self.part_details(ui, l));
     }
 
     fn part_details(&mut self, ui: &mut Ui, l: Language) {
-        let c = &self.run.channels;
+        let c = &self.run.measurements.channels;
         let Some(id) = &c.selected else {
             ui.weak(l.t("choose_part"));
             return;
@@ -309,7 +291,7 @@ impl App {
                 });
             });
         }
-        let inspect = self.run.channels.properties;
+        let inspect = self.run.measurements.channels.properties;
         let width = ctx.available_rect().width();
         if !self.hide_left && (!inspect || width >= 980.) {
             let dock = if self.desktop.reverse {
@@ -369,6 +351,7 @@ impl App {
                     !self.data.meta.is_null(),
                     l,
                 );
+                self.run.measurements.derive(&mut self.data);
                 let mut probe_changed = false;
                 if let Some(drawing) = &mut self.run.drawing {
                     if let Some(rect) = sheet {
@@ -376,8 +359,7 @@ impl App {
                         probe_changed = drawing.show(
                             &mut sheet_ui,
                             l,
-                            &self.run.channels,
-                            &mut self.run.visible,
+                            &mut self.run.measurements,
                             &mut self.data,
                             &mut self.view,
                         );
@@ -385,7 +367,7 @@ impl App {
                             self.handle_part(ctx, l, action);
                         }
                     } else {
-                        drawing.hidden(&self.run.visible, &mut self.data);
+                        drawing.hidden();
                     }
                 }
                 if probe_changed {
@@ -408,12 +390,12 @@ impl App {
                         &mut scope,
                         &self.data,
                         self.comparison.as_ref(),
-                        &self.run.plots,
+                        &self.run.measurements.plots,
                         l,
                     ) {
                         match action {
                             TraceAction::Move(name, destination) => {
-                                self.run.plots.move_trace(
+                                self.run.measurements.plots.move_trace(
                                     &self.data,
                                     &name,
                                     destination,
@@ -423,13 +405,7 @@ impl App {
                             }
                             TraceAction::HideAll => self.reset_channels(Selection::Clear),
                             TraceAction::HideCurrent(name) => {
-                                if let Some(bus) =
-                                    self.run.channels.buses.iter_mut().find(|b| b.name == name)
-                                {
-                                    bus.visible = false;
-                                }
-                                self.data.set_visible(&name, false);
-                                self.run.visible = self.data.selection();
+                                self.run.measurements.hide(&name, &mut self.data);
                             }
                             TraceAction::HidePrevious(name) => {
                                 if let Some(old) = &mut self.comparison {
@@ -486,7 +462,9 @@ impl App {
                     ));
                 });
                 for key in ["analog", "digital"] {
-                    let selected = list(&self.run.visible[key]).map(text).collect::<Vec<_>>();
+                    let selected = list(&self.run.measurements.visible[key])
+                        .map(text)
+                        .collect::<Vec<_>>();
                     ui.horizontal_wrapped(|ui| {
                         ui.strong(format!("{}  ({})", l.t(key), selected.len()));
                         for name in selected {

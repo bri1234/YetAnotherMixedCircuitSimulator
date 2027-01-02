@@ -98,13 +98,10 @@ pub struct Run {
     pub file: PathBuf,
     pub spec: Value,
     pub original: Value,
-    pub plots: crate::view::Plots,
+    pub measurements: crate::measurements::Measurements,
     pub duration: DurationInput,
-    /// Only the presentation changes when the user clicks a probe.
-    pub visible: Value,
     pub drawing: Option<crate::schematic::Viewer>,
     pub drawing_issue: String,
-    pub channels: Channels,
     pub started: Option<std::time::Instant>,
     pub automatic: bool,
     pub diagnostics: bool,
@@ -112,27 +109,6 @@ pub struct Run {
     output: Option<PathBuf>,
 }
 impl Run {
-    pub fn channel_count(&self) -> usize {
-        ["analog", "digital"]
-            .iter()
-            .map(|key| self.visible[key].as_array().map_or(0, Vec::len))
-            .sum::<usize>()
-            + self
-                .channels
-                .buses
-                .iter()
-                .filter(|b| b.visible && b.bits.iter().all(|n| self.channels.records(n)))
-                .count()
-    }
-
-    pub fn restrict_visibility(&mut self) {
-        for kind in ["analog", "digital"] {
-            if let Some(names) = self.visible[kind].as_array_mut() {
-                names.retain(|v| self.channels.records(text(v)));
-            }
-        }
-    }
-
     pub fn update_duration(&mut self) {
         if let Some((value, unit)) = self.duration.parsed() {
             self.spec["analysis"]["stop"] = json!(format!("{value} {unit}"));
@@ -161,9 +137,7 @@ impl Run {
         };
         self.duration = DurationInput::from_stop(&spec["analysis"]["stop"], job.stop);
         self.file = file;
-        self.channels = channels;
-        self.visible = channels::initial(&spec);
-        self.plots = crate::view::Plots::load(&spec);
+        self.measurements = crate::measurements::Measurements::new(channels, &spec);
         self.original = spec.clone();
         self.spec = spec;
         self.output = None;
@@ -177,15 +151,7 @@ impl Run {
     pub fn job(&self) -> Result<Job> {
         ensure!(self.duration.valid(), "invalid_duration");
         let mut spec = self.spec.clone();
-        if spec["recording"] != "selected" {
-            self.channels.record_all(&mut spec["output"]);
-        }
-        spec["visible"] = self.visible.clone();
-        crate::bus::save(&mut spec, &self.channels.buses);
-        if let Some(drawing) = &self.drawing {
-            drawing.sync(&mut spec);
-        }
-        channels::restrict_view(&mut spec, &self.channels);
+        self.measurements.write_to(&mut spec);
         let job = Job::from_spec(self.file.clone(), spec)?;
         yacs::check(&job)?;
         Ok(job)
@@ -234,7 +200,7 @@ impl Run {
         fs::write(&job.file, serde_json::to_vec_pretty(&job.spec)?)?;
         let output = self.output.take().unwrap_or_else(|| root.join("output"));
         self.started = Some(std::time::Instant::now());
-        self.visible = job.spec["visible"].clone();
+        self.measurements.visible = job.spec["visible"].clone();
         self.worker = Some(Worker::start(job, output, self.paused_start));
         self.attempts.clear();
         Ok(())
@@ -328,7 +294,7 @@ impl App {
             self.data.refresh()
         } else if w.dir.join("metadata.json").is_file() {
             Data::open(&w.dir).map(|mut d| {
-                d.apply_visibility(&self.run.visible, &self.run.channels);
+                self.run.measurements.apply_to(&mut d);
                 self.data = d;
                 self.view = View::default();
                 self.view.fit(&self.data);

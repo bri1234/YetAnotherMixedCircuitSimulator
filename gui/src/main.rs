@@ -11,6 +11,7 @@ mod editor;
 mod feedback;
 mod home;
 mod i18n;
+mod measurements;
 mod panes;
 mod run;
 mod schematic;
@@ -290,10 +291,10 @@ mod workflow {
         let original = app.run.spec.clone();
         app.perform(Action::Check).unwrap();
         assert_eq!(app.step, Some(3));
-        app.run.visible["analog"] = json!([]);
+        app.run.measurements.visible["analog"] = json!([]);
         app.perform(Action::Recommend).unwrap();
         assert_eq!(app.run.spec, original);
-        assert_eq!(app.run.visible, channels::initial(&original));
+        assert_eq!(app.run.measurements.visible, channels::initial(&original));
         app.set_step(4);
         for theme in [Theme::Light, Theme::Dark] {
             ctx.set_theme(theme);

@@ -141,7 +141,7 @@ fn sidebar_toggle_close_and_view_menu_stay_in_sync() {
         assert!(!app.hide_left);
         click(&ctx, &mut app, &["Messkanäle (9)"]);
         assert!(app.hide_left);
-        assert_eq!(app.run.channel_count(), 9);
+        assert_eq!(app.run.measurements.channel_count(), 9);
     }
     assert!(ctx.fonts(|fonts| fonts.has_glyph(&eframe::egui::FontId::proportional(15.), '⚙')));
 }
@@ -157,7 +157,7 @@ fn properties_panel_filters_parts_independently_of_the_channels() {
         ..Default::default()
     };
     app.perform(crate::Action::Example("counter")).unwrap();
-    let initial = app.run.visible.clone();
+    let initial = app.run.measurements.visible.clone();
     let resize = |app: &mut crate::App, size| {
         let _ = ctx.run(
             RawInput {
@@ -181,8 +181,11 @@ fn properties_panel_filters_parts_independently_of_the_channels() {
     assert!(labels.contains_key("Im Schaltplan zeigen"));
     assert!(labels["Anschlüsse"].y > labels["R1   resistor"].y);
     assert!(labels.contains_key("1 kOhm"));
-    assert_eq!(app.run.channels.selected.as_deref(), Some("R1"));
-    assert_eq!(app.run.channels.filter(), "");
+    assert_eq!(
+        app.run.measurements.channels.selected.as_deref(),
+        Some("R1")
+    );
+    assert_eq!(app.run.measurements.channels.filter(), "");
     resize(&mut app, vec2(760., 500.));
     let narrow = click(&ctx, &mut app, &[]);
     assert!(narrow.contains_key("Bauteile und Anschlüsse"));
@@ -190,7 +193,7 @@ fn properties_panel_filters_parts_independently_of_the_channels() {
     let channels = click(&ctx, &mut app, &["Messkanäle (9)"]);
     assert!(channels.contains_key("Messkanal suchen"));
     assert!(!channels.contains_key("Bauteile und Anschlüsse"));
-    assert_eq!(app.run.visible, initial);
+    assert_eq!(app.run.measurements.visible, initial);
 }
 
 /// Verify that result actions are in the file and view menus.

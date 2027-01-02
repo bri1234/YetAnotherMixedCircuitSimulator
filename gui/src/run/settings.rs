@@ -20,7 +20,7 @@ impl SimulationSettings {
         let selected_only = run.spec["recording"] == "selected";
         let mut signals = run.spec["output"].clone();
         if !selected_only {
-            run.channels.record_all(&mut signals);
+            run.measurements.channels.record_all(&mut signals);
         }
         Self {
             selected_only,
@@ -44,18 +44,20 @@ impl SimulationSettings {
             ensure!(self.count() > 0, "record_empty");
             candidate["recording"] = json!("selected");
             candidate["output"] = self.signals.clone();
-            channels::restrict_view(&mut candidate, &run.channels);
+            channels::restrict_view(&mut candidate, &run.measurements.channels);
         } else if candidate["recording"] == "selected" {
             candidate["recording"] = json!("all");
             // Restore the file's order so returning to all signals keeps trace colours stable.
             candidate["output"] = run.original["output"].clone();
-            run.channels.record_all(&mut candidate["output"]);
+            run.measurements
+                .channels
+                .record_all(&mut candidate["output"]);
         }
         let candidate = Job::from_spec(run.file.clone(), candidate)?.spec;
         if let Some(dir) = &self.output {
             ensure!(fs::read_dir(dir)?.next().is_none(), "output_not_empty");
         }
-        run.channels.update_recording(&candidate);
+        run.measurements.channels.update_recording(&candidate);
         run.spec = candidate;
         run.automatic = self.automatic;
         run.paused_start = self.paused_start;
@@ -306,12 +308,15 @@ mod tests {
         draft.signals["analog"] = json!(["V(out_n)"]);
         draft.signals["digital"] = json!(["U1A.Y"]);
         draft.apply(&mut run).unwrap();
-        run.visible["digital"] = json!([]);
+        run.measurements.visible["digital"] = json!([]);
         let file = dir.path().join("limited.yacs_sim");
         run.save_as(&file).unwrap();
         let mut saved = Run::default();
         saved.load(&file).unwrap();
-        assert_eq!(saved.visible, json!({"analog":["V(out_n)"], "digital":[]}));
+        assert_eq!(
+            saved.measurements.visible,
+            json!({"analog":["V(out_n)"], "digital":[]})
+        );
         assert!(SimulationSettings::new(&saved).selected_only);
         saved.duration.value = "160".into();
         saved.update_duration();
@@ -419,7 +424,7 @@ mod tests {
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
         let old = Job::load(&run.file).unwrap();
-        run.visible["analog"] = json!(["I(R1.n)"]);
+        run.measurements.visible["analog"] = json!(["I(R1.n)"]);
         let legacy = dir.path().join("copy.json");
         assert!(run.save_as(&legacy).is_err());
         assert!(!legacy.exists());
@@ -435,10 +440,10 @@ mod tests {
         assert!((saved.max_step - 2e-5).abs() < 1e-18);
         assert_eq!(saved.circuit_file, old.circuit_file);
         assert!(saved.analog.len() > old.analog.len());
-        assert_eq!(saved.spec["visible"], run.visible);
+        assert_eq!(saved.spec["visible"], run.measurements.visible);
         let mut reopened = Run::default();
         reopened.load(&copy).unwrap();
-        assert_eq!(reopened.visible, run.visible);
+        assert_eq!(reopened.measurements.visible, run.measurements.visible);
         assert_eq!(reopened.job().unwrap().analog, saved.analog);
         assert_eq!(Job::load(&old.file).unwrap().spec, old.spec);
         yacs::check(&saved).unwrap();

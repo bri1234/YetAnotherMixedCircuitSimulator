@@ -56,7 +56,7 @@ impl Dialog {
                     return false;
                 }
                 if app.data.meta.is_null() {
-                    app.run.restrict_visibility();
+                    app.run.measurements.restrict_visibility();
                 }
                 error.clear();
                 if app.message == "valid_job" {
@@ -167,7 +167,9 @@ impl App {
                             ui.checkbox(reopen, l.t("reopen"));
                             ui.checkbox(reverse, l.t("swap"));
                         }
-                        Dialog::Simulation { draft, .. } => draft.show(ui, l, &self.run.channels),
+                        Dialog::Simulation { draft, .. } => {
+                            draft.show(ui, l, &self.run.measurements.channels)
+                        }
                         Dialog::Bus(draft) => draft.show(ui, l),
                     });
                 if let Dialog::Simulation { error, .. } = &dialog

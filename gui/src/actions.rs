@@ -38,7 +38,7 @@ impl App {
         self.page = Page::Work;
         self.data = Data::default();
         self.view = View::default();
-        self.hide_left = self.run.channel_count() > 0;
+        self.hide_left = self.run.measurements.channel_count() > 0;
         self.console = None;
         self.message.clear();
         if self.step.is_some() {
@@ -164,7 +164,10 @@ impl App {
                         "no_project"
                     );
                     yacs::kicad::attach(&src, dir)?;
-                    self.run.drawing = Some(schematic::Viewer::load(&job, &self.run.channels)?);
+                    self.run.drawing = Some(schematic::Viewer::load(
+                        &job,
+                        &self.run.measurements.channels,
+                    )?);
                     self.run.drawing_issue.clear();
                     self.message.clear();
                 }
@@ -217,24 +220,18 @@ impl App {
                     if refresh {
                         let pending = self.run.spec.clone();
                         let duration = self.run.duration.clone();
-                        let mut visible = self.run.visible.clone();
+                        let visible = self.run.measurements.visible.clone();
+                        let differences = self.run.measurements.differences.clone();
                         let previous = self.run.drawing.take();
                         self.load_job(&file)?;
                         if let (Some(new), Some(old)) = (&mut self.run.drawing, previous) {
                             new.restore(old);
                         }
-                        for kind in ["analog", "digital"] {
-                            if let Some(names) = visible[kind].as_array_mut() {
-                                names.retain(|name| self.run.channels.contains(text(name)));
-                            }
-                        }
-                        self.run.visible = visible;
-                        self.run.plots = view::Plots::load(&pending);
-                        self.run.channels.buses = bus::load(&pending);
-                        self.run.channels.update_recording(&pending);
+                        self.run
+                            .measurements
+                            .restore(&pending, visible, differences);
                         self.run.spec = pending;
                         self.run.duration = duration;
-                        self.run.restrict_visibility();
                     } else {
                         self.load_job(&file)?;
                     }
@@ -258,18 +255,16 @@ impl App {
                         let _ = self.run.load(&dir.join(path));
                     }
                     if !self.run.spec.is_null() {
-                        self.data
-                            .apply_visibility(&self.run.visible, &self.run.channels);
+                        self.run.measurements.apply_to(&mut self.data);
                     }
-                    self.run.visible = self.data.selection();
+                    self.run.measurements.visible = self.data.selection();
                     self.hide_left = false;
                     self.step = self.step.map(|_| 6);
                 }
             }
             Reload => {
                 self.open(&self.data.dir.clone());
-                self.data
-                    .apply_visibility(&self.run.visible, &self.run.channels);
+                self.run.measurements.apply_to(&mut self.data);
             }
             Library(file) => self.editor.open_file(&file, l)?,
             Check => {
@@ -283,7 +278,7 @@ impl App {
             Start => {
                 self.run.launch(&self.results)?;
                 if self.desktop.panes.layout == panes::Layout::Sheet
-                    || self.run.channel_count() == 0
+                    || self.run.measurements.channel_count() == 0
                         && self.desktop.panes.layout == panes::Layout::Plots
                 {
                     self.desktop.panes.layout = panes::Layout::Left;
