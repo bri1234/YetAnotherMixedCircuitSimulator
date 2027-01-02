@@ -92,7 +92,7 @@ fn signal(sheet: &Sheet, net: &str, mode: Mode, signals: &Signals<'_>) -> Option
         return Some(voltage);
     }
     if mode == Mode::Difference {
-        return None;
+        return (voltage == signals.channels.ground).then_some(voltage);
     }
     if signals.channels.contains(net) {
         return Some(net.into());

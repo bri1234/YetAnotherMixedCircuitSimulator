@@ -9,6 +9,15 @@ use std::{
 };
 use yacs::input::{list, text};
 
+/// A missing input column represents the fixed ground potential.
+#[derive(Default, PartialEq, Eq)]
+enum Source {
+    #[default]
+    Recorded,
+    Component([Option<usize>; 2]),
+    Difference([Option<usize>; 2]),
+}
+
 /// Analog samples in seconds and SI units.
 #[derive(Default)]
 pub struct Curve {
@@ -16,10 +25,13 @@ pub struct Curve {
     pub unit: String,
     pub points: Vec<[f64; 2]>,
     pub visible: bool,
-    pub difference: Option<(usize, usize)>,
-    terminals: Option<[Option<usize>; 2]>,
+    source: Source,
 }
 impl Curve {
+    pub fn is_difference(&self, a: usize, b: usize) -> bool {
+        self.source == Source::Difference([Some(a), Some(b)])
+    }
+
     /// Look up the measured value or interpolate between adjacent distinct samples.
     pub fn at(&self, t: f64) -> Option<f64> {
         let i = self.points.partition_point(|p| p[0] <= t);
@@ -206,7 +218,7 @@ impl Data {
 
     pub fn selection(&self) -> Value {
         serde_json::json!({
-            "analog": self.analog.iter().filter(|c| c.visible && c.difference.is_none()).map(|c| &c.name).collect::<Vec<_>>(),
+            "analog": self.analog.iter().filter(|c| c.visible && !matches!(c.source, Source::Difference(_))).map(|c| &c.name).collect::<Vec<_>>(),
             "digital": self.digital.iter().filter(|c| c.visible).map(|c| &c.name).collect::<Vec<_>>()
         })
     }
@@ -215,6 +227,17 @@ impl Data {
     pub fn last(&self) -> f64 {
         self.meta["last_time_s"].as_f64().unwrap_or(0.)
     }
+    /// Ground has no column. A missing non-ground voltage invalidates the pair.
+    fn voltage_columns(&self, nodes: [Option<&str>; 2]) -> Option<[Option<usize>; 2]> {
+        let mut columns = [None; 2];
+        for (index, node) in columns.iter_mut().zip(nodes) {
+            if let Some(node) = node {
+                *index = Some(self.analog.iter().position(|c| c.name == node)?);
+            }
+        }
+        Some(columns)
+    }
+
     /// Resolve voltage columns once per requested component, even when both are hidden.
     pub fn component_voltage(&mut self, name: &str, channels: &Channels) {
         if self.analog.iter().any(|c| c.name == name) {
@@ -223,19 +246,13 @@ impl Data {
         let Some(sources) = channels.voltages.get(name) else {
             return;
         };
-        let mut terminals = [None; 2];
-        for (index, source) in terminals.iter_mut().zip(sources) {
-            if let Some(node) = source {
-                *index = self.analog.iter().position(|c| c.name == *node);
-                if index.is_none() {
-                    return;
-                }
-            }
-        }
+        let Some(terminals) = self.voltage_columns(sources.each_ref().map(Option::as_deref)) else {
+            return;
+        };
         self.analog.push(Curve {
             name: name.into(),
             unit: "V".into(),
-            terminals: Some(terminals),
+            source: Source::Component(terminals),
             ..Default::default()
         });
         self.derive();
@@ -245,7 +262,7 @@ impl Data {
     pub fn difference(&mut self, a: usize, b: usize) {
         if a == b
             || self.analog[a].unit != self.analog[b].unit
-            || self.analog.iter().any(|c| c.difference == Some((a, b)))
+            || self.analog.iter().any(|c| c.is_difference(a, b))
         {
             return;
         }
@@ -254,20 +271,41 @@ impl Data {
             name: format!("{} − {}", x.name, y.name),
             unit: x.unit.clone(),
             visible: true,
-            difference: Some((a, b)),
+            source: Source::Difference([Some(a), Some(b)]),
             ..Default::default()
         });
         self.derive();
     }
+    /// Keep a pending probe until its columns arrive. Closing its trace removes it.
+    pub fn probe_difference(&mut self, pair: &[String; 2], ground: &str) -> bool {
+        if self.meta.is_null() {
+            return true;
+        }
+        let name = format!("{} − {}", pair[0], pair[1]);
+        if let Some(curve) = self.analog.iter().find(|c| c.name == name) {
+            return curve.visible;
+        }
+        let nodes = pair.each_ref().map(|n| (n != ground).then_some(n.as_str()));
+        let Some(sources) = self.voltage_columns(nodes) else {
+            return false;
+        };
+        self.analog.push(Curve {
+            name,
+            unit: "V".into(),
+            visible: true,
+            source: Source::Difference(sources),
+            ..Default::default()
+        });
+        self.derive();
+        true
+    }
+
     /// Populate additional rows of derived traces in dependency order.
     fn derive(&mut self) {
         for i in 0..self.analog.len() {
             let (src, dst) = self.analog.split_at_mut(i);
             let d = &mut dst[0];
-            let sources = d
-                .terminals
-                .or_else(|| d.difference.map(|(a, b)| [Some(a), Some(b)]));
-            if let Some([a, b]) = sources {
+            if let Source::Component([a, b]) | Source::Difference([a, b]) = d.source {
                 let Some(reference) = a.or(b) else { continue };
                 // All recorded columns use the same time grid. Ground contributes zero.
                 let times = &src[reference].points;

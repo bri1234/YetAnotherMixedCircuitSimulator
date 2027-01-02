@@ -17,6 +17,7 @@ use yacs::{
 pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
     pub parts: BTreeMap<String, Value>,
+    pub ground: String,
     pub voltages: BTreeMap<String, [Option<String>; 2]>,
     model_sources: BTreeMap<String, ModelSource>,
     pub selected: Option<String>,
@@ -63,7 +64,10 @@ pub fn domain(name: &str) -> &'static str {
 }
 impl Channels {
     pub fn discover(mut job: Job) -> Result<Self> {
-        let mut choices = Self::default();
+        let mut choices = Self {
+            ground: job.ground_voltage(),
+            ..Default::default()
+        };
         for entry in input::list(&job.circuit["libraries"]) {
             choices
                 .libraries
@@ -462,7 +466,9 @@ pub fn restrict_view(spec: &mut Value, channels: &Channels) {
             .get_mut("voltage_differences")
             .and_then(Value::as_array_mut)
         {
-            pairs.retain(|p| input::list(p).all(|n| recorded.contains(text(n))));
+            pairs.retain(|p| {
+                input::list(p).all(|n| text(n) == channels.ground || recorded.contains(text(n)))
+            });
         }
     }
 }

@@ -741,6 +741,7 @@ mod tests {
                             .unwrap_or_else(|| panic!("missing {label} at {size:?}"))
                     };
                     let l = app.preferences.language();
+                    assert!(screen.contains_rect(button(l.t("hide_all_traces"))));
                     let channels = button(&format!(
                         "{} ({})",
                         l.t("channels"),
@@ -785,6 +786,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn hide_all_traces_clears_the_plot_without_losing_recordings() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        let dir = Path::new("../examples/divider/results");
+        app.perform(crate::Action::ResultDir(dir.into())).unwrap();
+        app.desktop.panes.layout = crate::panes::Layout::Plots;
+        app.hide_left = true;
+        app.comparison = Some(crate::Data::open(dir).unwrap());
+        app.data.digital = crate::Data::open(Path::new("../examples/digital/results"))
+            .unwrap()
+            .digital;
+        app.data.component_voltage("U(R2)", &app.run.channels);
+        app.data.set_visible("U(R2)", true);
+        app.data.difference(0, 2);
+        app.run.visible = app.data.selection();
+        assert_eq!(app.data.analog.len(), 4);
+        let original = app.run.spec.clone();
+        let cursors = app.view.cursor;
+        let labels = click(&ctx, &mut app, &["Alle ausblenden"]);
+        assert!(labels.contains_key(Language::German.t("no_traces")));
+        assert!(
+            app.data
+                .analog
+                .iter()
+                .all(|c| !c.visible && !c.points.is_empty())
+        );
+        assert!(
+            app.data
+                .digital
+                .iter()
+                .all(|c| !c.visible && !c.events.is_empty())
+        );
+        assert_eq!(app.run.channel_count(), 0);
+        assert_eq!(app.run.visible, app.data.selection());
+        assert_eq!(app.run.spec, original);
+        assert_eq!(app.view.cursor, cursors);
+        app.perform(crate::Action::Recommend).unwrap();
+        assert!(app.data.analog[0].visible);
     }
 
     #[test]

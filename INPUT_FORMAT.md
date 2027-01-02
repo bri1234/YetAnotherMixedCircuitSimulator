@@ -106,7 +106,7 @@ Toleranzen müssen positiv sein. Für den nominellen Start gilt `min_step ≤ in
 
 ## 4. Signale und Aufruf
 
-`output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Das optionale Feld `voltage_differences` auf oberster Ebene speichert geordnete Paare für die Anzeige, etwa `[["V(in)", "V(out)"]]`. Beide Spannungen müssen in `output.analog` vorkommen. Die GUI subtrahiert jeweils den zweiten Wert vom ersten. Die CSV-Datei enthält die beiden Ausgangsgrößen. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
+`output` ist Pflicht. Mindestens eine der beiden Listen `analog` und `digital` enthält ein Signal. Das optionale Feld `voltage_differences` auf oberster Ebene speichert geordnete Paare für die Anzeige, etwa `[["V(in)", "V(out)"]]`. Beide Spannungen müssen in `output.analog` vorkommen, ausgenommen die Referenzspannung des Masseknotens (z. B. `V(0)`). Die GUI subtrahiert jeweils den zweiten Wert vom ersten. Die CSV-Datei enthält die aufgezeichneten Knotenspannungen. Die [Ausgabespezifikation](OUTPUT_FORMAT.md) legt Messausdrücke, Filter, Abtastung und Ergebnisdateien fest. Fehlende Netze, Pins oder unpassende Signaltypen sind Eingabefehler.
 
 Das optionale Feld `recording` auf oberster Ebene steuert die Aufzeichnung in der Desktopanwendung. Bei `"recording": "all"` oder fehlendem Feld ergänzt die Anwendung alle verfügbaren Messkanäle in einer Kopie von `output`. Bei `"recording": "selected"` zeichnet sie genau die Signale in `output.analog` und `output.digital` auf. Die CLI verwendet immer die Kanäle aus `output`.
 

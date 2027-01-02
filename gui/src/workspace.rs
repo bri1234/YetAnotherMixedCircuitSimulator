@@ -167,6 +167,7 @@ impl App {
     }
 
     pub fn reset_channels(&mut self, action: Selection) {
+        self.view.reveal = None;
         self.run.visible = match action {
             Selection::Clear => serde_json::json!({"analog": [], "digital": []}),
             Selection::Restore if self.run.original.is_null() => self.data.meta_selection(),
@@ -394,6 +395,7 @@ impl App {
                             .show(&mut scope, &self.data, self.comparison.as_ref(), l)
                     {
                         match hidden {
+                            HideTrace::All => self.reset_channels(Selection::Clear),
                             HideTrace::Current(name) => {
                                 self.data.set_visible(&name, false);
                                 self.run.visible = self.data.selection();

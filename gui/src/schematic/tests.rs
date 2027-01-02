@@ -91,7 +91,7 @@ fn divider_probes_and_results() {
     viewer.derive(out, &mut data);
     viewer.derive(out, &mut data);
     assert_eq!(data.analog.len(), 4);
-    assert_eq!(data.analog[3].difference, Some((1, 2)));
+    assert!(data.analog[3].is_difference(1, 2));
     for (c, v) in data.analog.iter().zip([0.0025, 5., 2.5, 2.5]) {
         assert!((c.at(0.).unwrap() - v).abs() < 1e-10);
     }
@@ -669,8 +669,118 @@ FLAG 160 96 0";
     assert_eq!(m.pins[2].net, "0");
 }
 
+/// Exercise actual pointer events, including the first and second node of a ΔV probe.
 #[test]
-fn compact_toolbar_menu_and_escape_share_the_same_tool() {
+fn delta_v_toolbar_measures_two_nodes_and_ground() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = crate::App::default();
+    app.load_job(Path::new("../examples/divider/simulation.yacs_sim"))
+        .unwrap();
+    yacs::run(&app.run.job().unwrap(), dir.path(), &AtomicBool::new(false)).unwrap();
+    app.open(dir.path());
+    app.reset_channels(crate::channels::Selection::Clear);
+    app.desktop.panes.layout = crate::panes::Layout::Left;
+    let ctx = Context::default();
+    crate::design::setup(&ctx);
+    let frame = |app: &mut crate::App, events| {
+        ctx.run(
+            RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1080., 700.))),
+                ..Default::default()
+            },
+            |ctx| app.show(ctx),
+        )
+    };
+    let click = |app: &mut crate::App, target: &str| {
+        frame(app, vec![]);
+        let output = frame(app, vec![]);
+        let pos = if target == "ΔV" {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == target => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        } else {
+            let r = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.fill == Color32::from_rgb(255, 255, 252) => Some(r.rect),
+                    _ => None,
+                })
+                .unwrap();
+            let sheet = &app.run.drawing.as_ref().unwrap().drawing.sheets[0];
+            let bounds = sheet.bounds.expand(7.);
+            let scale = (r.width() / bounds.width()).min(r.height() / bounds.height());
+            let pin = sheet
+                .parts
+                .iter()
+                .flat_map(|p| &p.pins)
+                .find(|p| p.net == target)
+                .unwrap();
+            r.center() + (pin.start - bounds.center()) * scale
+        };
+        for pressed in [true, false] {
+            frame(
+                app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+    };
+    for (a, b, expected) in [("in", "out", 2.5), ("out", "0", 2.5), ("0", "in", -5.)] {
+        click(&mut app, "ΔV");
+        assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Difference);
+        click(&mut app, a);
+        assert_eq!(
+            app.run.drawing.as_ref().unwrap().first,
+            Some(format!("V({a})"))
+        );
+        let feedback = frame(&mut app, vec![]);
+        assert!(feedback.shapes.iter().any(|s| matches!(&s.shape,
+            Shape::Text(t) if t.galley.text().starts_with(&format!("+ V({a})")))));
+        // A second click on the same electrical node must not discard the first point.
+        click(&mut app, a);
+        click(&mut app, b);
+        let name = format!("V({a}) − V({b})");
+        let curve = app
+            .data
+            .analog
+            .iter()
+            .find(|c| c.visible && c.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing {name}, hover: {}",
+                    app.run.drawing.as_ref().unwrap().hover
+                )
+            });
+        assert!((curve.points[0][1] - expected).abs() < 1e-10);
+        assert!(!list(&app.run.visible["analog"]).any(|n| n == "V(0)"));
+        app.run.spec["recording"] = json!("selected");
+        app.run.spec["output"]["analog"] = json!(["V(in)", "V(out)"]);
+        let saved = app.run.job().unwrap();
+        assert!(
+            list(&saved.spec["voltage_differences"])
+                .any(|p| p == &json!([format!("V({a})"), format!("V({b})")]))
+        );
+    }
+}
+
+#[test]
+fn compact_toolbar_tools_are_not_duplicated_in_the_sheet_menu() {
     let ctx = Context::default();
     crate::design::setup(&ctx);
     let mut app = crate::App::default();
@@ -747,7 +857,24 @@ fn compact_toolbar_menu_and_escape_share_the_same_tool() {
     let viewer = app.run.drawing.as_ref().unwrap();
     assert!(viewer.mode == Mode::Select && viewer.first.is_none());
     click(&mut app, "Schematic");
-    click(&mut app, "Probe logic");
+    frame(&mut app, vec![]);
+    let menu = frame(&mut app, vec![]);
+    let labels: Vec<_> = menu
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Text(t) => Some(t.galley.text()),
+            _ => None,
+        })
+        .collect();
+    for tool in ["Select probe", "Probe logic", "Select"] {
+        assert!(!labels.contains(&tool));
+    }
+    for tool in ["ΔV", "Fit sheet"] {
+        assert_eq!(labels.iter().filter(|label| **label == tool).count(), 1);
+    }
+    click(&mut app, "Schematic");
+    click(&mut app, "0/1");
     assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Logic);
     click(&mut app, "V/A");
     assert!(app.run.drawing.as_ref().unwrap().mode == Mode::Auto);

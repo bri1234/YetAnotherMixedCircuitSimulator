@@ -300,6 +300,11 @@ impl Job {
         }
         Ok(nets)
     }
+    /// The reference potential is fixed and need not be recorded.
+    pub fn ground_voltage(&self) -> String {
+        format!("V({})", text(&self.circuit["ground"]))
+    }
+
     /// Optional display traces U(id) use electrical polarity, independent of symbol rotation.
     /// A grounded terminal has no recorded channel and contributes exactly zero.
     pub fn component_voltages(&self) -> std::collections::BTreeMap<String, [Option<String>; 2]> {
@@ -382,10 +387,11 @@ impl Job {
                 );
             }
         }
+        let ground = self.ground_voltage();
         for pair in list(&self.spec["voltage_differences"]) {
             for probe in list(pair).map(text) {
                 ensure!(
-                    self.analog.iter().any(|name| name == probe),
+                    probe == ground || self.analog.iter().any(|name| name == probe),
                     "output: unknown {probe}"
                 );
             }

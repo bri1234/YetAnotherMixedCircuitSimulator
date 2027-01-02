@@ -132,6 +132,7 @@ fn format_si(v: f64, unit: &str, precision: usize) -> String {
 }
 /// Apply the click after rendering, once all rows have released their samples.
 pub enum HideTrace {
+    All,
     Current(String),
     Previous(String),
 }
@@ -400,7 +401,7 @@ impl View {
                     .clicked()
                 {
                     d.difference(a, b);
-                    if let Some(c) = d.analog.iter_mut().find(|c| c.difference == Some((a, b))) {
+                    if let Some(c) = d.analog.iter_mut().find(|c| c.is_difference(a, b)) {
                         c.visible = true;
                         self.reveal = Some(c.name.clone());
                         changed = true;
@@ -442,6 +443,7 @@ impl View {
         self.pan_to(self.start);
         let width = ui.available_width();
         let small = width < 850.;
+        let mut hidden = None;
         ui.horizontal_wrapped(|ui| {
             // Wrap whole readings as the pane narrows, keeping each number with its unit.
             ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
@@ -459,6 +461,14 @@ impl View {
                 if ui.button("+").on_hover_text(lang.t("zoom_in")).clicked() {
                     self.zoom(0.5, 0.5)
                 }
+            }
+            let visible = d.analog.iter().any(|c| c.visible) || d.digital.iter().any(|c| c.visible);
+            if ui
+                .add_enabled(visible, Button::new(lang.t("hide_all_traces")))
+                .on_hover_text(lang.tip("clear_channels"))
+                .clicked()
+            {
+                hidden = Some(HideTrace::All);
             }
             ui.separator();
             for i in 0..2 {
@@ -555,7 +565,6 @@ impl View {
                 ui.visuals().text_color(),
             );
         }
-        let mut hidden = None;
         ScrollArea::vertical()
             .id_salt(("scope", overflow))
             .scroll_bar_visibility(if overflow {

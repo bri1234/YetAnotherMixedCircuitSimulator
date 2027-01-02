@@ -46,6 +46,9 @@ impl Signals<'_> {
     }
     /// Earlier results may contain only a subset of the circuit's probes.
     fn recorded(&self, name: &str) -> bool {
+        if name == self.channels.ground {
+            return true;
+        }
         if self.data.meta.is_null() {
             return self.channels.records(name);
         }
@@ -61,6 +64,9 @@ impl Signals<'_> {
     /// Display a dash for unrecorded channels and times outside the committed range.
     fn label(&self, name: &str) -> (String, Color32) {
         let t = self.view.cursor[self.view.active];
+        if name == self.channels.ground {
+            return (format!("{name}  0 V"), signal_color(0));
+        }
         let missing = if self.data.meta.is_null() {
             name.to_owned()
         } else {
@@ -132,6 +138,7 @@ pub struct Viewer {
     shift_click: bool,
     first: Option<String>,
     differences: Vec<[String; 2]>,
+    ground: String,
     query: String,
     heat: bool,
     playing: bool,
@@ -163,6 +170,7 @@ impl Viewer {
             mode: Mode::Auto,
             shift_click: false,
             first: None,
+            ground: job.ground_voltage(),
             differences: serde_json::from_value(job.spec["voltage_differences"].clone())
                 .unwrap_or_default(),
             query: String::new(),
@@ -241,24 +249,29 @@ impl Viewer {
                         return;
                     }
                     if let Some(a) = self.first.take() {
-                        if a != name {
-                            Self::select(out, &a, true);
-                            Self::select(out, &name, true);
-                            for c in &mut data.analog {
-                                if c.name == a || c.name == name {
-                                    c.visible = true;
-                                }
-                            }
-                            let curve = format!("{a} − {name}");
-                            if let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
-                                c.visible = true
-                            }
-                            let pair = [a, name];
-                            if !self.differences.contains(&pair) {
-                                self.differences.push(pair)
-                            }
-                            self.set_mode(Mode::Auto);
+                        if a == name {
+                            self.first = Some(a);
+                            return;
                         }
+                        for node in [&a, &name] {
+                            if node != &self.ground {
+                                Self::select(out, node, true);
+                            }
+                        }
+                        for c in &mut data.analog {
+                            if c.name == a || c.name == name {
+                                c.visible = true;
+                            }
+                        }
+                        let curve = format!("{a} − {name}");
+                        if let Some(c) = data.analog.iter_mut().find(|c| c.name == curve) {
+                            c.visible = true
+                        }
+                        let pair = [a, name];
+                        if !self.differences.contains(&pair) {
+                            self.differences.push(pair)
+                        }
+                        self.set_mode(Mode::Auto);
                     } else {
                         self.first = Some(name)
                     }
@@ -273,19 +286,9 @@ impl Viewer {
     /// Resolve derived traces as soon as both underlying curves have been recorded.
     fn derive(&mut self, out: &Value, data: &mut Data) {
         self.differences.retain(|pair| {
-            if !pair.iter().all(|n| list(&out["analog"]).any(|v| v == n)) {
-                return false;
-            }
-            if let [Some(a), Some(b)] = pair
-                .each_ref()
-                .map(|n| data.analog.iter().position(|c| &c.name == n))
-            {
-                if let Some(curve) = data.analog.iter().find(|c| c.difference == Some((a, b))) {
-                    return curve.visible;
-                }
-                data.difference(a, b);
-            }
-            true
+            pair.iter()
+                .all(|n| n == &self.ground || list(&out["analog"]).any(|v| v == n))
+                && data.probe_difference(pair, &self.ground)
         });
     }
     /// Restore saved probes even if their derived samples are already cached.
@@ -388,6 +391,9 @@ impl Viewer {
                 ..Default::default()
             }
         }
+    }
+
+    fn fit_button(&mut self, ui: &mut Ui, l: Language) {
         if ui
             .button(l.t("fit_sheet"))
             .on_hover_text(l.tip("fit_sheet"))
@@ -445,8 +451,8 @@ impl Viewer {
         self.set_mode(Mode::Select);
     }
 
-    /// Keep the toolbar and the sheet menu bound to the same active tool.
-    fn tools(&mut self, ui: &mut Ui, l: Language, logic: bool, menu: bool) {
+    /// Measurement tools stay directly accessible at every pane width.
+    fn tools(&mut self, ui: &mut Ui, l: Language, logic: bool) {
         for (mode, symbol, name, tip) in [
             (Mode::Select, "↖", "select_tool", "select_tool"),
             (Mode::Auto, "V/A", "probe_auto", "probe_auto"),
@@ -457,23 +463,18 @@ impl Viewer {
                 continue;
             }
             let active = self.mode == mode;
-            let response = if menu {
-                ui.selectable_label(active, l.t(name))
-            } else {
-                let button = Button::new(RichText::new(symbol).strong())
-                    .selected(active)
-                    .min_size(vec2(31., 24.));
-                let response = ui.add(button);
-                if active {
-                    let r = response.rect;
-                    ui.painter().hline(
-                        r.x_range().shrink(4.),
-                        r.bottom() - 1.,
-                        Stroke::new(2_f32, crate::design::accent(ui)),
-                    );
-                }
-                response
-            };
+            let button = Button::new(RichText::new(symbol).strong())
+                .selected(active)
+                .min_size(vec2(31., 24.));
+            let response = ui.add(button);
+            if active {
+                let r = response.rect;
+                ui.painter().hline(
+                    r.x_range().shrink(4.),
+                    r.bottom() - 1.,
+                    Stroke::new(2_f32, crate::design::accent(ui)),
+                );
+            }
             if response
                 .on_hover_ui(|ui| {
                     ui.strong(l.t(name));
@@ -482,9 +483,6 @@ impl Viewer {
                 .clicked()
             {
                 self.set_mode(mode);
-                if menu {
-                    ui.close_menu();
-                }
             }
         }
     }
@@ -514,6 +512,7 @@ impl Viewer {
 
         let full_width = if ready { 840. } else { 680. };
         let compact = ui.available_width() < full_width || ui.available_height() < 300.;
+        let fit_inline = ui.available_width() >= 370.;
         let logic = if ready {
             !data.digital.is_empty()
         } else {
@@ -525,30 +524,26 @@ impl Viewer {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             ui.spacing_mut().button_padding.x = 4.;
-            self.tools(ui, l, logic, false);
+            self.tools(ui, l, logic);
             ui.separator();
-            ui.menu_button(l.t("sheet"), |ui| {
-                self.tools(ui, l, logic, true);
-                if compact {
-                    ui.separator();
+            if compact {
+                ui.menu_button(l.t("sheet"), |ui| {
                     self.navigation(ui, l);
+                    if !fit_inline {
+                        self.fit_button(ui, l);
+                    }
                     if ready {
                         ui.separator();
                         self.playback(ui, data, view, l);
                     }
-                }
-            })
-            .response
-            .on_hover_text(l.tip("sheet"));
-            if !compact {
+                })
+                .response
+                .on_hover_text(l.tip("sheet"));
+            } else {
                 self.navigation(ui, l);
-            } else if ui.available_width() > 122.
-                && ui
-                    .button(l.t("fit_sheet"))
-                    .on_hover_text(l.tip("fit_sheet"))
-                    .clicked()
-            {
-                self.camera = Camera::default();
+            }
+            if fit_inline {
+                self.fit_button(ui, l);
             }
             if !self.differences.is_empty() {
                 ui.menu_button(format!("ΔV ({})", self.differences.len()), |ui| {
@@ -576,27 +571,32 @@ impl Viewer {
                 .on_hover_text(l.tip("differences"));
             }
         });
-        if !compact {
+        if !compact || self.mode == Mode::Difference {
             ui.horizontal_wrapped(|ui| {
-                if ready {
+                if !compact && ready {
                     self.playback(ui, data, view, l);
-                }
-                if let Some(a) = &self.first {
-                    ui.strong(format!("{a} − …"));
                 }
                 let key = match self.mode {
                     Mode::Select => "select_hint",
-                    Mode::Difference => "probe_diff",
+                    Mode::Difference => {
+                        if self.first.is_some() {
+                            "probe_second"
+                        } else {
+                            "probe_first"
+                        }
+                    }
                     Mode::Logic => "probe_logic",
                     Mode::Auto if ready => "probe_again",
                     Mode::Auto => "probe_hint",
                 };
-                let hint = if self.hover.is_empty() {
-                    l.t(key)
+                let hint = if let Some(first) = &self.first {
+                    format!("+ {first}  ·  {}", l.t(key))
+                } else if self.hover.is_empty() || self.mode == Mode::Difference {
+                    l.t(key).to_owned()
                 } else {
-                    &self.hover
+                    self.hover.clone()
                 };
-                ui.add(Label::new(RichText::new(hint).small()).truncate())
+                ui.add(Label::new(RichText::new(&hint).small()).truncate())
                     .on_hover_text(hint);
             });
         }
@@ -685,6 +685,7 @@ impl Viewer {
                     "record_disabled"
                 })
             ),
+            Some(Hit::Signal(n)) if self.first.as_ref() == Some(n) => l.t("probe_other").into(),
             Some(Hit::Signal(n)) => format!(
                 "{}  ·  {}",
                 signals.label(n).0,
@@ -749,9 +750,10 @@ impl Viewer {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
         }
-        if part.is_some() || compact && !self.hover.is_empty() {
+        let show_hint = (compact || self.mode == Mode::Difference) && !self.hover.is_empty();
+        if part.is_some() || show_hint {
             response.on_hover_ui(|ui| {
-                if compact && !self.hover.is_empty() {
+                if show_hint {
                     ui.label(&self.hover);
                 }
                 if let Some(part) = part {
