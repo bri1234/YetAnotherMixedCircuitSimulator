@@ -1,4 +1,5 @@
 //! Signal conventions shared by simulation, result files and the desktop.
+/// Physical or logical meaning of a signal, independent of its display label.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Quantity {
     #[default]

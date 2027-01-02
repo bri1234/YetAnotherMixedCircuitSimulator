@@ -7,7 +7,7 @@ pub mod config;
 pub mod control;
 pub mod digital;
 mod error;
-pub use error::SimulationError;
+pub use error::{FailureDetail, SimulationError};
 pub mod input;
 pub mod kicad;
 pub mod library;

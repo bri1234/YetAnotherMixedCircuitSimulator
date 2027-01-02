@@ -105,3 +105,14 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 ### Laufzeitvergleich der Messkanäle
 
 `python tools/benchmark_probes.py VORHER_EXE NACHHER_EXE` vergleicht zwei Release-Versionen an einer Widerstandskette mit 48 Widerständen und 146 Messkanälen. Das Skript wechselt die Reihenfolge der beiden Programme ab. Es prüft die analogen CSV-Dateien byteweise und vergleicht die Statistik ohne das Feld `runtime_s`. Nach einem Aufwärmlauf je Version gibt es den Median von sieben gemessenen Simulationszeiten aus. Die Werte hängen von Schaltung, Rechner und Auslastung ab.
+
+## Refactoring R8 bis R15
+
+- **R8** – Die Oberfläche bereitet einen Auftrag einmalig mit `Simulation::prepare_owned` vor. Der Hintergrundthread übernimmt die vorbereitete Simulation. Die Kommandozeile kann weiterhin einen geliehenen Auftrag verwenden.
+- **R9** – Die Schrittdiagnose speichert Zielzeiten und Iterationszahlen blockweise, Ablehnungsgründe nur bei Bedarf. Startzeiten ergeben sich aus dem letzten akzeptierten Schritt. Die vollständige Historie bleibt verfügbar. Ihr Speicherbedarf wächst weiterhin mit der Zahl der Versuche.
+- **R10** – `gui/src/data/reader.rs` liest vollständige Zeilen bis zum veröffentlichten Zeitpunkt ein. Digitale Ereignisse finden ihren Kanal über einen Index. Beim Nachladen müssen die Kanalbeschreibungen unverändert bleiben.
+- **R11** – `Project` verwaltet Projektdateien, bearbeitete Einstellungen und Importe. `Run` koordiniert den Simulationslauf.
+- **R12** – `Integrator` trennt Arbeitspunkt, Schrittversuch, Wiederholung, Annahme und Fortschrittsprüfung. `State` hält den akzeptierten Zustand und die Schrittweite.
+- **R13** – Ausdrücke, Tabellen und Zähler liegen in eigenen Modulen unter `src/logic/`. Wahrheits- und Zustandstabellen teilen die Regeln für Flanken, unbekannte Werte und gleichzeitige Treffer.
+- **R14** – `Quantity` kennzeichnet Spannung, Strom und Logik. Der Solver legt die Größe beim Anlegen der Unbekannten fest. Die Oberfläche liest bei analogen Ergebnisspalten die Einheiten V und A aus den Metadaten.
+- **R15** – `FailureDetail` hält Meldung, Fehlerort und Zeitpunkt getrennt. Die Ausgabe ordnet die betroffenen Bauteile, Netze und Pins anhand der Schaltung zu. Einzelheiten stehen im [Ausgabeformat](OUTPUT_FORMAT.md#4-diagnosen).

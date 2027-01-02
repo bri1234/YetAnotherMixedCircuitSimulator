@@ -62,7 +62,11 @@ impl Ramp {
             .context("missing electrical output")?;
         ensure!(
             value != "X",
-            crate::SimulationError::UnknownDriver(self.signal.clone())
+            crate::SimulationError::UnknownDriver(crate::FailureDetail::pins(
+                self.signal.clone(),
+                vec![self.signal.clone()],
+                t
+            ))
         );
         let target = if (self.high && value == "1") || (!self.high && value == "0") {
             1.

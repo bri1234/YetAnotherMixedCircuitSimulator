@@ -108,6 +108,10 @@ Das folgende Beispiel zeigt eine erfolgreiche Gegenmaßnahme. Die letzte fatale 
 
 `time_s` darf bei einem verworfenen Versuch nach dem letzten akzeptierten Zeitpunkt liegen. Für Fehler vor der Zeitintegration ist es `null`. `components` und `nodes` sind bei fehlender Zuordnung leer. `path` ist ein optionaler Objektpfad in der Eingabe. `code` ist der stabile Schlüssel für Programme, `message` die Erklärung für den Anwender.
 
+Bei einem Solverfehler bezeichnet `time_s` nach Möglichkeit den Zeitpunkt der betroffenen Rechnung, auch bei einem internen Halbschritt. Bei Abbruch durch den Anwender oder ausgeschöpftem Schrittbudget gilt der letzte akzeptierte Zeitpunkt. Zu einem Knoten führt die Diagnose alle dort angeschlossenen Bauteile auf. Ein Zweig verweist auf das zugehörige Bauteil. Bei einem eindeutig bestimmten Anschluss enthält `path` dessen Eingabepfad, etwa `components[2].pins.Y`.
+
+Bei einem fehlgeschlagenen oder abgebrochenen Lauf enthält `simulation.log` zusätzlich eine Zeile mit dem Präfix `Failure ` und einem JSON-Objekt. Es enthält `code`, `time_s`, `components`, `nodes` und die bekannten Anschlüsse in `pins`, beispielsweise `["U1A.Y"]`. Diese Zeile bleibt auch bei `diagnostics = false` erhalten.
+
 | Code | Typische Reaktion |
 |---|---|
 | `INVALID_INPUT`, `UNSUPPORTED_FEATURE` | Eingabe oder fehlende Fähigkeit an der betroffenen Stelle melden |

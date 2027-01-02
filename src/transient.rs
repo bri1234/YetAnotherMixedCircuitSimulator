@@ -443,7 +443,10 @@ impl Integrator<'_> {
         let end = state.target(boundary);
         self.out.attempt_time = Some(end);
         let h = end - t;
-        ensure!(h > 0., SimulationError::StepUnderflow(format!("at {t} s")));
+        ensure!(
+            h > 0.,
+            SimulationError::StepUnderflow(format!("at {t} s").into())
+        );
         let solve = |time, stats: &mut Stats| {
             solve_trial(
                 self.net,
@@ -479,9 +482,13 @@ impl Integrator<'_> {
         if trial.error > 1. {
             ensure!(
                 self.reject_and_check_retry(state, end, iterations, "TIME_ERROR"),
-                SimulationError::TimeError(format!(
-                    "{} at t={end} h={h} error={}",
-                    self.net.names[trial.variable], trial.error
+                SimulationError::TimeError(crate::FailureDetail::unknown(
+                    format!(
+                        "{} at t={end} h={h} error={}",
+                        self.net.names[trial.variable], trial.error
+                    ),
+                    &self.net.names[trial.variable],
+                    Some(end)
                 ))
             );
             state.update_step_size(h, trial.factor, self.lim.min, self.job.max_step);
@@ -561,9 +568,13 @@ impl Integrator<'_> {
             let stop = self.job.stop;
             ensure!(
                 t == stop || t - window_start >= 1e-10 * (stop - window_start),
-                SimulationError::NoProgress(format!(
-                    "{window} steps from {window_start} to {t} s near {}",
-                    self.net.names[variable]
+                SimulationError::NoProgress(crate::FailureDetail::unknown(
+                    format!(
+                        "{window} steps from {window_start} to {t} s near {}",
+                        self.net.names[variable]
+                    ),
+                    &self.net.names[variable],
+                    Some(t)
                 ))
             );
             state.window_start = t;

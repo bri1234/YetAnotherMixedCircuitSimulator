@@ -86,7 +86,15 @@ impl Matrix {
         ])
     }
     /// Solve in place and identify a singular column by its variable name.
-    pub fn solve(mut self, names: &[String]) -> anyhow::Result<Vec<f64>> {
+    pub fn solve(self, names: &[String]) -> anyhow::Result<Vec<f64>> {
+        self.solve_at(names, None)
+    }
+    /// Preserve the actual time of an internal solve, including half steps.
+    pub(crate) fn solve_at(
+        mut self,
+        names: &[String],
+        time: Option<f64>,
+    ) -> anyhow::Result<Vec<f64>> {
         let n = names.len();
         for row in &mut self.0 {
             row.normalize(n)
@@ -100,8 +108,10 @@ impl Matrix {
             let row = &top[k];
             anyhow::ensure!(
                 row[k].abs() > 1e-15,
-                crate::SimulationError::SingularMatrix(format!(
-                    "check reference paths or ideal sources near {name}"
+                crate::SimulationError::SingularMatrix(crate::FailureDetail::unknown(
+                    format!("check reference paths or ideal sources near {name}"),
+                    name,
+                    time
                 ))
             );
             for other in rest {
@@ -130,7 +140,11 @@ impl Matrix {
             x[k] = -row.residual(&x) / row[k];
             anyhow::ensure!(
                 x[k].is_finite(),
-                crate::SimulationError::Nonfinite(names[k].clone())
+                crate::SimulationError::Nonfinite(crate::FailureDetail::unknown(
+                    names[k].clone(),
+                    &names[k],
+                    time
+                ))
             );
         }
         Ok(x)

@@ -147,10 +147,13 @@ fn logic_timing() {
             .skip(1)
             .all(|s| s.split(',').next().unwrap().parse::<f64>().unwrap() <= last)
     );
-    assert_eq!(
-        report(&path, "diagnostics")["entries"][0]["code"],
-        "DELTA_LIMIT"
-    );
+    let diagnosis = &report(&path, "diagnostics")["entries"][0];
+    assert_eq!(diagnosis["code"], "DELTA_LIMIT");
+    assert_eq!(diagnosis["components"], json!(["U1"]));
+    assert_eq!(diagnosis["nodes"], json!(["y"]));
+    assert!(diagnosis.get("path").is_none());
+    let log = fs::read_to_string(path.join("simulation.log")).unwrap();
+    assert!(log.contains(r#""pins":["U1.B","U1.Y"]"#));
 }
 /// Assert edge localization, charging and finite rise time on the CMOS fixture.
 #[test]
@@ -646,4 +649,61 @@ fn standalone_digital_run_resolves_edited_channels() {
     let rows = csv.lines().skip(1).collect::<Vec<_>>();
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|row| row.contains(",A1.y,")));
+}
+
+/// Incidental words in an error's context never implicate other devices.
+#[test]
+fn failure_locations_are_independent_of_messages() {
+    let job = project("divider");
+    for (name, parts, nodes) in [
+        ("out", json!(["R1", "R2"]), json!(["out"])),
+        ("I(V1)", json!(["V1"]), json!([])),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let out = yacs::output::Output::create(&job, dir.path()).unwrap();
+        let error = yacs::matrix::Matrix::new(1)
+            .solve(&[name.into()])
+            .unwrap_err()
+            .context("V1 R1 R2 in out");
+        out.finish(&Err(error)).unwrap();
+        let entry = &report(dir.path(), "diagnostics")["entries"][0];
+        assert_eq!(entry["components"], parts);
+        assert_eq!(entry["nodes"], nodes);
+        assert_eq!(entry["time_s"], Value::Null);
+    }
+}
+
+/// Report a failing output at the actual solve time even without a diagnostics file.
+#[test]
+fn driver_failure_retains_pin_net_and_time() {
+    let mut job = project("mixed");
+    let mut analog = yacs::analog::Analog::compile(&job).unwrap();
+    let mut digital = yacs::digital::Digital::default();
+    digital.nets.insert("U1A.Y".into(), "X".into());
+    for enabled in [true, false] {
+        job.spec["output"]["diagnostics"] = json!(enabled);
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = yacs::output::Output::create(&job, dir.path()).unwrap();
+        out.attempt_time = Some(2e-9);
+        let error = analog.drive(1e-9, &digital).unwrap_err();
+        out.finish(&Err(error)).unwrap();
+        let log = fs::read_to_string(dir.path().join("simulation.log")).unwrap();
+        let line = log
+            .lines()
+            .find_map(|s| s.strip_prefix("Failure "))
+            .unwrap();
+        let detail: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(detail["code"], "UNKNOWN_DRIVER");
+        assert_eq!(detail["pins"], json!(["U1A.Y"]));
+        assert_eq!(detail["nodes"], json!(["out_n"]));
+        assert_eq!(detail["time_s"], 1e-9);
+        assert_eq!(dir.path().join("diagnostics.json").exists(), enabled);
+        if enabled {
+            let entry = &report(dir.path(), "diagnostics")["entries"][0];
+            assert_eq!(entry["components"], json!(["U1A"]));
+            assert_eq!(entry["nodes"], detail["nodes"]);
+            assert_eq!(entry["time_s"], detail["time_s"]);
+            assert_eq!(entry["path"], "components[2].pins.Y");
+        }
+    }
 }

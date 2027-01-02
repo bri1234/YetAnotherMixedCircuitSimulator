@@ -351,11 +351,15 @@ impl Digital {
             .aliases
             .iter()
             .filter(|(_, net)| switching.contains(net))
-            .map(|(pin, _)| pin)
+            .map(|(pin, _)| pin.clone())
             .collect::<Vec<_>>();
-        bail!(crate::SimulationError::DeltaLimit(format!(
-            "logic failed to settle at {t} s near {involved:?}"
-        )))
+        bail!(crate::SimulationError::DeltaLimit(
+            crate::FailureDetail::pins(
+                format!("logic failed to settle at {t} s near {involved:?}"),
+                involved,
+                t
+            )
+        ))
     }
     /// Advance a pure digital circuit directly from event to event.
     pub fn run(

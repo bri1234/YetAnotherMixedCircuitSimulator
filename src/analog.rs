@@ -307,7 +307,8 @@ impl Analog {
     }
     /// Compute one implicit state without modifying the accepted history.
     pub fn solve(&self, step: Step) -> Result<Vec<f64>> {
-        self.assemble(step, step.prev).solve(&self.names)
+        self.assemble(step, step.prev)
+            .solve_at(&self.names, Some(step.time))
     }
     /// Evaluate the full nonlinear residual with physical row scaling.
     fn residual(&self, step: Step, x: &[f64], lim: &Limits) -> (f64, usize) {
@@ -355,7 +356,9 @@ impl Analog {
         let (mut norm, mut worst) = self.residual(step, &x, lim);
         for _ in 0..lim.newton {
             stats.iterations += 1;
-            let target = self.assemble(step, &x).solve(&self.names)?;
+            let target = self
+                .assemble(step, &x)
+                .solve_at(&self.names, Some(step.time))?;
             let mut alpha = 1.;
             let mut advanced = false;
             for _ in 0..18 {
@@ -382,10 +385,16 @@ impl Analog {
             }
         }
         stats.failures += 1;
-        bail!(crate::SimulationError::NewtonStagnation(format!(
-            "{} at {} s, scaled residual {norm}",
-            self.names[worst], step.time
-        )))
+        bail!(crate::SimulationError::NewtonStagnation(
+            crate::FailureDetail::unknown(
+                format!(
+                    "{} at {} s, scaled residual {norm}",
+                    self.names[worst], step.time
+                ),
+                &self.names[worst],
+                Some(step.time)
+            )
+        ))
     }
     /// Read an ad hoc set of channels. Repeated solver samples use a prepared plan.
     pub fn sample(&self, job: &Job, x: &[f64], t: f64) -> Result<Vec<f64>> {

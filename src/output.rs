@@ -1,6 +1,8 @@
 //! Streaming writer for accepted states and solver diagnostics.
+mod diagnostics;
 use crate::{Quantity, input::Job};
 use anyhow::{Result, ensure};
+use diagnostics::Component;
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -54,7 +56,7 @@ pub struct Output {
     last_sample: Option<f64>,
     pub off_grid: Option<(f64, Vec<f64>)>,
     pub attempt_time: Option<f64>,
-    components: Vec<(String, Vec<String>)>,
+    components: Vec<Component>,
     compressor: Option<Compression>,
 }
 impl Output {
@@ -101,19 +103,7 @@ impl Output {
             last_sample: None,
             off_grid: None,
             attempt_time: None,
-            components: crate::input::list(&job.circuit["components"])
-                .map(|c| {
-                    (
-                        crate::input::text(&c["id"]).to_string(),
-                        c["pins"]
-                            .as_object()
-                            .into_iter()
-                            .flat_map(|m| m.values())
-                            .map(|v| crate::input::text(v).to_string())
-                            .collect(),
-                    )
-                })
-                .collect(),
+            components: Component::circuit(job),
             compressor: if o["sampling"] == "compressed" {
                 Some(Compression::new(job)?)
             } else {
@@ -215,44 +205,7 @@ impl Output {
                 {
                     self.write_row(t, &values)?;
                 }
-                let msg = format!("{err:#}");
-                let failure = err.downcast_ref::<crate::SimulationError>();
-                let code = failure.map_or("SIMULATION_ERROR", crate::SimulationError::code);
-                writeln!(self.log, "{msg}")?;
-                let tokens: std::collections::BTreeSet<_> = msg
-                    .split(|c: char| !c.is_ascii_alphanumeric() && !"_-[]".contains(c))
-                    .collect();
-                let mut components = Vec::new();
-                let mut nodes = std::collections::BTreeSet::new();
-                for (id, pins) in &self.components {
-                    let mut relevant = tokens.contains(id.as_str());
-                    for pin in pins {
-                        if pin != "0" && tokens.contains(pin.as_str()) {
-                            nodes.insert(pin);
-                            relevant = true;
-                        }
-                    }
-                    if relevant {
-                        components.push(id);
-                    }
-                }
-                let when = if matches!(
-                    failure,
-                    Some(
-                        crate::SimulationError::Cancelled
-                            | crate::SimulationError::BudgetExceeded(_)
-                    )
-                ) {
-                    self.time
-                } else {
-                    self.attempt_time.or(self.time)
-                };
-                self.diagnostics.push(json!({"severity":"error","code":code,"time_s":when,"message":msg,"action":"abort","components":components,"nodes":nodes}));
-                if matches!(failure, Some(crate::SimulationError::Cancelled)) {
-                    "cancelled"
-                } else {
-                    "failed"
-                }
+                self.record_failure(err)?
             }
         };
         self.flush()?;
