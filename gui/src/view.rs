@@ -345,17 +345,15 @@ impl View {
             .show(ui, |ui| {
                 let mut rects = Vec::with_capacity(analog.len());
                 for group in &analog {
-                    let frame = self.row(ui, height, ticks, group.traces.len(), gutter);
-                    rects.push(frame.outer);
-                    if !group.previous
+                    let reveal = !group.previous
                         && group
                             .traces
                             .iter()
-                            .any(|(_, c)| self.reveal.as_deref() == Some(&c.name))
-                    {
-                        ui.scroll_to_rect(frame.outer, None);
-                        self.reveal = None;
-                    }
+                            .any(|(_, c)| self.reveal.as_deref() == Some(&c.name));
+                    let (outer, frame) =
+                        self.row(ui, height, ticks, group.traces.len(), gutter, reveal);
+                    rects.push(outer);
+                    let Some(frame) = frame else { continue };
                     if let Some(clicked) = group.paint(ui, self, &frame, &analog, lang) {
                         action = Some(clicked);
                     }
@@ -366,7 +364,10 @@ impl View {
                     action = Some(drop);
                 }
                 for lane in digital {
-                    let frame = self.row(ui, height, ticks, 1, gutter);
+                    let reveal = !lane.2 && self.reveal.as_deref() == Some(&lane.1.name);
+                    let (_, Some(frame)) = self.row(ui, height, ticks, 1, gutter, reveal) else {
+                        continue;
+                    };
                     if let Some(clicked) = self.paint_lane(ui, frame, lane, lang) {
                         action = Some(clicked);
                     }
@@ -376,7 +377,7 @@ impl View {
         action
     }
 
-    /// Handle shared navigation and paint the grid and cursors.
+    /// Reserve every drop target but only prepare traces inside the scroll viewport.
     fn row(
         &mut self,
         ui: &mut Ui,
@@ -384,10 +385,18 @@ impl View {
         ticks: usize,
         headers: usize,
         gutter: f32,
-    ) -> PlotFrame {
+        reveal: bool,
+    ) -> (Rect, Option<PlotFrame>) {
         let w = ui.available_width().max(1.);
         let h = height + (headers - 1) as f32 * header_height(w);
         let (outer, allocated) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+        if reveal {
+            ui.scroll_to_rect(outer, None);
+            self.reveal = None;
+        }
+        if !ui.is_rect_visible(outer) {
+            return (outer, None);
+        }
         let plot = outer
             .with_min_y(outer.top() + headers as f32 * header_height(w))
             .shrink2(vec2(gutter, 0.));
@@ -442,11 +451,14 @@ impl View {
                 p.vline(self.x(plot, t), plot.y_range(), Stroke::new(1.2_f32, col));
             }
         }
-        PlotFrame {
+        (
             outer,
-            plot,
-            painter: p,
-        }
+            Some(PlotFrame {
+                outer,
+                plot,
+                painter: p,
+            }),
+        )
     }
 }
 

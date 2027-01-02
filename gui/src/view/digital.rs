@@ -56,10 +56,6 @@ impl View {
     ) -> Option<TraceAction> {
         let (lane, c, old, last) = lane_data;
         let mut action = None;
-        if !old && self.reveal.as_deref() == Some(&c.name) {
-            ui.scroll_to_rect(frame.outer, None);
-            self.reveal = None;
-        }
         let (layout, _, close) = frame.header(ui, 0, &c.name, old, None, lang);
         if !self.selecting_range() && close.clicked() {
             action = Some(if old {

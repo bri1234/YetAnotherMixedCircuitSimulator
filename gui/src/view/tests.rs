@@ -553,3 +553,24 @@ fn wheel_zoom_uses_one_time_window_for_all_rows() {
     assert!(view.span < full);
     assert_eq!(view.cursor, cursors);
 }
+
+/// Invisible rows still occupy space for scrolling and drag destinations.
+#[test]
+fn offscreen_rows_skip_trace_preparation() {
+    let ctx = Context::default();
+    let mut view = View::default();
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            let top = ui.cursor().top();
+            ui.set_clip_rect(ui.clip_rect().with_max_y(top + 45.));
+            let (first, partial) = view.row(ui, 80., 2, 1, 0., false);
+            assert!(partial.is_some());
+            view.reveal = Some("last".into());
+            let (second, hidden) = view.row(ui, 80., 2, 2, 0., true);
+            assert!(second.top() >= first.bottom());
+            assert!(second.height() > first.height());
+            assert!(hidden.is_none());
+            assert!(view.reveal.is_none());
+        });
+    });
+}
