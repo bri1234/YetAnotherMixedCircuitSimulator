@@ -115,7 +115,13 @@ impl Run {
         ["analog", "digital"]
             .iter()
             .map(|key| self.visible[key].as_array().map_or(0, Vec::len))
-            .sum()
+            .sum::<usize>()
+            + self
+                .channels
+                .buses
+                .iter()
+                .filter(|b| b.visible && b.bits.iter().all(|n| self.channels.records(n)))
+                .count()
     }
 
     pub fn restrict_visibility(&mut self) {
@@ -173,6 +179,7 @@ impl Run {
             self.channels.record_all(&mut spec["output"]);
         }
         spec["visible"] = self.visible.clone();
+        crate::bus::save(&mut spec, &self.channels.buses);
         if let Some(drawing) = &self.drawing {
             drawing.sync(&mut spec);
         }

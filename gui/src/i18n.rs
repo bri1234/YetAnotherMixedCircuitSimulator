@@ -789,6 +789,111 @@ mod tests {
     }
 
     #[test]
+    fn edit_a_bus_on_existing_results_without_rerunning() {
+        use eframe::egui::{Context, Event, Modifiers, PointerButton, RawInput};
+        let ctx = Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::ResultDir(
+            "../examples/digital/results".into(),
+        ))
+        .unwrap();
+        app.reset_channels(crate::channels::Selection::Clear);
+        let labels = click(&ctx, &mut app, &["+ Bus", "a", "b"]);
+        let pointer = |app: &mut crate::App, pos, button, pressed: Option<bool>| {
+            let mut events = vec![Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.show(ctx),
+            );
+        };
+        let primary = PointerButton::Primary;
+        pointer(&mut app, labels["a"], primary, Some(true));
+        pointer(&mut app, labels["b"], primary, None);
+        pointer(&mut app, labels["b"], primary, Some(false));
+        click(&ctx, &mut app, &["Erstellen"]);
+        assert_eq!(app.run.channels.buses[0].bits, ["b", "a"]);
+        assert_eq!(app.data.digital[3].at(0., 0, 2), "0x1");
+        assert!(app.data.digital[..3].iter().all(|c| !c.visible));
+
+        let menu = |app: &mut crate::App| {
+            app.reset_channels(crate::channels::Selection::Clear);
+            let pos = click(&ctx, app, &[])["Bus"];
+            for pressed in [true, false] {
+                pointer(app, pos, PointerButton::Secondary, Some(pressed));
+            }
+        };
+        menu(&mut app);
+        click(
+            &ctx,
+            &mut app,
+            &["Bus bearbeiten", "Reihenfolge umkehren", "Übernehmen"],
+        );
+        assert_eq!(app.data.digital[3].at(0., 0, 2), "0x2");
+        menu(&mut app);
+        click(&ctx, &mut app, &["Bus löschen"]);
+        assert_eq!(app.data.digital.len(), 3);
+        assert!(app.run.channels.buses.is_empty());
+        assert!(app.run.spec.get("display_buses").is_none());
+    }
+
+    #[test]
+    fn counter_bus_from_recorded_bits_can_be_saved_and_hidden() {
+        let ctx = eframe::egui::Context::default();
+        crate::design::setup(&ctx);
+        let mut app = crate::App {
+            preferences: Preferences::load(None, "de"),
+            ..Default::default()
+        };
+        app.perform(crate::Action::Example("counter")).unwrap();
+        app.hide_left = false;
+        let output = app.run.job().unwrap().digital;
+        let labels = click(&ctx, &mut app, &["+ Bus", "Erstellen"]);
+        assert!(labels.contains_key("U1.Q[3:0]"));
+        let bus = &app.run.channels.buses[0];
+        assert_eq!(bus.bits, ["U1.Q0", "U1.Q1", "U1.Q2", "U1.Q3"]);
+        assert_eq!(app.run.job().unwrap().digital, output);
+        click(&ctx, &mut app, &["Dez"]);
+        assert_eq!(app.run.channels.buses[0].radix, 10);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bus.yacs_sim");
+        app.run.save_as(&file).unwrap();
+        app.run.load(&file).unwrap();
+        let job = app.run.job().unwrap();
+        let results = dir.path().join("output");
+        yacs::run(&job, &results, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+        app.data = crate::Data::open(&results).unwrap();
+        app.data
+            .apply_visibility(&app.run.visible, &app.run.channels);
+        let bus = app.data.digital.last().unwrap();
+        assert_eq!(bus.name, "U1.Q[3:0]");
+        assert!(bus.visible);
+        assert!(bus.events.iter().any(|e| e.2 == "0010"));
+        assert_eq!(bus.radix(2), 10);
+        assert_eq!(app.data.selection(), app.run.visible);
+        app.reset_channels(crate::channels::Selection::Clear);
+        assert!(!app.data.digital.last().unwrap().visible);
+        assert_eq!(app.run.channel_count(), 0);
+        app.reset_channels(crate::channels::Selection::Restore);
+        assert!(app.data.digital.last().unwrap().visible);
+    }
+
+    #[test]
     fn hide_all_traces_clears_the_plot_without_losing_recordings() {
         let ctx = eframe::egui::Context::default();
         crate::design::setup(&ctx);

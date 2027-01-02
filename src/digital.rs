@@ -65,6 +65,11 @@ impl Digital {
             .map(String::as_str)
     }
 
+    /// A source pin such as S.y can alias a multi-bit net.
+    pub fn signal_width(&self, name: &str) -> usize {
+        width(self.aliases.get(name).map_or(name, String::as_str))
+    }
+
     /// Build logic sources, ideal gates and electrical gate control ports.
     pub fn compile(job: &Job) -> Result<Self> {
         let mut d = Self::default();
@@ -158,6 +163,19 @@ impl Digital {
                 d.aliases.contains_key(signal) || d.aliases.values().any(|v| v == signal),
                 "unknown digital channel {signal}"
             );
+        }
+        for bus in list(&job.spec["display_buses"]) {
+            let name = text(&bus["name"]);
+            ensure!(
+                !d.channels().any(|n| n == name),
+                "display_buses: signal name already in use {name}"
+            );
+            for bit in list(&bus["bits"]).map(text) {
+                ensure!(
+                    d.channels().any(|n| n == bit) && d.signal_width(bit) == 1,
+                    "display_buses: expected a single digital signal, got {bit}"
+                );
+            }
         }
         Ok(d)
     }

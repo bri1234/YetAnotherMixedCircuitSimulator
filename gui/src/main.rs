@@ -1,5 +1,6 @@
 //! Desktop front end.
 #![forbid(unsafe_code)]
+mod bus;
 mod channels;
 mod data;
 mod design;
@@ -293,6 +294,7 @@ impl App {
                             }
                         }
                         self.run.visible = visible;
+                        self.run.channels.buses = bus::load(&pending);
                         self.run.channels.update_recording(&pending);
                         self.run.spec = pending;
                         self.run.duration = duration;

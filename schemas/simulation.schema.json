@@ -24,6 +24,21 @@
       "required": ["kind","initial","method","stop","max_step"],
       "additionalProperties": false
     },
+    "display_buses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {"type":"string","minLength":1,"maxLength":80},
+          "bits": {"type":"array","minItems":2,"maxItems":64,"uniqueItems":true,
+                   "items":{"type":"string","minLength":1}},
+          "radix": {"enum":[2,10,16]},
+          "visible": {"type":"boolean"}
+        },
+        "required":["name","bits","radix","visible"],
+        "additionalProperties": false
+      }
+    },
     "voltage_differences": {
       "type": "array",
       "uniqueItems": true,

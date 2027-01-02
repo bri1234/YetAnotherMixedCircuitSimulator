@@ -17,6 +17,8 @@ use yacs::{
 pub struct Channels {
     groups: BTreeMap<String, BTreeSet<String>>,
     pub parts: BTreeMap<String, Value>,
+    wide_signals: BTreeSet<String>,
+    pub buses: Vec<crate::bus::Bus>,
     pub ground: String,
     pub voltages: BTreeMap<String, [Option<String>; 2]>,
     model_sources: BTreeMap<String, ModelSource>,
@@ -25,7 +27,7 @@ pub struct Channels {
     part_query: String,
     reveal_part: bool,
     pub libraries: Vec<std::path::PathBuf>,
-    query: String,
+    pub query: String,
     /// Availability before a run. Open results use their own metadata instead.
     recording: Option<BTreeSet<String>>,
 }
@@ -66,6 +68,7 @@ impl Channels {
     pub fn discover(mut job: Job) -> Result<Self> {
         let mut choices = Self {
             ground: job.ground_voltage(),
+            buses: crate::bus::load(&job.spec),
             ..Default::default()
         };
         for entry in input::list(&job.circuit["libraries"]) {
@@ -86,6 +89,9 @@ impl Channels {
         }
         let digital = Digital::compile(&job)?;
         for name in digital.channels() {
+            if digital.signal_width(name) > 1 {
+                choices.wide_signals.insert(name.into());
+            }
             choices.add(
                 name.split_once('.').map_or("digital", |(id, _)| id),
                 name.into(),
@@ -204,6 +210,18 @@ impl Channels {
             .flatten()
             .any(|name| domain(name) == "digital" && self.records(name))
     }
+    pub fn is_bit(&self, name: &str) -> bool {
+        !self.wide_signals.contains(name) && yacs::logic::width(name) == 1
+    }
+
+    pub fn digital_names(&self) -> impl Iterator<Item = &str> {
+        self.groups
+            .values()
+            .flatten()
+            .map(String::as_str)
+            .filter(|n| domain(n) == "digital")
+    }
+
     /// Only expose channels that were resolved by the solver.
     pub fn contains(&self, name: &str) -> bool {
         self.voltages.contains_key(name) || self.groups.values().any(|g| g.contains(name))
@@ -276,7 +294,7 @@ impl Channels {
         out: &mut Value,
         lang: Language,
         collapsed: &mut BTreeSet<String>,
-    ) {
+    ) -> bool {
         let checked = names(out);
         let rows = self
             .groups
@@ -289,14 +307,14 @@ impl Channels {
                 available: self.records(name),
                 source: (),
             });
-        grouped(ui, lang, &self.filter(), collapsed, rows, |ui, row| {
+        grouped(ui, lang, self, collapsed, rows, |ui, row| {
             let response = ui
                 .add_enabled(row.available, Checkbox::new(&mut row.active, row.name))
                 .on_disabled_hover_text(lang.t("record_disabled"));
             if response.changed() {
                 set_selected(out, row.name, row.active);
             }
-        });
+        })
     }
 
     /// The recording dialog keeps its component-based selection independent of the sidebar.
@@ -356,11 +374,13 @@ pub struct Row<'a, T> {
 pub fn grouped<'a, T>(
     ui: &mut Ui,
     lang: Language,
-    query: &str,
+    channels: &Channels,
     collapsed: &mut BTreeSet<String>,
     rows: impl Iterator<Item = Row<'a, T>>,
     mut draw: impl FnMut(&mut Ui, &mut Row<'a, T>),
-) {
+) -> bool {
+    let query = channels.filter();
+    let mut add_bus = false;
     let mut groups = [
         ("voltage_channels", Vec::new()),
         ("current_channels", Vec::new()),
@@ -379,41 +399,77 @@ pub fn grouped<'a, T>(
     let searching = !query.is_empty();
     let mut any = false;
     for (key, mut items) in groups {
+        let allow_bus = key == "digital_channels"
+            && items
+                .iter()
+                .filter(|r| r.available && channels.is_bit(r.name))
+                .take(2)
+                .count()
+                == 2;
         let available = items.iter().filter(|r| r.available).count();
         let active = items.iter().filter(|r| r.available && r.active).count();
         if searching {
-            items.retain(|r| r.name.to_lowercase().contains(query));
+            items.retain(|r| r.name.to_lowercase().contains(&query));
         }
         if items.is_empty() {
             continue;
         }
         any = true;
-        // A separate search ID leaves the user's normal expansion state intact.
-        let header = CollapsingHeader::new(format!("{}    {active}/{available}", lang.t(key)))
-            .id_salt(("channel_group", key, searching))
-            .default_open(searching || !collapsed.contains(key))
-            .open(searching.then_some(true))
-            .show(ui, |ui| {
-                items.sort_unstable_by(|a, b| natural_cmp(a.name, b.name));
-                for row in &mut items {
-                    draw(ui, row);
+        let id = ui.make_persistent_id(("channel_group", key, searching));
+        let mut state =
+            collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        state.set_open(searching || !collapsed.contains(key));
+        let mut toggle = false;
+        let mut header = state.show_header(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                let title = format!("{}    {active}/{available}", lang.t(key));
+                let label = if allow_bus {
+                    RichText::new(title).small()
+                } else {
+                    RichText::new(title)
+                };
+                toggle = ui.add(Label::new(label).sense(Sense::click())).clicked();
+                if allow_bus {
+                    add_bus = ui
+                        .small_button("+ Bus")
+                        .on_hover_text(lang.t("bus_create"))
+                        .clicked();
                 }
             });
-        if !searching && header.header_response.clicked() {
-            if collapsed.contains(key) {
+        });
+        if searching {
+            header.set_open(true);
+        } else {
+            if toggle {
+                header.toggle();
+            }
+            if header.is_open() {
                 collapsed.remove(key);
-            } else {
+            } else if !collapsed.contains(key) {
                 collapsed.insert(key.to_owned());
             }
         }
+        header.body(|ui| {
+            items.sort_unstable_by(|a, b| natural_cmp(a.name, b.name));
+            for row in &mut items {
+                draw(ui, row);
+            }
+        });
     }
-    if !any {
+    if !any
+        && !channels
+            .buses
+            .iter()
+            .any(|b| b.name.to_lowercase().contains(&query))
+    {
         ui.weak(lang.t("no_channels"));
     }
+    add_bus
 }
 
 /// Compare digit runs by magnitude without parsing integers or allocating sort keys.
-fn natural_cmp(left: &str, right: &str) -> Ordering {
+pub(crate) fn natural_cmp(left: &str, right: &str) -> Ordering {
     fn number<'a>(s: &mut &'a [u8]) -> &'a [u8] {
         let end = s
             .iter()

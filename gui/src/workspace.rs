@@ -140,23 +140,31 @@ impl App {
             self.reset_channels(reset);
         }
         if self.data.meta.is_null() {
-            if !self.run.spec.is_null() {
-                self.run.channels.select(
+            let add_bus = !self.run.spec.is_null()
+                && self.run.channels.select(
                     ui,
                     &mut self.run.visible,
                     l,
                     &mut self.desktop.collapsed_channels,
                 );
+            self.bus_panel(ui, l, add_bus);
+        } else {
+            let (changed, add_bus) = self.view.side(
+                ui,
+                &mut self.data,
+                l,
+                &self.run.channels,
+                &mut self.desktop.collapsed_channels,
+            );
+            self.bus_panel(ui, l, add_bus);
+            if self
+                .view
+                .trace_options(ui, &mut self.data, l, &self.run.channels)
+                || changed
+            {
+                self.run.visible = self.data.selection();
+                self.reveal_plots();
             }
-        } else if self.view.side(
-            ui,
-            &mut self.data,
-            l,
-            &self.run.channels.filter(),
-            &mut self.desktop.collapsed_channels,
-        ) {
-            self.run.visible = self.data.selection();
-            self.reveal_plots();
         }
     }
 
@@ -168,6 +176,11 @@ impl App {
 
     pub fn reset_channels(&mut self, action: Selection) {
         self.view.reveal = None;
+        let original = crate::bus::load(&self.run.original);
+        for bus in &mut self.run.channels.buses {
+            bus.visible = matches!(action, Selection::Restore)
+                && original.iter().any(|b| b.name == bus.name && b.visible);
+        }
         self.run.visible = match action {
             Selection::Clear => serde_json::json!({"analog": [], "digital": []}),
             Selection::Restore if self.run.original.is_null() => self.data.meta_selection(),
@@ -397,6 +410,11 @@ impl App {
                         match hidden {
                             HideTrace::All => self.reset_channels(Selection::Clear),
                             HideTrace::Current(name) => {
+                                if let Some(bus) =
+                                    self.run.channels.buses.iter_mut().find(|b| b.name == name)
+                                {
+                                    bus.visible = false;
+                                }
                                 self.data.set_visible(&name, false);
                                 self.run.visible = self.data.selection();
                             }

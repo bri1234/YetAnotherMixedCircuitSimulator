@@ -387,6 +387,19 @@ impl Job {
                 );
             }
         }
+        let mut bus_names = BTreeSet::new();
+        for bus in list(&self.spec["display_buses"]) {
+            let name = text(&bus["name"]);
+            ensure!(
+                !name.trim().is_empty()
+                    && !name.chars().any(char::is_control)
+                    && bus_names.insert(name)
+                    && !["U(", "V(", "I("]
+                        .iter()
+                        .any(|prefix| name.starts_with(prefix)),
+                "display_buses: invalid or duplicate name {name}"
+            );
+        }
         let ground = self.ground_voltage();
         for pair in list(&self.spec["voltage_differences"]) {
             for probe in list(pair).map(text) {

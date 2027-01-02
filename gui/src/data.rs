@@ -46,18 +46,29 @@ impl Curve {
 /// One digital event stream, ordered by time and event round.
 #[derive(Default)]
 pub struct Lane {
+    pub bus: Option<crate::bus::Stream>,
     pub name: String,
     pub events: Vec<(f64, u64, String)>,
     pub visible: bool,
 }
 impl Lane {
-    /// Hold the last resolved word, keeping X and Z visible in every radix.
-    pub fn at(&self, t: f64, delta: u64, base: u32) -> String {
+    pub fn is_bit(&self, channels: &Channels) -> bool {
+        channels.is_bit(&self.name) && self.events.first().is_none_or(|e| e.2.len() == 1)
+    }
+
+    pub fn radix(&self, default: u32) -> u32 {
+        self.bus.as_ref().map_or(default, |bus| bus.radix)
+    }
+
+    /// Last raw word at this time and event round, independent of the display radix.
+    pub fn word_at(&self, t: f64, delta: u64) -> Option<&str> {
         let i = self.events.partition_point(|v| (v.0, v.1) <= (t, delta));
-        if i == 0 {
-            return "—".into();
-        }
-        display(&self.events[i - 1].2, base)
+        Some(&self.events[i.checked_sub(1)?].2)
+    }
+
+    pub fn at(&self, t: f64, delta: u64, base: u32) -> String {
+        self.word_at(t, delta)
+            .map_or_else(|| "—".into(), |word| display(word, self.radix(base)))
     }
 }
 /// Format a known bus or return the original four-valued word.
@@ -197,6 +208,7 @@ impl Data {
         for c in &mut self.digital {
             c.visible = digital.contains(c.name.as_str());
         }
+        self.sync_buses(&channels.buses);
     }
 
     pub fn set_visible(&mut self, name: &str, visible: bool) {
@@ -219,7 +231,7 @@ impl Data {
     pub fn selection(&self) -> Value {
         serde_json::json!({
             "analog": self.analog.iter().filter(|c| c.visible && !matches!(c.source, Source::Difference(_))).map(|c| &c.name).collect::<Vec<_>>(),
-            "digital": self.digital.iter().filter(|c| c.visible).map(|c| &c.name).collect::<Vec<_>>()
+            "digital": self.digital.iter().filter(|c| c.visible && c.bus.is_none()).map(|c| &c.name).collect::<Vec<_>>()
         })
     }
 
@@ -380,12 +392,14 @@ impl Data {
                 let c = self
                     .digital
                     .iter_mut()
-                    .find(|c| c.name == cells[1])
+                    .find(|c| c.bus.is_none() && c.name == cells[1])
                     .context("unknown_signal")?;
                 c.events.push((t, cells[0].parse()?, cells[2].into()));
                 Ok(())
             },
-        )
+        )?;
+        self.refresh_buses();
+        Ok(())
     }
 }
 #[cfg(test)]

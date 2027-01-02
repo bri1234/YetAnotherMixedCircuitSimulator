@@ -66,6 +66,15 @@ impl TraceLayout {
         }
     }
 
+    fn paint_range(&self, p: &Painter, close: Rect, text: String, color: Color) {
+        let range = p.layout_no_wrap(text, FontId::monospace(11.), color);
+        let left = self.title_right - range.size().x;
+        if left >= close.right() + 5. {
+            let top = close.center().y - range.size().y * 0.5;
+            p.galley(pos2(left, top), range, color);
+        }
+    }
+
     fn paint_readings(&self, ui: &Ui, p: &Painter, values: [String; 3]) {
         let width = self.readings.width() / 3.;
         for (i, ((label, value), color)) in ["A", "B", "Δ"]
@@ -103,6 +112,36 @@ fn analog_readings([a, b]: [Option<f64>; 2], unit: &str, precision: usize) -> [S
         difference.insert(0, '+');
     }
     [label(a), label(b), difference]
+}
+
+/// Use the full unsigned range so zooming or changing radix never moves a step.
+fn logic_level(word: &str, top: f32, bottom: f32) -> Option<f32> {
+    match word {
+        "0" => Some(bottom),
+        "1" => Some(top),
+        "X" | "Z" => Some((top + bottom) * 0.5),
+        _ if (2..=64).contains(&word.len()) => {
+            let value = u64::from_str_radix(word, 2).ok()?;
+            let max = u64::MAX >> (64 - word.len());
+            Some(bottom - (value as f64 / max as f64) as f32 * (bottom - top))
+        }
+        _ => None,
+    }
+}
+
+/// Place labels on the side of the plateau with more room, within the visible interval.
+fn paint_word(p: &Painter, r: Rect, level: Option<f32>, label: String, color: Color) {
+    let galley = p.layout_no_wrap(label, FontId::monospace(13.), color);
+    let size = galley.size();
+    if size.x + 6. > r.width() {
+        return;
+    }
+    let y = match level {
+        Some(y) if y > r.center().y => y - size.y - 3.,
+        Some(y) => y + 3.,
+        None => r.center().y - size.y * 0.5,
+    };
+    p.galley(pos2(r.left() + 3., y), galley, color);
 }
 
 /// Shared swatches for probes and their corresponding waveform traces.
@@ -305,26 +344,17 @@ impl View {
         }
     }
 
+    fn logic_round(&self) -> u64 {
+        if self.all_rounds {
+            u64::MAX
+        } else {
+            self.delta
+        }
+    }
+
     /// Read a digital lane using the same delta round and radix as the trace panel.
     pub fn logic(&self, c: &Lane, t: f64) -> String {
-        c.at(
-            t,
-            if self.all_rounds {
-                u64::MAX
-            } else {
-                self.delta
-            },
-            self.base,
-        )
-    }
-    fn logic_readings(&self, c: &Lane, last: f64) -> [String; 2] {
-        self.cursor.map(|t| {
-            if t <= last {
-                self.logic(c, t)
-            } else {
-                "—".into()
-            }
-        })
+        c.at(t, self.logic_round(), self.base)
     }
 
     fn channel_row(&mut self, ui: &mut Ui, index: usize, visible: &mut bool, name: &str) -> bool {
@@ -352,9 +382,9 @@ impl View {
         ui: &mut Ui,
         d: &mut Data,
         lang: Language,
-        query: &str,
+        channels: &crate::channels::Channels,
         collapsed: &mut std::collections::BTreeSet<String>,
-    ) -> bool {
+    ) -> (bool, bool) {
         let mut changed = false;
         let analog = d.analog.iter_mut().enumerate().map(|(i, c)| Row {
             name: &c.name,
@@ -362,22 +392,38 @@ impl View {
             available: true,
             source: (i, &mut c.visible),
         });
-        let digital = d.digital.iter_mut().enumerate().map(|(i, c)| Row {
-            name: &c.name,
-            active: c.visible,
-            available: true,
-            source: (i, &mut c.visible),
-        });
-        grouped(
+        let digital = d
+            .digital
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, c)| c.bus.is_none())
+            .map(|(i, c)| Row {
+                name: &c.name,
+                active: c.visible,
+                available: true,
+                source: (i, &mut c.visible),
+            });
+        let add_bus = grouped(
             ui,
             lang,
-            query,
+            channels,
             collapsed,
             analog.chain(digital),
             |ui, row| {
                 changed |= self.channel_row(ui, row.source.0, row.source.1, row.name);
             },
         );
+        (changed, add_bus)
+    }
+
+    pub fn trace_options(
+        &mut self,
+        ui: &mut Ui,
+        d: &mut Data,
+        lang: Language,
+        channels: &crate::channels::Channels,
+    ) -> bool {
+        let mut changed = false;
         if d.analog.len() > 1 {
             ui.collapsing(lang.t("difference"), |ui| {
                 ui.small(lang.t("difference_hint"));
@@ -411,12 +457,13 @@ impl View {
         }
         if !d.digital.is_empty() {
             ui.separator();
-            ui.horizontal(|ui| {
-                for (base, label) in [(2, "Bin"), (16, "Hex"), (10, lang.t("decimal"))] {
-                    ui.selectable_value(&mut self.base, base, label)
-                        .on_hover_text(lang.tip("base"));
-                }
-            });
+            if d.digital
+                .iter()
+                .any(|lane| lane.bus.is_none() && !lane.is_bit(channels))
+            {
+                ui.label(lang.t("bus_radix"));
+                crate::bus::radix(ui, lang, &mut self.base);
+            }
             ui.checkbox(&mut self.all_rounds, lang.t("last_round"));
             if !self.all_rounds {
                 ui.add(DragValue::new(&mut self.delta).prefix(format!("{} ", lang.t("round"))));
@@ -607,16 +654,12 @@ impl View {
                         continue;
                     }
                     let color = signal_color(i);
-                    let range = p.layout_no_wrap(
+                    layout.paint_range(
+                        &p,
+                        close,
                         format!("{}  …  {}", si(lo, &c.unit), si(hi, &c.unit)),
-                        FontId::monospace(11.),
                         color,
                     );
-                    let left = layout.title_right - range.size().x;
-                    if left >= close.right() + 5. {
-                        let top = close.center().y - range.size().y * 0.5;
-                        p.galley(pos2(left, top), range, color);
-                    }
                     let y = |v: f64| {
                         let u = if hi > lo {
                             ((v - lo) / (hi - lo)) as f32
@@ -637,18 +680,32 @@ impl View {
                     self.markers(&p, r, values.map(|v| v.map(y)));
                 }
                 for (lane, c, old, last) in digital {
-                    let (layout, p, _) = row(self, ui, &c.name, old);
+                    let (layout, p, close) = row(self, ui, &c.name, old);
                     let r = layout.plot;
-                    let [a, b] = self.logic_readings(c, last);
                     let (top, bot) = (r.top() + 8., r.bottom() - 8.);
-                    let level = |word: &str| match word {
-                        "1" => top,
-                        "0" => bot,
-                        _ => (top + bot) * 0.5,
-                    };
-                    let bus = c.events.first().is_some_and(|e| e.2.len() > 1);
-                    let levels =
-                        [&a, &b].map(|v| (v != "—").then(|| if bus { top } else { level(v) }));
+                    let radix = c.radix(self.base);
+                    if let Some((_, _, word)) = c.events.first()
+                        && (2..=64).contains(&word.len())
+                    {
+                        let low = display(&"0".repeat(word.len()), radix);
+                        let high = display(&"1".repeat(word.len()), radix);
+                        layout.paint_range(
+                            &p,
+                            close,
+                            format!("{low}  …  {high}"),
+                            signal_color(lane),
+                        );
+                    }
+                    let words = self.cursor.map(|t| {
+                        if t <= last {
+                            c.word_at(t, self.logic_round())
+                        } else {
+                            None
+                        }
+                    });
+                    let levels = words.map(|w| w.and_then(|word| logic_level(word, top, bot)));
+                    let [a, b] =
+                        words.map(|w| w.map_or_else(|| "—".into(), |word| display(word, radix)));
                     layout.paint_readings(ui, &p, [a, b, "—".into()]);
                     let first = c
                         .events
@@ -661,7 +718,7 @@ impl View {
                         }
                         let x = self.x(r, *t);
                         let end = self.x(r, c.events.get(i + 1).map_or(last, |e| e.0));
-                        let y = level(word);
+                        let level = logic_level(word, top, bot);
                         let color = if word.contains('X') {
                             GOLD
                         } else if word.contains('Z') {
@@ -669,38 +726,34 @@ impl View {
                         } else {
                             signal_color(lane)
                         };
-                        if let Some(prev) = previous {
-                            p.line_segment(
-                                [pos2(x, prev), pos2(x, y)],
-                                Stroke::new(1.3_f32, color),
-                            );
-                        }
-                        previous = Some(y);
-                        if end - x < 2. {
-                            p.vline(x, top..=bot, Stroke::new(2_f32, GOLD));
-                        }
-                        if word.len() > 1 {
+                        if let Some(y) = level {
+                            if let Some(prev) = previous {
+                                p.line_segment(
+                                    [pos2(x, prev), pos2(x, y)],
+                                    Stroke::new(1.3_f32, color),
+                                );
+                            }
+                            if word.len() == 1 && end - x < 2. {
+                                p.vline(x, top..=bot, Stroke::new(2_f32, GOLD));
+                            }
+                            p.hline(x..=end, y, Stroke::new(1.7_f32, color));
+                        } else {
+                            // X/Z have no numeric height. Keep the bit pattern in a separate band.
+                            let band = Rect::from_min_max(pos2(x, top), pos2(end, bot));
+                            p.rect_filled(band, 0., color.gamma_multiply(0.13));
                             for h in [top, bot] {
                                 p.hline(x..=end, h, Stroke::new(1.3_f32, color));
                             }
-                            p.vline(x, top..=bot, Stroke::new(1_f32, color));
-                        } else {
-                            p.hline(x..=end, y, Stroke::new(1.7_f32, color));
                         }
-                        if (word.len() > 1 || word == "Z" || word == "X") && end - x > 20. {
-                            p.text(
-                                pos2(x.max(r.left()) + 5., y),
-                                Align2::LEFT_CENTER,
-                                display(word, self.base),
-                                FontId::monospace(13.),
-                                color,
-                            );
+                        previous = level;
+                        let mut segment = r;
+                        segment.min.x = x.max(r.left());
+                        segment.max.x = end.min(r.right());
+                        if segment.width() > 12. && !matches!(word.as_str(), "0" | "1") {
+                            paint_word(&p, segment, level, display(word, radix), color);
                         }
                     }
                     self.markers(&p, r, levels);
-                    if bus {
-                        self.markers(&p, r, levels.map(|v| v.map(|_| bot)));
-                    }
                 }
             });
         self.draw_range(ui, plot_area);
@@ -975,7 +1028,13 @@ mod tests {
         view.fit(&d);
         let output = ctx.run(RawInput::default(), |ctx| {
             CentralPanel::default().show(ctx, |ui| {
-                view.side(ui, &mut d, Language::English, "", &mut Default::default());
+                view.side(
+                    ui,
+                    &mut d,
+                    Language::English,
+                    &Default::default(),
+                    &mut Default::default(),
+                );
             });
         });
         let mut colors = vec![];
@@ -1023,11 +1082,100 @@ mod tests {
     }
 
     #[test]
+    fn bus_plateaus_labels_and_cursors_share_the_same_values() {
+        let ctx = Context::default();
+        let mut d = Data::default();
+        d.meta = serde_json::json!({"stop_s":1., "last_time_s":1.});
+        d.digital.push(Lane {
+            name: "Q[3:0]".into(),
+            visible: true,
+            events: vec![
+                (0., 0, "0000".into()),
+                (0.2, 0, "1010".into()),
+                (0.5, 0, "1111".into()),
+                (0.7, 0, "0101".into()),
+                (0.9, 0, "XZ01".into()),
+            ],
+            ..Default::default()
+        });
+        for (base, labels) in [
+            (2, ["0000", "1010", "1111", "0101"]),
+            (10, ["0", "10", "15", "5"]),
+            (16, ["0x0", "0xA", "0xF", "0x5"]),
+        ] {
+            let mut view = View {
+                base,
+                ..Default::default()
+            };
+            let shapes = render_plot(&ctx, &d, &mut view, vec![]).shapes;
+            let plot = shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.fill == PLOT_BG => Some(TraceLayout::new(r.rect).plot),
+                    _ => None,
+                })
+                .unwrap();
+            let top = plot.top() + 8.;
+            let bottom = plot.bottom() - 8.;
+            let y = |v: f32| bottom - (bottom - top) * v / 15.;
+            let text_rect = |label: &str| {
+                shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.visual_bounding_rect())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"))
+            };
+            for ((start, end, value), label) in [
+                (0., 0.2, 0.),
+                (0.2, 0.5, 10.),
+                (0.5, 0.7, 15.),
+                (0.7, 0.9, 5.),
+            ]
+            .into_iter()
+            .zip(labels)
+            {
+                let x0 = view.x(plot, start);
+                let x1 = view.x(plot, end);
+                assert!(
+                    shapes.iter().any(|s| matches!(&s.shape,
+                    Shape::LineSegment{points:[a,b],stroke} if stroke.color==signal_color(0)
+                        && a.distance(pos2(x0,y(value)))<0.1 && b.distance(pos2(x1,y(value)))<0.1))
+                );
+                let label = text_rect(label);
+                assert!(label.left() >= x0 && label.right() <= x1 && plot.contains_rect(label));
+                assert!(label.bottom() < y(value) || label.top() > y(value));
+            }
+            assert!(plot.contains_rect(text_rect("XZ01")));
+            for (color, value) in CURSORS.into_iter().zip([10., 5.]) {
+                let markers = shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        Shape::Circle(c) if c.fill == color && plot.contains(c.center) => {
+                            Some(c.center.y)
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(markers.len(), 1);
+                assert!((markers[0] - y(value)).abs() < 0.1);
+            }
+        }
+        assert_eq!(logic_level(&"1".repeat(64), 5., 25.), Some(5.));
+        assert_eq!(logic_level("0X01", 5., 25.), None);
+        assert_eq!(logic_level("Z100", 5., 25.), None);
+    }
+
+    #[test]
     fn trace_headers_and_markers_follow_their_own_scales() {
         let mut d = Data::open(std::path::Path::new("../examples/divider/results")).unwrap();
         d.analog[0].points = vec![[0., 0.], [0.002, 4.]];
         d.analog[1].points = vec![[0., 0.004], [0.002, 0.]];
         d.digital.push(Lane {
+            bus: None,
             name: "logic".into(),
             events: vec![(0., 0, "0".into()), (0.001, 0, "1".into())],
             visible: true,

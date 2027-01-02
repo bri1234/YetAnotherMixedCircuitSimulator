@@ -9,6 +9,7 @@ use crate::{
 use eframe::egui::*;
 
 pub enum Dialog {
+    Bus(Box<crate::bus::Draft>),
     Program {
         language: Option<Language>,
         theme: ThemePreference,
@@ -31,6 +32,7 @@ impl Dialog {
 
     fn apply(&mut self, app: &mut App, ctx: &Context) -> bool {
         match self {
+            Self::Bus(draft) => draft.apply(app),
             Self::Program {
                 language,
                 theme,
@@ -119,7 +121,8 @@ impl App {
         let Some(mut dialog) = self.dialog.take() else {
             return;
         };
-        let key = match dialog {
+        let key = match &dialog {
+            Dialog::Bus(draft) => draft.title(),
             Dialog::Program { .. } => "program_settings",
             Dialog::Simulation { .. } => "simulation_settings",
         };
@@ -165,6 +168,7 @@ impl App {
                             ui.checkbox(reverse, l.t("swap"));
                         }
                         Dialog::Simulation { draft, .. } => draft.show(ui, l, &self.run.channels),
+                        Dialog::Bus(draft) => draft.show(ui, l),
                     });
                 if let Dialog::Simulation { error, .. } = &dialog
                     && !error.is_empty()
@@ -185,6 +189,19 @@ impl App {
                         .on_hover_text(error);
                 }
                 ui.separator();
+                if let Dialog::Bus(draft) = &dialog {
+                    let error = draft.error(self);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ok = ui
+                            .add_enabled(error.is_none(), primary(l.t(draft.confirm())))
+                            .clicked();
+                        cancel = ui.button(l.t("dismiss")).clicked();
+                        if let Some(key) = error {
+                            ui.colored_label(ui.visuals().error_fg_color, l.t(key));
+                        }
+                    });
+                    return;
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     apply = ui
                         .button(l.t("apply"))

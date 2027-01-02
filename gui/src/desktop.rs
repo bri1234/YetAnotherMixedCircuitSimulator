@@ -36,7 +36,8 @@ impl App {
             return;
         };
         match crate::Data::open(path) {
-            Ok(old) => {
+            Ok(mut old) => {
+                old.sync_buses(&self.run.channels.buses);
                 let analog = self.data.analog.iter().any(|c| {
                     old.analog
                         .iter()

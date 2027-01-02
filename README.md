@@ -41,6 +41,8 @@ YACS requires these extensions for its inputs. When renaming older files, update
 
 Channels are grouped by voltage, current and digital signal. **3/15** means that three of the 15 available channels are visible. The sidebar remembers which groups you collapse. Search temporarily reveals matches in collapsed groups. Sorting the list preserves the order and colors of the plots.
 
+**Create a data bus** – Click **+ Bus** beside **Digital signals**. The counter example preselects `U1.Q0` through `U1.Q3` as `U1.Q[3:0]`. Click **Create** or choose 2 to 64 single-bit signals. Bit 0 (LSB) is at the top. Drag bits to rearrange them or click **Reverse order**. Under **Data buses**, choose **Bin**, **Hex** or **Dec** for each bus. Right-click a bus to edit or delete it. The step plot uses the full unsigned range (0 to 15 for a 4-bit bus). Each step shows its value when space permits. A shaded band shows the bit pattern for words containing X or Z. You can show or hide individual signals independently. A bus uses existing recordings and is saved with the simulation.
+
 ### Workspace and waveforms
 
 Before a run, the schematic fills the workspace. Once readings are available, use the four buttons on the right of the toolbar or the **View** menu.
