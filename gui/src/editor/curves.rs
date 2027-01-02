@@ -2,17 +2,10 @@
 use super::*;
 
 impl Editor {
-    /// Apply a table edit, retaining the draft if a constraint fails.
+    /// Invalidate generated vectors after editing the active document.
     pub(super) fn edit(&mut self, path: &str, row: usize, pair: [f64; 2]) -> Result<()> {
-        let table = self.doc.pointer_mut(path).context("missing_table")?;
-        table["points"][row] = json!(pair);
-        let raw = if self.toml() {
-            toml::to_string_pretty(&self.doc)?
-        } else {
-            serde_json::to_string_pretty(&self.doc)?
-        };
-        self.change(raw);
-        self.changed_table = true;
+        self.document.edit(path, row, pair)?;
+        self.vectors = None;
         Ok(())
     }
     /// Draw both curves and return a dragged knot in the original table units.
@@ -22,14 +15,18 @@ impl Editor {
         path: &str,
         lang: Language,
     ) -> Result<Option<(usize, [f64; 2])>> {
-        let table = self.doc.pointer(path).context("missing_curve")?;
+        let table = self
+            .document
+            .parsed
+            .pointer(path)
+            .context("missing_curve")?;
         let (unit, slope) = if path.ends_with("/charge") {
             ("C", "F")
         } else {
             ("A", "S")
         };
         let points = wave::points(table, "V", unit)?;
-        let curve = library::curve(&self.doc, path)?;
+        let curve = library::curve(&self.document.parsed, path)?;
         let (left, right) = (points[0].0, points.last().context("empty_curve")?.0);
         let samples: Vec<_> = (0..=512)
             .map(|i| {
@@ -127,7 +124,7 @@ impl Editor {
     }
     /// Present a table with precise numerical input alongside the graphical controls.
     pub(super) fn table(&mut self, ui: &mut Ui, lang: Language) -> Result<()> {
-        let paths = library::paths(&self.doc);
+        let paths = library::paths(&self.document.parsed);
         if paths.is_empty() {
             ui.label(lang.t("no_curves"));
             return Ok(());
@@ -149,7 +146,11 @@ impl Editor {
                 None
             }
         };
-        let table = self.doc.pointer(path).context("missing_table")?;
+        let table = self
+            .document
+            .parsed
+            .pointer(path)
+            .context("missing_table")?;
         Grid::new("points").striped(true).show(ui, |ui| {
             ui.strong("Index");
             ui.strong(text(&table["units"][0]));

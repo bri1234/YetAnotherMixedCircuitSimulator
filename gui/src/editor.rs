@@ -1,13 +1,15 @@
 //! Transactional library editing with curve and derivative preview.
 mod curves;
+mod document;
+use document::Document;
 mod picker;
 use crate::{desktop::menu_item, home, i18n::Language, view::si};
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
+    borrow::Cow,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 use yacs::{
@@ -121,12 +123,7 @@ pub struct Editor {
     picker: Option<picker::Picker>,
     open_error: String,
     save_error: Option<crate::feedback::Notice>,
-    file: PathBuf,
-    original: String,
-    raw: String,
-    doc: Value,
-    undo: Vec<String>,
-    error: String,
+    document: Document,
     selected: usize,
     jump_to: Option<usize>,
     reset_scroll: bool,
@@ -134,11 +131,10 @@ pub struct Editor {
     function: String,
     vectors: Option<Result<TruthTable>>,
     dragging: Option<usize>,
-    changed_table: bool,
 }
 impl Editor {
     pub fn can_discard(&self, lang: Language) -> bool {
-        self.raw == self.original
+        !self.document.modified()
             || rfd::MessageDialog::new()
                 .set_title(lang.t("draft"))
                 .set_description(lang.t("discard"))
@@ -155,8 +151,8 @@ impl Editor {
     }
 
     fn is_current(&self, file: &Path) -> bool {
-        self.file == file
-            || matches!((self.file.canonicalize(), file.canonicalize()), (Ok(a), Ok(b)) if a == b)
+        self.document.file == file
+            || matches!((self.document.file.canonicalize(), file.canonicalize()), (Ok(a), Ok(b)) if a == b)
     }
 
     /// Jump within an open draft without replacing its text or undo history.
@@ -177,15 +173,18 @@ impl Editor {
     }
 
     fn focus_model(&mut self, name: &str) -> Result<()> {
-        ensure!(self.doc["models"].get(name).is_some(), "model_missing");
+        ensure!(
+            self.document.parsed["models"].get(name).is_some(),
+            "model_missing"
+        );
         self.open = true;
         self.picker = None;
         self.open_error.clear();
         self.dragging = None;
         self.reset_scroll = true;
         let prefix = format!("/models/{name}/");
-        if self.error.is_empty()
-            && let Some(index) = library::paths(&self.doc)
+        if self.document.error.is_empty()
+            && let Some(index) = library::paths(&self.document.parsed)
                 .iter()
                 .position(|p| p.starts_with(&prefix))
         {
@@ -194,90 +193,43 @@ impl Editor {
             self.jump_to = None;
         } else {
             self.tab = Tab::Source;
-            self.jump_to = library::model_offset(&self.raw, self.toml(), name)
-                .map(|byte| self.raw[..byte].chars().count());
+            self.jump_to = library::model_offset(&self.document.raw, self.document.toml(), name)
+                .map(|byte| self.document.raw[..byte].chars().count());
         }
         Ok(())
     }
 
     /// Read a library, preserving the original text until a table edit.
     fn load(&mut self, file: &Path) -> Result<()> {
-        let (raw, doc) = input::read_source(file, "model")?;
+        let document = Document::load(file)?;
+        let tab = if !library::paths(&document.parsed).is_empty() {
+            Tab::Curves
+        } else if Self::functions(&document.parsed).next().is_some() {
+            Tab::TruthTable
+        } else {
+            Tab::Source
+        };
         *self = Self {
             open: true,
-            file: file.to_owned(),
-            original: raw.clone(),
-            raw,
-            tab: if !library::paths(&doc).is_empty() {
-                Tab::Curves
-            } else if Self::functions(&doc).next().is_some() {
-                Tab::TruthTable
-            } else {
-                Tab::Source
-            },
-            doc,
+            document,
+            tab,
             ..Self::default()
         };
         Ok(())
     }
-    /// Decide how the library is serialized.
-    fn toml(&self) -> bool {
-        self.file
-            .extension()
-            .is_some_and(|x| x == input::TOML_MODEL_EXT)
-    }
-    /// Revalidate the exact serialized text, keeping invalid table values editable.
-    fn validate(&mut self) {
-        self.vectors = None;
-        match input::parse_document(&self.raw, "model", self.toml()) {
-            Ok(doc) => {
-                self.doc = doc;
-                self.error.clear();
-            }
-            Err(e) => self.error = format!("{e:#}"),
-        }
-    }
-    /// Replace the file atomically, rejecting concurrent edits and invalid documents.
-    fn save(&mut self) -> Result<()> {
-        input::parse_document(&self.raw, "model", self.toml())?;
-        ensure!(
-            fs::read_to_string(&self.file)? == self.original,
-            "external_edit"
-        );
-        let mut temp =
-            tempfile::NamedTempFile::new_in(self.file.parent().context("missing_folder")?)?;
-        temp.write_all(self.raw.as_bytes())?;
-        temp.as_file_mut().sync_all()?;
-        temp.persist(&self.file)?;
-        self.original = self.raw.clone();
-        self.changed_table = false;
-        Ok(())
-    }
-    /// Record a complete undo point for one edit.
+
+    /// Generated vectors belong to one revision of the document.
     fn change(&mut self, new: String) {
-        if new == self.raw {
-            return;
-        }
-        self.undo.push(std::mem::replace(&mut self.raw, new));
-        if self.undo.len() > 100 {
-            self.undo.remove(0);
-        }
-        self.validate();
+        self.document.change(new);
+        self.vectors = None;
     }
-    /// Restore the previous textual representation, including comments.
+
+    /// Recompute generated vectors after restoring an older revision.
     fn undo(&mut self) {
-        if let Some(s) = self.undo.pop() {
-            self.raw = s;
-            if let Ok(doc) = if self.toml() {
-                toml::from_str::<Value>(&self.raw).ok().ok_or(())
-            } else {
-                serde_json::from_str::<Value>(&self.raw).map_err(|_| ())
-            } {
-                self.doc = doc;
-            }
-            self.validate();
-        }
+        self.document.undo();
+        self.vectors = None;
     }
+
     fn functions(doc: &Value) -> impl Iterator<Item = &String> {
         doc["functions"]
             .as_object()
@@ -288,20 +240,20 @@ impl Editor {
     }
 
     fn truth_table(&mut self, ui: &mut Ui, lang: Language) {
-        if !self.error.is_empty() {
+        if !self.document.error.is_empty() {
             return;
         }
-        let Some(first) = Self::functions(&self.doc).next() else {
+        let Some(first) = Self::functions(&self.document.parsed).next() else {
             ui.label(lang.t("no_functions"));
             return;
         };
-        if !logic::supports_vectors(&self.doc["functions"][&self.function]) {
+        if !logic::supports_vectors(&self.document.parsed["functions"][&self.function]) {
             self.function.clone_from(first);
         }
         ComboBox::from_label(lang.t("function"))
             .selected_text(&self.function)
             .show_ui(ui, |ui| {
-                for name in Self::functions(&self.doc) {
+                for name in Self::functions(&self.document.parsed) {
                     if ui
                         .selectable_value(&mut self.function, name.clone(), name)
                         .changed()
@@ -311,10 +263,9 @@ impl Editor {
                 }
             });
         ui.small(lang.t("logic_levels"));
-        match self
-            .vectors
-            .get_or_insert_with(|| TruthTable::generate(&self.doc["functions"][&self.function]))
-        {
+        match self.vectors.get_or_insert_with(|| {
+            TruthTable::generate(&self.document.parsed["functions"][&self.function])
+        }) {
             Ok(table) => table.show(ui, lang, &self.function),
             Err(e) => {
                 ui.colored_label(Color32::LIGHT_RED, format!("{e:#}"));
@@ -324,17 +275,44 @@ impl Editor {
 
     pub fn title(&self, lang: Language) -> String {
         let title = lang.t("model_editor");
-        let Some(name) = self.file.file_name() else {
+        let Some(name) = self.document.file.file_name() else {
             return title.to_owned();
         };
-        let dirty = if self.raw != self.original { "*" } else { "" };
+        let dirty = if self.document.modified() { "*" } else { "" };
         format!("{dirty}{} — {title}", name.to_string_lossy())
     }
 
-    pub fn show(&mut self, ctx: &Context, lang: Language, libraries: &[PathBuf]) {
+    /// Borrow the source for display. egui copies it on the first mutation only.
+    fn source(&mut self, ui: &mut Ui) {
+        let mut draft = Cow::Borrowed(self.document.raw.as_str());
+        let mut edit = TextEdit::multiline(&mut draft)
+            .code_editor()
+            .desired_rows(25)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        if let Some(position) = self.jump_to.take() {
+            let cursor = eframe::egui::text::CCursor::new(position);
+            edit.state
+                .cursor
+                .set_char_range(Some(eframe::egui::text::CCursorRange::one(cursor)));
+            edit.state.store(ui.ctx(), edit.response.id);
+            edit.response.request_focus();
+            let rect = edit
+                .galley
+                .pos_from_ccursor(cursor)
+                .translate(edit.galley_pos.to_vec2());
+            ui.scroll_to_rect(rect, Some(Align::Center));
+        }
+        if edit.response.changed() {
+            self.change(draft.into_owned());
+        }
+    }
+
+    /// Handle menu and keyboard commands before presenting the active tab.
+    fn commands(&mut self, ctx: &Context, lang: Language, libraries: &[PathBuf]) -> bool {
         let browsing = self.picker.is_some();
-        let can_save = !browsing && self.raw != self.original && self.error.is_empty();
-        let can_undo = !browsing && !self.undo.is_empty();
+        let can_save = !browsing && self.document.modified() && self.document.error.is_empty();
+        let can_undo = !browsing && self.document.can_undo();
         let mut close = ctx.input(|i| i.viewport().close_requested());
         let mut browse = self.save_error.is_none()
             && !browsing
@@ -358,7 +336,8 @@ impl Editor {
                 })
                 .response
                 .on_hover_text(lang.tip("menu_edit"));
-                if !browsing && !self.file.as_os_str().is_empty() && !libraries.is_empty() {
+                if !browsing && !self.document.file.as_os_str().is_empty() && !libraries.is_empty()
+                {
                     ui.menu_button(lang.t("library_current"), |ui| {
                         for file in libraries {
                             if picker::link(ui, file) {
@@ -377,7 +356,7 @@ impl Editor {
         if close {
             if self.can_discard(lang) {
                 *self = Self::default();
-                return;
+                return false;
             }
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -414,6 +393,7 @@ impl Editor {
         });
         if browse {
             let dir = self
+                .document
                 .file
                 .parent()
                 .map(Path::to_owned)
@@ -424,7 +404,7 @@ impl Editor {
         if undo {
             self.undo();
         }
-        if save && let Err(e) = self.save() {
+        if save && let Err(e) = self.document.save() {
             self.save_error = Some(e.into());
         }
         if self.save_error.is_none()
@@ -433,6 +413,14 @@ impl Editor {
             && let Err(e) = self.open_file(&file, lang)
         {
             self.open_error = format!("{e:#}");
+        }
+        true
+    }
+
+    /// Display the picker or the selected view of the current draft.
+    pub fn show(&mut self, ctx: &Context, lang: Language, libraries: &[PathBuf]) {
+        if !self.commands(ctx, lang, libraries) {
+            return;
         }
         CentralPanel::default()
             .frame(crate::design::panel(ctx))
@@ -449,7 +437,7 @@ impl Editor {
                         );
                         ui.collapsing(lang.t("details"), |ui| ui.label(&self.open_error));
                     }
-                    if self.picker.is_some() || self.file.as_os_str().is_empty() {
+                    if self.picker.is_some() || self.document.file.as_os_str().is_empty() {
                         if let Some(file) =
                             picker::choose(ui, lang, libraries, self.picker.as_mut())
                         {
@@ -460,19 +448,19 @@ impl Editor {
                         }
                         return;
                     }
-                    ui.label(home::display_path(&self.file));
-                    if !self.error.is_empty() {
-                        ui.colored_label(Color32::LIGHT_RED, lang.t(&self.error));
+                    ui.label(home::display_path(&self.document.file));
+                    if !self.document.error.is_empty() {
+                        ui.colored_label(Color32::LIGHT_RED, lang.t(&self.document.error));
                     }
-                    if self.changed_table {
+                    if self.document.changed_table {
                         ui.label(lang.t("reformat"));
                     }
                     ui.horizontal_wrapped(|ui| {
-                        if !library::paths(&self.doc).is_empty() {
+                        if !library::paths(&self.document.parsed).is_empty() {
                             ui.selectable_value(&mut self.tab, Tab::Curves, lang.t("curve"))
                                 .on_hover_text(lang.tip("curve"));
                         }
-                        if self.doc["functions"].is_object() {
+                        if self.document.parsed["functions"].is_object() {
                             ui.selectable_value(
                                 &mut self.tab,
                                 Tab::TruthTable,
@@ -486,30 +474,9 @@ impl Editor {
                     if self.tab == Tab::TruthTable {
                         self.truth_table(ui, lang);
                     } else if self.tab == Tab::Source {
-                        let mut draft = self.raw.clone();
-                        let mut edit = TextEdit::multiline(&mut draft)
-                            .code_editor()
-                            .desired_rows(25)
-                            .desired_width(f32::INFINITY)
-                            .show(ui);
-                        if let Some(position) = self.jump_to.take() {
-                            let cursor = eframe::egui::text::CCursor::new(position);
-                            edit.state.cursor.set_char_range(Some(
-                                eframe::egui::text::CCursorRange::one(cursor),
-                            ));
-                            edit.state.store(ui.ctx(), edit.response.id);
-                            edit.response.request_focus();
-                            let rect = edit
-                                .galley
-                                .pos_from_ccursor(cursor)
-                                .translate(edit.galley_pos.to_vec2());
-                            ui.scroll_to_rect(rect, Some(Align::Center));
-                        }
-                        if edit.response.changed() {
-                            self.change(draft);
-                        }
+                        self.source(ui);
                     } else if let Err(e) = self.table(ui, lang) {
-                        self.error = format!("{e:#}");
+                        self.document.error = format!("{e:#}");
                     }
                 });
             });
