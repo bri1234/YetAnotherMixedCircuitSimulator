@@ -16,6 +16,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use yacs::{
+    config::Analysis,
     control::Attempt,
     input::{self, Job, text},
     kicad,
@@ -75,17 +76,6 @@ impl DurationInput {
 
     pub fn valid(&self) -> bool {
         self.parsed().is_some()
-    }
-}
-
-/// The solver adapts its time step within the specified limits.
-fn auto_limit(a: &mut Value, cap: &Value) {
-    if let Ok(stop) = input::positive(&a["stop"], "s") {
-        let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
-        let initial = input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
-        let cap = input::positive(cap, "s").unwrap_or(stop);
-        let step = (stop / 100.).min(cap).max(initial).max(min);
-        a["max_step"] = json!(format!("{step:e} s"));
     }
 }
 
@@ -156,11 +146,12 @@ impl Run {
     pub fn update_duration(&mut self) {
         if let Some((value, unit)) = self.duration.parsed() {
             self.spec["analysis"]["stop"] = json!(format!("{value} {unit}"));
-            if self.automatic {
-                auto_limit(
-                    &mut self.spec["analysis"],
-                    &self.original["analysis"]["max_step"],
-                );
+            if self.automatic
+                && let Ok(mut analysis) = Analysis::read(&self.spec)
+                && let Ok(cap) = input::positive(&self.original["analysis"]["max_step"], "s")
+            {
+                analysis.auto_limit(cap);
+                self.spec["analysis"]["max_step"] = json!(analysis.max_step);
             }
         }
     }

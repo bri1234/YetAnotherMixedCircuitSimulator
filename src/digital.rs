@@ -324,7 +324,17 @@ impl Digital {
         out: &mut Output,
         cancel: &dyn crate::control::Control,
     ) -> Result<()> {
-        let lim = Limits::new(job)?;
+        self.run_prepared(job, out, cancel, Limits::new(job)?)
+    }
+
+    /// Reuse the validated budget and delta limit for a prepared job.
+    pub(crate) fn run_prepared(
+        &mut self,
+        job: &Job,
+        out: &mut Output,
+        cancel: &dyn crate::control::Control,
+        lim: Limits,
+    ) -> Result<()> {
         let mut time = 0.;
         for _ in 0..lim.budget {
             cancel.checkpoint(out)?;

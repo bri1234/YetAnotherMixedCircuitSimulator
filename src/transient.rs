@@ -3,8 +3,9 @@ use crate::SimulationError;
 use crate::control::{Attempt, Control};
 use crate::{
     analog::{Analog, Step},
+    config::{Analysis, Method, SolverSettings},
     digital::Digital,
-    input::{Job, positive, seconds, text},
+    input::{Job, positive_quantity},
     output::{Output, Stats},
 };
 use anyhow::{Result, ensure};
@@ -20,19 +21,21 @@ pub struct Limits {
     pub retries: u64,
     pub newton: u64,
     pub delta: u64,
+    pub method: Method,
+    pub progress_window: u64,
 }
 impl Limits {
     /// Resolve all defaults once, before the first step.
     pub fn new(job: &Job) -> Result<Self> {
-        let a = &job.spec["analysis"];
-        let s = &a["solver"];
-        let min = seconds(&s["min_step"], 1e-15)?;
-        let first = seconds(
-            &s["initial_step"],
+        let a = Analysis::read(&job.spec)?;
+        let s = a.solver.unwrap_or_default();
+        let min = SolverSettings::seconds(s.min_step.as_deref(), 1e-15)?;
+        let first = SolverSettings::seconds(
+            s.initial_step.as_deref(),
             (job.stop / 100.).max(min).min(job.max_step),
         )?;
         if let Some(dt) = job.interval {
-            let maximum = s["max_samples"].as_u64().unwrap_or(10_000_000);
+            let maximum = s.max_samples.unwrap_or(10_000_000);
             ensure!(
                 (job.stop / dt).ceil() + 1. <= maximum as f64,
                 "uniform output exceeds max_samples ({maximum})"
@@ -43,23 +46,21 @@ impl Limits {
             "min_step <= initial_step <= max_step required"
         );
 
-        let tol = |key: &str, unit: &str, default| {
-            if s[key].is_null() {
-                Ok(default)
-            } else {
-                positive(&s[key], unit)
-            }
+        let tol = |value: Option<String>, unit: &str, default| {
+            value.map_or(Ok(default), |v| positive_quantity(&v, unit))
         };
         Ok(Self {
-            rtol: s["rtol"].as_f64().unwrap_or(4e-5),
-            volts: tol("atol_v", "V", 1e-6)?,
-            amps: tol("atol_i", "A", 1e-9)?,
+            method: a.method,
+            progress_window: s.progress_window.unwrap_or(4096),
+            rtol: s.rtol.unwrap_or(4e-5),
+            volts: tol(s.atol_v, "V", 1e-6)?,
+            amps: tol(s.atol_i, "A", 1e-9)?,
             min,
             first,
-            budget: s["max_steps"].as_u64().unwrap_or(1000000),
-            retries: s["max_retries"].as_u64().unwrap_or(12),
-            newton: s["max_newton"].as_u64().unwrap_or(30),
-            delta: s["max_delta"].as_u64().unwrap_or(512),
+            budget: s.max_steps.unwrap_or(1_000_000),
+            retries: s.max_retries.unwrap_or(12),
+            newton: s.max_newton.unwrap_or(30),
+            delta: s.max_delta.unwrap_or(512),
         })
     }
     /// Compare state corrections with separate absolute voltage and current tolerances.
@@ -270,12 +271,23 @@ fn localize(
 pub fn simulate(
     job: &Job,
     net: &mut Analog,
-    mut digital: crate::digital::Digital,
+    digital: Digital,
     out: &mut Output,
     cancel: &dyn Control,
 ) -> Result<()> {
-    let lim = Limits::new(job)?;
-    let bdf = text(&job.spec["analysis"]["method"]) == "bdf2";
+    simulate_prepared(job, net, digital, out, cancel, Limits::new(job)?)
+}
+
+/// Execute a validated job using the limits resolved before opening output files.
+pub(crate) fn simulate_prepared(
+    job: &Job,
+    net: &mut Analog,
+    mut digital: Digital,
+    out: &mut Output,
+    cancel: &dyn Control,
+    lim: Limits,
+) -> Result<()> {
+    let bdf = lim.method == Method::Bdf2;
     let mut t = 0.;
     let mut h = lim.first;
     out.attempt_time = Some(0.);
@@ -326,9 +338,7 @@ pub fn simulate(
     let mut history: Option<(f64, Vec<f64>)> = None;
     let mut retries = 0;
     let mut window_start = 0.;
-    let window = job.spec["analysis"]["solver"]["progress_window"]
-        .as_u64()
-        .unwrap_or(4096);
+    let window = lim.progress_window;
     while t < job.stop {
         cancel.checkpoint(out)?;
         ensure!(

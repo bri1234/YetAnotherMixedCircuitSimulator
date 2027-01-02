@@ -1,12 +1,13 @@
 //! Edit a draft of the simulation parameters and recording policy.
 use super::*;
+use yacs::config::{Method, SolverSettings};
 
 const TIME_UNITS: [&str; 9] = ["fs", "ps", "ns", "us", "ms", "s", "ks", "Ms", "Gs"];
 
 /// Only fields editable in the simulation dialog belong to the draft.
 pub struct SimulationSettings {
-    analysis: Value,
-    cap: Value,
+    analysis: Analysis,
+    cap: f64,
     selected_only: bool,
     signals: Value,
     query: String,
@@ -16,30 +17,32 @@ pub struct SimulationSettings {
 }
 
 impl SimulationSettings {
-    pub fn new(run: &Run) -> Self {
+    /// Load a typed draft while preserving optional fields and entered units.
+    pub fn new(run: &Run) -> Result<Self> {
         let selected_only = run.spec["recording"] == "selected";
         let mut signals = run.spec["output"].clone();
         if !selected_only {
             run.measurements.channels.record_all(&mut signals);
         }
-        Self {
+        Ok(Self {
             selected_only,
             signals,
             query: String::new(),
-            analysis: run.spec["analysis"].clone(),
-            cap: run.original["analysis"]["max_step"].clone(),
+            analysis: Analysis::read(&run.spec)?,
+            cap: input::positive(&run.original["analysis"]["max_step"], "s")?,
             automatic: run.automatic,
             paused_start: run.paused_start,
             output: run.output.clone(),
-        }
+        })
     }
 
+    /// Publish only a fully validated draft.
     pub fn apply(&mut self, run: &mut Run) -> Result<()> {
         if self.automatic {
-            auto_limit(&mut self.analysis, &self.cap);
+            self.analysis.auto_limit(self.cap);
         }
         let mut candidate = run.spec.clone();
-        candidate["analysis"] = self.analysis.clone();
+        candidate["analysis"] = serde_json::to_value(&self.analysis)?;
         if self.selected_only {
             ensure!(self.count() > 0, "record_empty");
             candidate["recording"] = json!("selected");
@@ -80,8 +83,8 @@ impl SimulationSettings {
         }
     }
 
-    fn time(ui: &mut Ui, a: &mut Value, key: &str, label: &str, hint: &str) {
-        let current = text(&a[key]).to_owned();
+    fn time(ui: &mut Ui, current: &str, key: &str, label: &str, hint: &str) -> Option<String> {
+        let mut change = None;
         let (v, u) = current.split_once(' ').unwrap_or(("1", "fs"));
         let (mut value, mut unit) = (v.to_owned(), u.to_owned());
         Self::field(ui, label, hint, |ui| {
@@ -102,9 +105,10 @@ impl SimulationSettings {
                     }
                 });
             if edited || u != unit {
-                a[key] = json!(format!("{} {unit}", value.replace(',', ".")));
+                change = Some(format!("{} {unit}", value.replace(',', ".")));
             }
         });
+        change
     }
 
     fn count(&self) -> usize {
@@ -187,12 +191,12 @@ impl SimulationSettings {
         ui.checkbox(&mut self.automatic, lang.t("auto_step"))
             .on_hover_text(lang.t("step_hint"));
         if self.automatic {
-            auto_limit(&mut self.analysis, &self.cap);
+            self.analysis.auto_limit(self.cap);
         }
         ui.small(format!(
             "{}   {}",
             lang.t("max_step"),
-            text(&self.analysis["max_step"])
+            self.analysis.max_step
         ));
         ui.checkbox(&mut self.paused_start, lang.t("start_paused"))
             .on_hover_text(lang.tip("start_paused"));
@@ -200,59 +204,72 @@ impl SimulationSettings {
             let a = &mut self.analysis;
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(
-                    &mut a["method"],
-                    json!("backward_euler"),
+                    &mut a.method,
+                    Method::BackwardEuler,
                     lang.t("backward_euler"),
                 )
                 .on_hover_text(lang.tip("backward_euler"));
-                ui.selectable_value(&mut a["method"], json!("bdf2"), "BDF2")
+                ui.selectable_value(&mut a.method, Method::Bdf2, "BDF2")
                     .on_hover_text(lang.tip("bdf2"));
             });
             ui.add_enabled_ui(!self.automatic, |ui| {
-                Self::time(ui, a, "max_step", lang.t("max_step"), lang.t("max_hint"))
+                if let Some(value) = Self::time(
+                    ui,
+                    &a.max_step,
+                    "max_step",
+                    lang.t("max_step"),
+                    lang.t("max_hint"),
+                ) {
+                    a.max_step = value;
+                }
             });
-            let mut solver = a.get("solver").cloned().unwrap_or(json!({}));
-            Self::time(
+            let was_present = a.solver.is_some();
+            let mut solver = a.solver.take().unwrap_or_default();
+            if let Some(value) = Self::time(
                 ui,
-                &mut solver,
+                solver.min_step.as_deref().unwrap_or("1 fs"),
                 "min_step",
                 lang.t("min_step"),
                 lang.t("min_hint"),
-            );
-            if solver.get("initial_step").is_some() {
-                Self::time(
+            ) {
+                solver.min_step = Some(value);
+            }
+            if let Some(step) = &solver.initial_step
+                && let Some(value) = Self::time(
                     ui,
-                    &mut solver,
+                    step,
                     "initial_step",
                     lang.t("initial_step"),
                     lang.t("initial_hint"),
-                );
+                )
+            {
+                solver.initial_step = Some(value);
             }
-            for (key, label, default) in [
-                ("atol_v", "voltage_tol", "1 uV"),
-                ("atol_i", "current_tol", "1 nA"),
+            for (field, label, default) in [
+                (&mut solver.atol_v, "voltage_tol", "1 uV"),
+                (&mut solver.atol_i, "current_tol", "1 nA"),
             ] {
                 Self::field(ui, lang.t(label), lang.t("tol_hint"), |ui| {
-                    let mut value = solver[key].as_str().unwrap_or(default).to_owned();
+                    let mut value = field.as_deref().unwrap_or(default).to_owned();
                     if ui
                         .add(TextEdit::singleline(&mut value).desired_width(145.))
                         .changed()
                     {
-                        solver[key] = json!(value);
+                        *field = Some(value);
                     }
                 });
             }
-            let mut rtol = solver["rtol"].as_f64().unwrap_or(4e-5);
+            let mut rtol = solver.rtol.unwrap_or(4e-5);
             Self::field(ui, lang.t("relative_tol"), lang.t("tol_hint"), |ui| {
                 if ui
                     .add(DragValue::new(&mut rtol).speed(1e-6).range(1e-15..=1.))
                     .changed()
                 {
-                    solver["rtol"] = json!(rtol);
+                    solver.rtol = Some(rtol);
                 }
             });
-            if solver != json!({}) {
-                a["solver"] = solver;
+            if was_present || solver != SolverSettings::default() {
+                a.solver = Some(solver);
             }
         });
     }
@@ -296,7 +313,7 @@ mod tests {
         run.load(Path::new("../examples/mixed/simulation.yacs_sim"))
             .unwrap();
         let original = run.spec.clone();
-        let mut draft = SimulationSettings::new(&run);
+        let mut draft = SimulationSettings::new(&run).unwrap();
         draft.selected_only = true;
         draft.signals["analog"] = json!([]);
         draft.signals["digital"] = json!([]);
@@ -317,7 +334,7 @@ mod tests {
             saved.measurements.visible,
             json!({"analog":["V(out_n)"], "digital":[]})
         );
-        assert!(SimulationSettings::new(&saved).selected_only);
+        assert!(SimulationSettings::new(&saved).unwrap().selected_only);
         saved.duration.value = "160".into();
         saved.update_duration();
         saved.launch(dir.path()).unwrap();
@@ -383,7 +400,10 @@ mod tests {
             unit: "h",
         };
         run.update_duration();
-        SimulationSettings::new(&run).apply(&mut run).unwrap();
+        SimulationSettings::new(&run)
+            .unwrap()
+            .apply(&mut run)
+            .unwrap();
         assert_eq!(run.duration.unit, "h");
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("duration.yacs_sim");
@@ -401,15 +421,15 @@ mod tests {
         run.load(Path::new("../examples/rc/simulation.yacs_sim"))
             .unwrap();
         let original = run.spec.clone();
-        let mut draft = SimulationSettings::new(&run);
-        draft.analysis["stop"] = json!("0 s");
+        let mut draft = SimulationSettings::new(&run).unwrap();
+        draft.analysis.stop = "0 s".into();
         draft.paused_start = true;
         assert!(draft.apply(&mut run).is_err());
         assert_eq!(run.spec, original);
         assert!(!run.paused_start);
-        draft.analysis["stop"] = json!("3 ms");
+        draft.analysis.stop = "3 ms".into();
         draft.apply(&mut run).unwrap();
-        draft.analysis["stop"] = json!("1 ms");
+        draft.analysis.stop = "1 ms".into();
         drop(draft);
         assert!(run.paused_start);
         assert_eq!(run.spec["analysis"]["stop"], "3 ms");
@@ -428,12 +448,12 @@ mod tests {
         let legacy = dir.path().join("copy.json");
         assert!(run.save_as(&legacy).is_err());
         assert!(!legacy.exists());
-        let mut draft = SimulationSettings::new(&run);
+        let mut draft = SimulationSettings::new(&run).unwrap();
         draft.automatic = true;
-        draft.analysis["stop"] = json!("1 ms");
+        draft.analysis.stop = "1 ms".into();
         draft.apply(&mut run).unwrap();
         assert_eq!(run.job().unwrap().max_step, 1e-5);
-        draft.analysis["solver"]["initial_step"] = json!("20 us");
+        draft.analysis.solver.get_or_insert_default().initial_step = Some("20 us".into());
         draft.apply(&mut run).unwrap();
         run.save_as(&copy).unwrap();
         let saved = Job::load(&copy).unwrap();

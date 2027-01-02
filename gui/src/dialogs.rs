@@ -1,11 +1,5 @@
 //! Edits stay local to each dialog until the user applies them.
-use crate::{
-    App,
-    design::primary,
-    feedback,
-    i18n::Language,
-    run::{Run, SimulationSettings},
-};
+use crate::{App, design::primary, feedback, i18n::Language, run::SimulationSettings};
 use eframe::egui::*;
 
 pub enum Dialog {
@@ -17,19 +11,12 @@ pub enum Dialog {
         reverse: bool,
     },
     Simulation {
-        draft: SimulationSettings,
+        draft: Box<SimulationSettings>,
         error: String,
     },
 }
 
 impl Dialog {
-    pub fn simulation(run: &Run) -> Self {
-        Self::Simulation {
-            draft: SimulationSettings::new(run),
-            error: String::new(),
-        }
-    }
-
     fn apply(&mut self, app: &mut App, ctx: &Context) -> bool {
         match self {
             Self::Bus(draft) => draft.apply(app),
@@ -106,7 +93,15 @@ impl App {
 
     pub fn simulation_settings(&mut self) {
         if !self.run.busy() && !self.run.spec.is_null() {
-            self.dialog = Some(Dialog::simulation(&self.run));
+            match SimulationSettings::new(&self.run) {
+                Ok(draft) => {
+                    self.dialog = Some(Dialog::Simulation {
+                        draft: Box::new(draft),
+                        error: String::new(),
+                    })
+                }
+                Err(error) => self.failure = Some(format!("{error:#}")),
+            }
         }
     }
 

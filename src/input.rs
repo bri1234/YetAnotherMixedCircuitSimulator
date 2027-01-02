@@ -162,7 +162,11 @@ pub fn scale(unit: &str, dim: &str) -> Result<f64> {
 }
 /// Convert a number and its explicit unit to SI.
 pub fn si(v: &Value, dim: &str) -> Result<f64> {
-    let (x, u) = text(v).split_once(' ').context("missing unit")?;
+    quantity(text(v), dim)
+}
+/// Parse a physical quantity without constructing an intermediate JSON value.
+fn quantity(v: &str, dim: &str) -> Result<f64> {
+    let (x, u) = v.split_once(' ').context("missing unit")?;
     let raw = x.parse::<f64>()?;
     let result = raw * scale(u, dim)?;
     ensure!(
@@ -173,7 +177,11 @@ pub fn si(v: &Value, dim: &str) -> Result<f64> {
 }
 /// Read a strictly positive physical quantity.
 pub fn positive(v: &Value, unit: &str) -> Result<f64> {
-    let x = si(v, unit)?;
+    positive_quantity(text(v), unit)
+}
+/// Validate a typed settings field using the same rules as model parameters.
+pub(crate) fn positive_quantity(v: &str, unit: &str) -> Result<f64> {
+    let x = quantity(v, unit)?;
     ensure!(x > 0., "expected positive value, got {v}");
     Ok(x)
 }
@@ -250,9 +258,9 @@ impl Job {
                 }
             }
         }
-        let a = &spec["analysis"];
-        let stop = positive(&a["stop"], "s")?;
-        let max_step = positive(&a["max_step"], "s")?;
+        let analysis = crate::config::Analysis::read(&spec)?;
+        let stop = analysis.stop_seconds()?;
+        let max_step = analysis.max_seconds()?;
         let o = &spec["output"];
         let interval = if o["sampling"] == "uniform" {
             Some(positive(&o["interval"], "s")?)
@@ -275,7 +283,7 @@ impl Job {
             digital,
         };
         crate::package::expand(&mut job)?;
-        job.check()
+        job.check(analysis.initial)
             .with_context(|| job.circuit_file.display().to_string())?;
         Ok(job)
     }
@@ -331,7 +339,7 @@ impl Job {
     }
 
     /// Check connectivity references independently of solver capabilities.
-    fn check(&self) -> Result<()> {
+    fn check(&self, initial: crate::config::Initial) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut nets = BTreeSet::new();
         let mut pins = BTreeSet::new();
@@ -366,7 +374,7 @@ impl Job {
             }
             if c["kind"] == "capacitor" {
                 ensure!(
-                    (self.spec["analysis"]["initial"] == "specified")
+                    (initial == crate::config::Initial::Specified)
                         == c.get("initial_voltage").is_some(),
                     "{path}.initial_voltage inconsistent with analysis.initial"
                 );

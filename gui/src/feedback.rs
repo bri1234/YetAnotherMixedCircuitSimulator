@@ -2,7 +2,7 @@
 use crate::{App, design::*, i18n::Language, list, text, view::si};
 use eframe::egui::*;
 use serde_json::json;
-use yacs::input;
+use yacs::config::{Analysis, SolverSettings};
 
 fn advice(code: &str) -> &'static str {
     match code {
@@ -305,6 +305,7 @@ impl App {
 
     fn messages(&mut self, ui: &mut Ui, l: Language, warnings: bool) {
         let mut found = false;
+        let mut open_settings = false;
         for (i, d) in list(&self.data.diagnostics["entries"]).enumerate() {
             let warn = d["severity"] == "warning";
             if warnings && !warn {
@@ -335,27 +336,30 @@ impl App {
                     });
                 });
                 ui.label(l.t(advice(code)));
-                if advice(code) == "tip_solver" && !self.run.spec.is_null() && !self.run.busy() {
-                    let a = &mut self.run.spec["analysis"];
-                    if let Ok(step) = input::positive(&a["max_step"], "s") {
-                        let min = input::seconds(&a["solver"]["min_step"], 1e-15).unwrap_or(1e-15);
-                        let first =
-                            input::seconds(&a["solver"]["initial_step"], min).unwrap_or(min);
-                        if step / 2. >= min.max(first)
-                            && ui
-                                .button(format!("{}  →  {}", l.t("halve"), si(step / 2., "s")))
-                                .on_hover_text(l.tip("halve"))
-                                .clicked()
-                        {
-                            self.run.automatic = false;
-                            a["max_step"] = json!(format!("{:e} s", step / 2.));
-                            self.dialog = Some(crate::dialogs::Dialog::simulation(&self.run));
-                            self.message = "step_changed".into();
-                        }
+                if advice(code) == "tip_solver"
+                    && !self.run.spec.is_null()
+                    && !self.run.busy()
+                    && let Ok(a) = Analysis::read(&self.run.spec)
+                    && let Ok(step) = a.max_seconds()
+                {
+                    let floor = a.solver.as_ref().map_or(1e-15, SolverSettings::step_floor);
+                    if step / 2. >= floor
+                        && ui
+                            .button(format!("{}  →  {}", l.t("halve"), si(step / 2., "s")))
+                            .on_hover_text(l.tip("halve"))
+                            .clicked()
+                    {
+                        self.run.automatic = false;
+                        self.run.spec["analysis"]["max_step"] = json!(format!("{:e} s", step / 2.));
+                        open_settings = true;
+                        self.message = "step_changed".into();
                     }
                 }
                 ui.separator();
             });
+        }
+        if open_settings {
+            self.simulation_settings();
         }
         if !found {
             ui.weak(l.t("no_messages"));

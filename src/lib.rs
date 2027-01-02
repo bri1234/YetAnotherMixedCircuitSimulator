@@ -3,6 +3,7 @@
 pub mod active;
 pub mod analog;
 pub mod bridge;
+pub mod config;
 pub mod control;
 pub mod digital;
 mod error;
@@ -28,12 +29,13 @@ pub struct Simulation<'a> {
     job: &'a Job,
     analog: Option<analog::Analog>,
     digital: digital::Digital,
+    limits: transient::Limits,
 }
 impl<'a> Simulation<'a> {
     /// Compile the netlist, probes and numerical limits without opening result files.
     pub fn prepare(job: &'a Job) -> Result<Self> {
         let domains = job.domains()?;
-        transient::Limits::new(job)?;
+        let limits = transient::Limits::new(job)?;
         let digital = digital::Digital::compile(job)?;
         let analog = if domains.values().any(|d| *d == "analog") {
             let net = analog::Analog::compile(job)?;
@@ -50,15 +52,17 @@ impl<'a> Simulation<'a> {
             job,
             analog,
             digital,
+            limits,
         })
     }
     /// Run the compiled project once and finalize the result even on failure.
     pub fn execute(mut self, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
         let mut out = output::Output::create(self.job, dir)?;
         let result = if let Some(net) = &mut self.analog {
-            transient::simulate(self.job, net, self.digital, &mut out, cancel)
+            transient::simulate_prepared(self.job, net, self.digital, &mut out, cancel, self.limits)
         } else {
-            self.digital.run(self.job, &mut out, cancel)
+            self.digital
+                .run_prepared(self.job, &mut out, cancel, self.limits)
         };
         out.finish(&result)?;
         result
