@@ -34,7 +34,11 @@ pub fn connect(parts: &[Symbol], wires: &[[Point; 2]], flags: &[(Point, String)]
             .or_insert_with(|| name.clone())
             .clone();
         if let Some(old) = labels.insert(*p, name.clone()) {
-            ensure!(name == old, "conflicting labels at {p:?}: {old} / {name}");
+            ensure!(
+                name == old,
+                crate::InputKind::Labels
+                    .detail(format!("conflicting labels at {p:?}: {old} / {name}"))
+            );
         }
         reserved.insert(name.to_ascii_lowercase());
     }
@@ -43,7 +47,7 @@ pub fn connect(parts: &[Symbol], wires: &[[Point; 2]], flags: &[(Point, String)]
             || (spellings.contains_key("0")
                 && spellings.contains_key("gnd")
                 && reserved.len() + 1 == spellings.len()),
-        "ambiguous net labels after encoding"
+        crate::InputKind::Labels.detail("ambiguous net labels after encoding")
     );
     for &p in wires.iter().flatten() {
         edges.entry(p).or_default();
@@ -86,7 +90,9 @@ pub fn connect(parts: &[Symbol], wires: &[[Point; 2]], flags: &[(Point, String)]
                 if let Some(old) = label {
                     ensure!(
                         old == n,
-                        "conflicting labels on one wire: {old} / {n} at {p:?}"
+                        crate::InputKind::Labels.detail(format!(
+                            "conflicting labels on one wire: {old} / {n} at {p:?}"
+                        ))
                     )
                 }
                 label = Some(n);
@@ -124,9 +130,10 @@ pub fn connect(parts: &[Symbol], wires: &[[Point; 2]], flags: &[(Point, String)]
             let net = &names[p];
             ensure!(
                 net == "0" || counts[net] >= 2 || reserved.contains(&net.to_ascii_lowercase()),
-                "LTspice line {} ({}): unconnected terminal at {p:?}",
-                s.line,
-                s.id
+                crate::SourceLine::lt(s.line, &s.id).issue(
+                    crate::InputKind::Terminal,
+                    format!("unconnected terminal at {p:?}")
+                )
             );
         }
     }

@@ -182,7 +182,10 @@ pub fn positive(v: &Value, unit: &str) -> Result<f64> {
 /// Validate a typed settings field using the same rules as model parameters.
 pub(crate) fn positive_quantity(v: &str, unit: &str) -> Result<f64> {
     let x = quantity(v, unit)?;
-    ensure!(x > 0., "expected positive value, got {v}");
+    ensure!(
+        x > 0.,
+        crate::InputKind::Step.detail(format!("expected positive value, got {v}"))
+    );
     Ok(x)
 }
 /// Read an optional positive time in seconds.
@@ -302,7 +305,7 @@ impl Job {
             {
                 ensure!(
                     nets.insert(net, domain).is_none_or(|d| d == domain),
-                    "net {net}: ideal logic connected to an electrical node, use an electrical pin profile"
+                    crate::InputKind::Pins.detail(format!("net {net}: ideal logic connected to an electrical node, use an electrical pin profile"))
                 );
             }
         }
@@ -354,11 +357,14 @@ impl Job {
             }
             if let Some(name) = c["model"].as_str() {
                 let m = &self.lib["models"][name];
-                ensure!(!m.is_null(), "{path}.model: unknown {name}");
+                ensure!(
+                    !m.is_null(),
+                    crate::InputKind::Model.detail(format!("{path}.model: unknown {name}"))
+                );
                 if let Some(p) = m["pins"].as_array() {
                     ensure!(
                         p.len() == map.len() && p.iter().all(|v| map.contains_key(text(v))),
-                        "{path}.pins: expected {p:?}"
+                        crate::InputKind::Pins.detail(format!("{path}.pins: expected {p:?}"))
                     );
                 }
                 for (k, cat) in [
@@ -368,7 +374,10 @@ impl Job {
                     ("timing", "timing"),
                 ] {
                     if let Some(key) = m[k].as_str() {
-                        ensure!(!self.lib[cat][key].is_null(), "{path}: unknown {cat}.{key}")
+                        ensure!(
+                            !self.lib[cat][key].is_null(),
+                            crate::InputKind::Model.detail(format!("{path}: unknown {cat}.{key}"))
+                        )
                     }
                 }
             }
@@ -391,7 +400,7 @@ impl Job {
                     });
                 ensure!(
                     names.contains(signal) || derived,
-                    "visible.{kind}: unknown {signal}"
+                    crate::InputKind::Channel.detail(format!("visible.{kind}: unknown {signal}"))
                 );
             }
         }
@@ -411,7 +420,7 @@ impl Job {
             for probe in list(pair).map(text) {
                 ensure!(
                     probe == ground || self.analog.iter().any(|name| name == probe),
-                    "output: unknown {probe}"
+                    crate::InputKind::Channel.detail(format!("output: unknown {probe}"))
                 );
             }
         }
@@ -423,7 +432,7 @@ impl Job {
             };
             ensure!(
                 nets.contains(key) || pins.contains(key),
-                "output: unknown {channel}"
+                crate::InputKind::Channel.detail(format!("output: unknown {channel}"))
             );
         }
         Ok(())

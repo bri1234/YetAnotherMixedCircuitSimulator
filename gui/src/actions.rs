@@ -95,9 +95,9 @@ impl App {
         );
         if let Err(e) = self.perform(a) {
             if critical {
-                self.failure = Some(format!("{e:#}"));
+                self.failure = Some(e.into());
             } else {
-                self.message = format!("{e:#}");
+                self.message = e.into();
             }
         }
     }

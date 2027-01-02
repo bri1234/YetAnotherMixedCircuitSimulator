@@ -37,7 +37,10 @@ impl Transient {
         };
         ensure!(step >= 0., "negative .tran step");
         if let Some(start) = args.get(2) {
-            ensure!(number(start)? == 0., "unsupported .tran start, expected 0")
+            ensure!(
+                number(start)? == 0.,
+                crate::InputKind::Unsupported.detail("unsupported .tran start, expected 0")
+            )
         }
         let uniform = step > 0.;
         let step = if uniform { step } else { stop / 100. };
@@ -79,7 +82,10 @@ impl Transient {
             [] => None,
             [value] => Some(number(value)?),
             [dc, value] if dc.eq_ignore_ascii_case("dc") => Some(number(value)?),
-            _ => bail!("unsupported source bias '{}'", prefix.join(" ")),
+            _ => bail!(
+                crate::InputKind::Unsupported
+                    .detail(format!("unsupported source bias '{}'", prefix.join(" ")))
+            ),
         };
         let Some((kind, rest)) = args.split_first() else {
             bail!("missing source value")
@@ -129,10 +135,10 @@ impl Transient {
             }
             "DC" if rest.len() == 1 => json!({"kind":"dc","value":quantity(number(rest[0])?,unit)}),
             _ if rest.is_empty() => json!({"kind":"dc","value":quantity(number(kind)?,unit)}),
-            _ => bail!(
+            _ => bail!(crate::InputKind::Unsupported.detail(format!(
                 "unsupported source specification '{}', expected DC, SIN, PULSE or PWL",
                 args.join(" ")
-            ),
+            ))),
         };
         let compiled = crate::wave::Wave::parse(&wave, unit)?;
         if let Some(bias) = bias {

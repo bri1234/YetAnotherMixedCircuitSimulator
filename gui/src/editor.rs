@@ -120,7 +120,7 @@ pub struct Editor {
     pub open: bool,
     picker: Option<picker::Picker>,
     open_error: String,
-    save_error: Option<String>,
+    save_error: Option<crate::feedback::Notice>,
     file: PathBuf,
     original: String,
     raw: String,
@@ -425,7 +425,7 @@ impl Editor {
             self.undo();
         }
         if save && let Err(e) = self.save() {
-            self.save_error = Some(format!("{e:#}"));
+            self.save_error = Some(e.into());
         }
         if self.save_error.is_none()
             && let Some(file) =

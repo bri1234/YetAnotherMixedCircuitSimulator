@@ -544,7 +544,7 @@ fn spice_sheet() {
     let frame = ctx.run(Default::default(), |ctx| app.show(ctx));
     assert!(app.message.is_empty() && frame.shapes.len() > 20);
     app.action(crate::Action::Drop(dir.path().join("missing.SPICE")));
-    assert!(app.message.contains("missing.SPICE"));
+    assert!(app.message.as_str().contains("missing.SPICE"));
     assert_eq!(app.run.project.measurements.channel_count(), 3);
     assert!(
         app.run

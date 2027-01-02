@@ -60,7 +60,7 @@ impl App {
                     self.desktop.panes.layout = crate::panes::Layout::Plots;
                 }
             }
-            Err(e) => self.message = format!("{e:#}"),
+            Err(e) => self.message = e.into(),
         }
     }
 

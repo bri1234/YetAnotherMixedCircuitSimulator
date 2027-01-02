@@ -74,10 +74,10 @@ struct App {
     hide_left: bool,
     help: bool,
     dialog: Option<dialogs::Dialog>,
-    failure: Option<String>,
+    failure: Option<crate::feedback::Notice>,
     console: Option<&'static str>,
     log: String,
-    message: String,
+    message: crate::feedback::Notice,
     window_title: String,
     smoke_test: bool,
     results: PathBuf,
@@ -112,9 +112,9 @@ impl App {
             if self.run.state(&self.data) == run::RunState::Cancelled {
                 self.message.clear();
             } else if !self.run.busy() {
-                self.failure = Some(format!("{e:#}"));
+                self.failure = Some(e.into());
             } else {
-                self.message = format!("{e:#}");
+                self.message = e.into();
             }
         }
         if active && !self.run.busy() {
@@ -181,7 +181,7 @@ impl eframe::App for App {
         }
         self.show(ctx);
         if self.smoke_test {
-            assert!(self.message.is_empty(), "{}", self.message);
+            assert!(self.message.is_empty(), "{}", self.message.as_str());
             assert!(self.failure.is_none(), "{:?}", self.failure);
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
@@ -316,7 +316,7 @@ mod workflow {
             std::thread::sleep(Duration::from_millis(30));
             frame(&mut app, &ctx, vec2(1180., 650.));
         }
-        assert!(app.message.is_empty(), "{}", app.message);
+        assert!(app.message.is_empty(), "{}", app.message.as_str());
         assert_eq!(app.step, Some(6));
         assert_eq!(app.data.meta["status"], "completed");
         let results = app.data.dir.clone();

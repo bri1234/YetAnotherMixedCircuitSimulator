@@ -440,7 +440,7 @@ impl Refresh {
             if name.starts_with("V(") {
                 ensure!(
                     nets.contains(&name[2..name.len() - 1]),
-                    "removed probe: {name}"
+                    crate::InputKind::Channel.detail(format!("removed probe: {name}"))
                 );
             }
         }

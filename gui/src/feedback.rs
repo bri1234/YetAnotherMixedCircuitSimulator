@@ -21,67 +21,117 @@ fn advice(code: &str) -> &'static str {
     }
 }
 
-/// Keep the failing card visible while putting long technical diagnostics in Details.
-fn spice_notice(l: Language, detail: &str, prefix: &str) -> String {
-    let (card, reason) = detail
-        .split_once("): ")
-        .map_or((detail, ""), |(line, msg)| (&detail[..=line.len()], msg));
-    let hint = if reason.contains("unsupported or missing symbol") {
-        l.t("lt_symbol")
-    } else if reason.contains("unconnected terminal") {
-        l.t("lt_terminal")
-    } else if reason.starts_with("unsupported") {
-        l.t("spice_unsupported")
-    } else if reason.starts_with("unknown model") {
-        l.t("spice_missing_model")
-    } else if reason.contains("UIC") {
-        l.t("spice_ic")
-    } else if reason.starts_with("duplicate") {
-        l.t("spice_duplicate")
-    } else {
-        reason
-    };
-    let mut line: String = card.chars().take(105).collect();
-    if line.len() < card.len() {
-        line.push('…')
-    }
-    format!("{} {line}  {hint}", l.t(prefix))
+/// Retain typed causes until the current UI language is known.
+#[derive(Debug, Default)]
+pub struct Notice {
+    text: String,
+    cause: Option<anyhow::Error>,
 }
 
-pub fn explanation(l: Language, msg: &str, failed: bool) -> String {
-    if let Some((_, detail)) = msg.split_once("LTspice line ") {
-        return spice_notice(l, detail, "lt_line");
-    } else if let Some((_, detail)) = msg.split_once("SPICE line ") {
-        return spice_notice(l, detail, "spice_line");
-    } else if msg.contains("conflicting labels") || msg.contains("ambiguous net labels") {
-        l.t("lt_conflict")
-    } else if msg.contains("SPICE: missing ground") {
-        l.t("spice_ground")
-    } else if msg.contains("SPICE: no components") {
-        l.t("spice_empty")
-    } else if msg == "choose an empty import directory" {
-        l.t("project_folder")
-    } else if l.t(msg) != msg {
-        l.t(msg)
-    } else if msg.contains("os error 5)") || msg.contains("Permission denied") {
-        l.t("tip_access")
-    } else if msg.contains("os error 2)") || msg.contains("os error 3)") {
-        l.t("tip_missing")
-    } else if msg.contains("unknown")
-        && (msg.contains("model") || msg.contains("functions.") || msg.contains("families."))
-    {
-        l.t("tip_model")
-    } else if msg.contains(".pins") || msg.contains("electrical node") {
-        l.t("tip_pin")
-    } else if msg.contains("uniform output exceeds max_samples") {
-        l.t("tip_sample_limit")
-    } else if msg.contains("max_step") || msg.contains("positive value") || msg.contains("stop") {
-        l.t("tip_step")
-    } else if msg.contains("removed probe:")
-        || msg.contains("output: unknown")
-        || msg.contains("unknown digital channel")
-    {
-        l.t("tip_channel")
+impl From<anyhow::Error> for Notice {
+    /// Keep the full diagnostic available for the details panel.
+    fn from(error: anyhow::Error) -> Self {
+        Self {
+            text: format!("{error:#}"),
+            cause: Some(error),
+        }
+    }
+}
+
+impl From<&str> for Notice {
+    /// Status messages already identify a localization key.
+    fn from(key: &str) -> Self {
+        Self {
+            text: key.into(),
+            cause: None,
+        }
+    }
+}
+
+impl Notice {
+    /// Clear the error and its associated technical details together.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Access the original diagnostic or status key.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Return whether a banner is required.
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+}
+
+impl PartialEq<&str> for Notice {
+    /// Match exact desktop status keys only.
+    fn eq(&self, key: &&str) -> bool {
+        self.text == *key
+    }
+}
+
+/// Map error categories and operating-system error kinds to localized hints.
+fn hint(error: &anyhow::Error) -> Option<&'static str> {
+    use yacs::InputKind::*;
+    if let Some(issue) = error.downcast_ref::<yacs::InputIssue>() {
+        return Some(match issue.kind {
+            Model => "tip_model",
+            Pins => "tip_pin",
+            SampleLimit => "tip_sample_limit",
+            Step => "tip_step",
+            Channel => "tip_channel",
+            Destination => "project_folder",
+            Ground => "spice_ground",
+            EmptyCircuit => "spice_empty",
+            Labels => "lt_conflict",
+            Symbol => "lt_symbol",
+            Terminal => "lt_terminal",
+            Unsupported => "spice_unsupported",
+            Duplicate => "spice_duplicate",
+            MissingModel => "spice_missing_model",
+            Initial => "spice_ic",
+            Syntax => return None,
+        });
+    }
+    if let Some(failure) = error.downcast_ref::<yacs::SimulationError>() {
+        return Some(advice(failure.code()));
+    }
+    match error.downcast_ref::<std::io::Error>()?.kind() {
+        std::io::ErrorKind::PermissionDenied => Some("tip_access"),
+        std::io::ErrorKind::NotFound => Some("tip_missing"),
+        _ => None,
+    }
+}
+
+/// Show the original card without parsing file names or English descriptions.
+pub fn explanation(l: Language, msg: &Notice, failed: bool) -> String {
+    if let Some(error) = &msg.cause {
+        let tip = hint(error).map(|key| l.t(key));
+        if let Some(line) = error.downcast_ref::<yacs::SourceLine>() {
+            let prefix = l.t(if line.ltspice {
+                "lt_line"
+            } else {
+                "spice_line"
+            });
+            let card = format!("{} ({})", line.number, line.card);
+            let mut short: String = card.chars().take(105).collect();
+            if short.len() < card.len() {
+                short.push('…');
+            }
+            let reason = tip
+                .map(str::to_owned)
+                .unwrap_or_else(|| error.root_cause().to_string());
+            return format!("{prefix} {short}  {reason}");
+        }
+        if let Some(tip) = tip {
+            return tip.to_owned();
+        }
+    }
+    let raw = msg.as_str();
+    if l.t(raw) != raw {
+        l.t(raw)
     } else if failed {
         l.t("failed")
     } else {
@@ -114,11 +164,11 @@ impl App {
                     let msg = &self.message;
                     let label = explanation(l, msg, self.data.meta["status"] == "failed");
                     ui.colored_label(color, &label);
-                    if label != l.t(msg) {
+                    if label != l.t(msg.as_str()) {
                         ui.menu_button(l.t("details"), |ui| {
                             ui.set_max_width(465.);
                             ScrollArea::vertical().max_height(220.).show(ui, |ui| {
-                                ui.monospace(msg);
+                                ui.monospace(msg.as_str());
                             });
                         })
                         .response
@@ -359,5 +409,31 @@ impl App {
         if !found {
             ui.weak(l.t("no_messages"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Text resembling another error must not override the original failure category.
+    #[test]
+    fn diagnostic_identity_survives_context() {
+        let l = Language::German;
+        let error =
+            yacs::spice::Project::parse("test\nV1 in 0 1\nD1 in 0 missing\n.tran 1n 1u\n.end")
+                .err()
+                .unwrap();
+        let notice = Notice::from(error.context("stop Permission denied LTspice line 50"));
+        let explanation = explanation(l, &notice, false);
+        assert!(
+            explanation.contains(l.t("spice_missing_model")),
+            "{explanation}"
+        );
+        assert!(explanation.contains("3 (D1 in 0 missing)"));
+        let io =
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound)).context("stop");
+        assert_eq!(hint(&io), Some("tip_missing"));
+        assert_eq!(hint(&anyhow::anyhow!("Permission denied, stop")), None);
     }
 }

@@ -16,7 +16,7 @@ pub(crate) fn create(dir: &Path, build: impl FnOnce(&Path) -> Result<()>) -> Res
     fs::create_dir_all(dir)?;
     ensure!(
         fs::read_dir(dir)?.next().is_none(),
-        "choose an empty import directory"
+        crate::InputKind::Destination.detail("choose an empty import directory")
     );
     let mut files = Vec::new();
     for entry in fs::read_dir(staging.path())? {

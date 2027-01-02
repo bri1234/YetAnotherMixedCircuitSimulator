@@ -129,7 +129,7 @@ impl App {
                             crate::desktop::activate(ctx, "model_editor", &mut self.editor.open)
                         }
                         Ok(_) => {}
-                        Err(e) => self.failure = Some(format!("{e:#}")),
+                        Err(e) => self.failure = Some(e.into()),
                     }
                 }
             }

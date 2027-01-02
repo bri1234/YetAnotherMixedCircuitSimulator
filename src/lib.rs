@@ -10,6 +10,8 @@ mod error;
 pub use error::{FailureDetail, SimulationError};
 mod import;
 pub mod input;
+mod issue;
+pub use issue::{InputIssue, InputKind, SourceLine};
 pub mod kicad;
 pub mod library;
 pub mod logic;

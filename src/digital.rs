@@ -185,7 +185,7 @@ impl Digital {
         for signal in &job.digital {
             ensure!(
                 self.aliases.contains_key(signal) || self.aliases.values().any(|v| v == signal),
-                "unknown digital channel {signal}"
+                crate::InputKind::Channel.detail(format!("unknown digital channel {signal}"))
             );
             probes.push(DigitalProbe {
                 name: signal.clone(),

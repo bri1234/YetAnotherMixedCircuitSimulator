@@ -41,7 +41,10 @@ impl Definition {
             "npn" | "npn2" => (b'Q', vec![[64, 0], [0, 48], [64, 96]], "NPN"),
             "nmos" => (b'M', vec![[48, 0], [0, 80], [48, 96]], "NMOS"),
             "nmos4" => (b'M', vec![[48, 0], [0, 80], [48, 96], [48, 48]], "NMOS"),
-            _ => bail!("unsupported or missing symbol {name}.asy"),
+            _ => bail!(
+                crate::InputKind::Symbol
+                    .detail(format!("unsupported or missing symbol {name}.asy"))
+            ),
         };
         Ok(Self {
             kind,
@@ -61,7 +64,7 @@ impl Definition {
             match cmd.to_ascii_uppercase().as_str() {
                 "SYMBOLTYPE" => ensure!(
                     f.get(1).is_some_and(|s| s.eq_ignore_ascii_case("cell")),
-                    "unsupported hierarchical symbol"
+                    crate::InputKind::Unsupported.detail("unsupported hierarchical symbol")
                 ),
                 "SYMATTR" => {
                     let key = f
@@ -74,7 +77,10 @@ impl Definition {
                         "VALUE" => default = value,
                         "DESCRIPTION" | "TYPE" | "PARTNUM" => {}
                         _ if value.is_empty() => {}
-                        _ => bail!("unsupported symbol attribute {key}"),
+                        _ => bail!(
+                            crate::InputKind::Unsupported
+                                .detail(format!("unsupported symbol attribute {key}"))
+                        ),
                     }
                 }
                 "PIN" => {
@@ -87,18 +93,26 @@ impl Definition {
                 {
                     let n = f.get(2).context("missing SpiceOrder")?.parse::<usize>()?;
                     let p = pending.take().context("SpiceOrder without PIN")?;
-                    ensure!(pins.insert(n, p).is_none(), "duplicate SpiceOrder {n}");
+                    ensure!(
+                        pins.insert(n, p).is_none(),
+                        crate::InputKind::Duplicate.detail(format!("duplicate SpiceOrder {n}"))
+                    );
                 }
                 "VERSION" | "WINDOW" | "PINATTR" | "LINE" | "RECTANGLE" | "CIRCLE" | "ARC"
                 | "TEXT" => {}
-                _ => bail!("unsupported symbol keyword {cmd}"),
+                _ => bail!(
+                    crate::InputKind::Unsupported
+                        .detail(format!("unsupported symbol keyword {cmd}"))
+                ),
             }
         }
         let kind = match prefix.as_str() {
             "R" | "C" | "V" | "I" | "D" => prefix.as_bytes()[0],
             "QN" => b'Q',
             "MN" => b'M',
-            _ => bail!("unsupported .asy prefix {prefix}"),
+            _ => bail!(
+                crate::InputKind::Unsupported.detail(format!("unsupported .asy prefix {prefix}"))
+            ),
         };
         let count = pins.len();
         ensure!(
@@ -128,7 +142,9 @@ pub fn place([x, y]: Point, origin: Point, orientation: &str) -> Result<Point> {
         "R90" | "M90" => (-y, x),
         "R180" | "M180" => (-x, -y),
         "R270" | "M270" => (y, -x),
-        _ => bail!("unsupported orientation {orientation}"),
+        _ => bail!(
+            crate::InputKind::Unsupported.detail(format!("unsupported orientation {orientation}"))
+        ),
     };
     Ok([
         origin[0] + if orientation.starts_with('M') { -x } else { x },

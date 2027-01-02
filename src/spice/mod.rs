@@ -58,7 +58,9 @@ impl Deck {
             b'D' => &["A", "K"],
             b'Q' => &["C", "B", "E"],
             b'M' => &["D", "G", "S", "bulk"],
-            _ => bail!("unsupported SPICE component {name}"),
+            _ => bail!(
+                crate::InputKind::Unsupported.detail(format!("unsupported SPICE component {name}"))
+            ),
         };
         ensure!(
             fields.len() >= pins.len() + 2,
@@ -70,7 +72,7 @@ impl Deck {
                     .ids
                     .insert(name.to_ascii_lowercase(), (id.clone(), pins[0].into()))
                     .is_none(),
-            "duplicate component {name}"
+            crate::InputKind::Duplicate.detail(format!("duplicate component {name}"))
         );
         let mut part = json!({"id":id,"pins":{}});
         for (pin, n) in pins.iter().zip(&fields[1..]) {
@@ -98,9 +100,15 @@ impl Deck {
                         json!(quantity(p.get("IC").copied().unwrap_or_default(), "V"));
                 } else if let Some(key) = extra.first() {
                     if cap && key.eq_ignore_ascii_case("IC") {
-                        bail!("capacitor IC requires .tran with UIC")
+                        bail!(
+                            crate::InputKind::Initial
+                                .detail("capacitor IC requires .tran with UIC")
+                        )
                     }
-                    bail!("unsupported parameter {key}")
+                    bail!(
+                        crate::InputKind::Unsupported
+                            .detail(format!("unsupported parameter {key}"))
+                    )
                 }
             }
             b'V' | b'I' => {
@@ -122,7 +130,9 @@ impl Deck {
                 };
                 let key = value.to_ascii_lowercase();
                 let model = self.models.get(&key).with_context(|| {
-                    format!("unknown model '{value}', add a supported .model card")
+                    crate::InputKind::MissingModel.detail(format!(
+                        "unknown model '{value}', add a supported .model card"
+                    ))
                 })?;
                 ensure!(
                     model["kind"] == expected,
@@ -140,13 +150,15 @@ impl Deck {
                     reference = format!("{reference}_{id}");
                     ensure!(
                         self.models.insert(reference.clone(), scaled).is_none(),
-                        "duplicate scaled model"
+                        crate::InputKind::Duplicate.detail("duplicate scaled model")
                     );
                 } else {
                     ensure!(
                         extra.is_empty(),
-                        "unsupported instance parameters '{}'",
-                        extra.join(" ")
+                        crate::InputKind::Unsupported.detail(format!(
+                            "unsupported instance parameters '{}'",
+                            extra.join(" ")
+                        ))
                     );
                 }
                 part["model"] = json!(identifier(&reference));
@@ -176,14 +188,14 @@ impl Deck {
                     fields
                         .next()
                         .is_some_and(|s| s.eq_ignore_ascii_case("tran")),
-                    "{}: expected .print tran",
                     card.context()
+                        .issue(crate::InputKind::Syntax, "expected .print tran")
                 );
             }
             ensure!(
                 fields.clone().next().is_some(),
-                "{}: missing probe",
                 card.context()
+                    .issue(crate::InputKind::Channel, "missing probe")
             );
             for token in fields {
                 if token.eq_ignore_ascii_case("all") {
@@ -194,19 +206,25 @@ impl Deck {
                 }
                 let probe = token.to_ascii_lowercase();
                 if let Some(node) = probe.strip_prefix("v(").and_then(|s| s.strip_suffix(')')) {
-                    let node = self.nodes.get(node).with_context(|| {
-                        format!("{}: unknown or unsupported probe {token}", card.context())
+                    let node = self.nodes.get(node).ok_or_else(|| {
+                        card.context().issue(
+                            crate::InputKind::Channel,
+                            format!("unknown or unsupported probe {token}"),
+                        )
                     })?;
                     add(format!("V({node})"));
                 } else if let Some(id) = probe.strip_prefix("i(").and_then(|s| s.strip_suffix(')'))
                 {
-                    let (id, pin) = self
-                        .ids
-                        .get(id)
-                        .with_context(|| format!("{}: unknown probe {token}", card.context()))?;
+                    let (id, pin) = self.ids.get(id).ok_or_else(|| {
+                        card.context()
+                            .issue(crate::InputKind::Channel, format!("unknown probe {token}"))
+                    })?;
                     add(format!("I({id}.{pin})"));
                 } else {
-                    bail!("{}: unsupported probe {token}", card.context())
+                    bail!(card.context().issue(
+                        crate::InputKind::Unsupported,
+                        format!("unsupported probe {token}")
+                    ))
                 }
             }
         }
@@ -248,7 +266,11 @@ impl Project {
             match key.as_str() {
                 ".title" => {}
                 ".tran" => {
-                    ensure!(!has_tran, "{}: duplicate .tran", card.context());
+                    ensure!(
+                        !has_tran,
+                        card.context()
+                            .issue(crate::InputKind::Duplicate, "duplicate .tran")
+                    );
                     has_tran = true;
                     deck.analysis = Transient::parse(&fields.collect::<Vec<_>>())
                         .with_context(|| card.context())?;
@@ -263,18 +285,24 @@ impl Project {
                         .with_context(|| card.context())?;
                     ensure!(
                         deck.models.insert(name, model).is_none(),
-                        "{}: duplicate model",
                         card.context()
+                            .issue(crate::InputKind::Duplicate, "duplicate model")
                     );
                 }
                 ".save" | ".print" => outputs.push(card),
                 _ if key.starts_with('.') => {
-                    bail!("{}: unsupported SPICE directive {key}", card.context())
+                    bail!(card.context().issue(
+                        crate::InputKind::Unsupported,
+                        format!("unsupported SPICE directive {key}")
+                    ))
                 }
                 _ => parts.push(card),
             }
         }
-        ensure!(!parts.is_empty(), "SPICE: no components");
+        ensure!(
+            !parts.is_empty(),
+            crate::InputKind::EmptyCircuit.detail("SPICE: no components")
+        );
         for card in parts {
             deck.component(card, None).with_context(|| card.context())?;
         }
@@ -288,7 +316,7 @@ impl Project {
                 .unwrap()
                 .values()
                 .any(|v| v == "0")),
-            "SPICE: missing ground node 0 or GND"
+            crate::InputKind::Ground.detail("SPICE: missing ground node 0 or GND")
         );
         let simulation = deck.analysis.job(deck.probes(outputs)?);
         let mut circuit = json!({"schema_version":1,"ground":"0","components":deck.parts});

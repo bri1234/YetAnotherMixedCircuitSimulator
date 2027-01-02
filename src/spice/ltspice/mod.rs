@@ -61,7 +61,10 @@ fn read_text(path: &Path) -> Result<String> {
         Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
         Err(_) => bytes.into_iter().map(char::from).collect(),
     };
-    ensure!(!text.contains('\0'), "unsupported text encoding");
+    ensure!(
+        !text.contains('\0'),
+        crate::InputKind::Unsupported.detail("unsupported text encoding")
+    );
     Ok(text)
 }
 
@@ -168,18 +171,22 @@ impl Sheet {
                     "INSTNAME" => {
                         ensure!(
                             part.id.is_empty() && value == identifier(&value),
-                            "duplicate or invalid InstName {value}"
+                            crate::InputKind::Duplicate
+                                .detail(format!("duplicate or invalid InstName {value}"))
                         );
                         part.id = value;
                     }
                     "VALUE" | "VALUE2" | "SPICELINE" | "SPICELINE2" => {
                         ensure!(
                             part.attrs.insert(attr.clone(), value).is_none(),
-                            "duplicate {attr}"
+                            crate::InputKind::Duplicate.detail(format!("duplicate {attr}"))
                         );
                     }
                     "DESCRIPTION" | "PARTNUM" => {}
-                    _ => bail!("unsupported attribute {attr}"),
+                    _ => bail!(
+                        crate::InputKind::Unsupported
+                            .detail(format!("unsupported attribute {attr}"))
+                    ),
                 }
             }
             "TEXT" => {
@@ -209,7 +216,9 @@ impl Sheet {
             }
             // These have no electrical effect on an independent sheet.
             "WINDOW" | "IOPIN" | "DATAFLAG" | "LINE" | "RECTANGLE" | "CIRCLE" | "ARC" => {}
-            _ => bail!("unsupported LTspice record {cmd}"),
+            _ => bail!(
+                crate::InputKind::Unsupported.detail(format!("unsupported LTspice record {cmd}"))
+            ),
         }
         Ok(())
     }
@@ -243,8 +252,10 @@ impl Sheet {
                     deck.analysis = Transient::parse(&args).with_context(|| card.context())?;
                     ensure!(
                         !startup || !deck.analysis.uic,
-                        "{}: startup and UIC cannot be combined",
-                        card.context()
+                        card.context().issue(
+                            crate::InputKind::Initial,
+                            "startup and UIC cannot be combined"
+                        )
                     );
                 }
                 ".print" | ".save" => {
@@ -267,18 +278,17 @@ impl Sheet {
                         text: tokens.join(" "),
                     });
                 }
-                _ => bail!(
-                    "{}: unsupported or duplicate LTspice directive {cmd}",
-                    card.context()
-                ),
+                _ => bail!(card.context().issue(
+                    crate::InputKind::Unsupported,
+                    format!("unsupported or duplicate LTspice directive {cmd}")
+                )),
             }
         }
         for part in &self.parts {
             ensure!(
                 !part.id.is_empty(),
-                "LTspice line {} ({}): missing InstName",
-                part.line,
-                part.name
+                crate::SourceLine::lt(part.line, &part.name)
+                    .issue(crate::InputKind::Syntax, "missing InstName")
             );
         }
         let nets = nets::connect(&self.parts, &self.wires, &self.flags)?;
@@ -305,7 +315,7 @@ impl Sheet {
         let analog: Value =
             serde_json::from_str(include_str!("../../../examples/models/analog.yacs_lib"))?;
         for part in self.parts {
-            let context = format!("LTspice line {} ({} {})", part.line, part.id, part.name);
+            let context = crate::SourceLine::lt(part.line, format!("{} {}", part.id, part.name));
             let name = part.attrs.get("VALUE").unwrap_or(&part.default);
             let model = match part.kind {
                 b'D' if part.name == "led" => Some("LED_demo"),
@@ -317,7 +327,10 @@ impl Sheet {
             let value = if let Some(model) = model {
                 ensure!(
                     part.attrs.len() == usize::from(part.attrs.contains_key("VALUE")),
-                    "{context}: unsupported semiconductor parameters"
+                    context.clone().issue(
+                        crate::InputKind::Unsupported,
+                        "unsupported semiconductor parameters"
+                    )
                 );
                 let library = if model == "D_demo" { &analog } else { &active };
                 layout.mappings.push(format!(
@@ -336,7 +349,12 @@ impl Sheet {
                     .or_insert_with(|| library["models"][model].clone());
                 key
             } else {
-                ensure!(!name.is_empty(), "{context}: missing Value");
+                ensure!(
+                    !name.is_empty(),
+                    context
+                        .clone()
+                        .issue(crate::InputKind::Syntax, "missing Value")
+                );
                 let mut value = name.clone();
                 if name
                     .get(..5)
@@ -361,7 +379,9 @@ impl Sheet {
             }
             ensure!(
                 value.matches('(').count() == value.matches(')').count(),
-                "{context}: unbalanced parentheses"
+                context
+                    .clone()
+                    .issue(crate::InputKind::Syntax, "unbalanced parentheses")
             );
             let card = Card {
                 line: part.line,
@@ -373,7 +393,10 @@ impl Sheet {
             if startup && let Some(wave) = component.get_mut("waveform") {
                 ensure!(
                     wave["kind"] == "dc",
-                    "{context}: startup requires constant sources"
+                    context.clone().issue(
+                        crate::InputKind::Syntax,
+                        "startup requires constant sources"
+                    )
                 );
                 let unit = if part.kind == b'V' { "V" } else { "A" };
                 let target = crate::input::si(&wave["value"], unit)?;
@@ -424,7 +447,7 @@ pub fn read(path: &Path) -> Result<Project> {
     for (i, line) in read_text(path)?.lines().enumerate() {
         sheet
             .record(dir, i + 1, line)
-            .with_context(|| format!("LTspice line {} ({})", i + 1, line.trim()))?;
+            .with_context(|| crate::SourceLine::lt(i + 1, line.trim()))?;
     }
     sheet.convert()
 }

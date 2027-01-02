@@ -32,7 +32,9 @@ pub fn model(kind: &str, args: &[&str]) -> Result<Value> {
         "D" => &["IS", "N", "RS"],
         "NPN" => &["IS", "BF", "BR"],
         "NMOS" => &["LEVEL", "VTO", "KP", "IS"],
-        _ => bail!("unsupported .model type {kind}, expected D, NPN or NMOS"),
+        _ => bail!(crate::InputKind::Unsupported.detail(format!(
+            "unsupported .model type {kind}, expected D, NPN or NMOS"
+        ))),
     };
     let p = params(args, allowed)?;
     let get = |key: &str, default| p.get(key).copied().unwrap_or(default);

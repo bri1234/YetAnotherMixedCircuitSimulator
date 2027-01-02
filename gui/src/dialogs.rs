@@ -12,7 +12,7 @@ pub enum Dialog {
     },
     Simulation {
         draft: Box<SimulationSettings>,
-        error: String,
+        error: feedback::Notice,
     },
 }
 
@@ -39,7 +39,7 @@ impl Dialog {
             }
             Self::Simulation { draft, error } => {
                 if let Err(e) = draft.apply(&mut app.run) {
-                    *error = format!("{e:#}");
+                    *error = e.into();
                     return false;
                 }
                 if app.data.meta.is_null() {
@@ -56,7 +56,7 @@ impl Dialog {
     }
 }
 
-pub fn error_dialog(ctx: &Context, l: Language, msg: &str, failed: bool) -> bool {
+pub fn error_dialog(ctx: &Context, l: Language, msg: &feedback::Notice, failed: bool) -> bool {
     let response = Modal::new(Id::new("critical_error")).show(ctx, |ui| {
         ui.set_width(460.);
         ui.heading(RichText::new(l.t("error_title")).color(ui.visuals().error_fg_color));
@@ -66,8 +66,8 @@ pub fn error_dialog(ctx: &Context, l: Language, msg: &str, failed: bool) -> bool
             .show(ui, |ui| {
                 let hint = feedback::explanation(l, msg, failed);
                 ui.label(&hint);
-                if hint != l.t(msg) {
-                    ui.collapsing(l.t("details"), |ui| ui.monospace(msg));
+                if hint != l.t(msg.as_str()) {
+                    ui.collapsing(l.t("details"), |ui| ui.monospace(msg.as_str()));
                 }
             });
         ui.separator();
@@ -97,10 +97,10 @@ impl App {
                 Ok(draft) => {
                     self.dialog = Some(Dialog::Simulation {
                         draft: Box::new(draft),
-                        error: String::new(),
+                        error: Default::default(),
                     })
                 }
-                Err(error) => self.failure = Some(format!("{error:#}")),
+                Err(error) => self.failure = Some(error.into()),
             }
         }
     }
@@ -173,6 +173,7 @@ impl App {
                     let hint = feedback::explanation(l, error, false);
                     let description = if hint == l.t("tip_details") {
                         error
+                            .as_str()
                             .lines()
                             .next()
                             .unwrap_or_default()
@@ -183,7 +184,7 @@ impl App {
                         hint
                     };
                     ui.colored_label(ui.visuals().error_fg_color, description)
-                        .on_hover_text(error);
+                        .on_hover_text(error.as_str());
                 }
                 ui.separator();
                 if let Dialog::Bus(draft) = &dialog {

@@ -12,8 +12,13 @@ impl Card {
             .split(|c: char| c.is_whitespace() || "(),=".contains(c))
             .filter(|s| !s.is_empty())
     }
-    pub fn context(&self) -> String {
-        format!("SPICE line {} ({})", self.line, self.text)
+    /// Retain the original card for diagnostics, even after conversion.
+    pub fn context(&self) -> crate::SourceLine {
+        crate::SourceLine {
+            ltspice: false,
+            number: self.line,
+            card: self.text.clone(),
+        }
     }
 }
 
@@ -57,9 +62,14 @@ pub fn cards(input: &str) -> Result<Vec<Card>> {
             break;
         }
         if let Some(extra) = line.strip_prefix('+') {
-            let prev = cards
-                .last_mut()
-                .with_context(|| format!("SPICE line {}: orphan continuation", i + 1))?;
+            let prev = cards.last_mut().ok_or_else(|| {
+                crate::SourceLine {
+                    ltspice: false,
+                    number: i + 1,
+                    card: line.to_string(),
+                }
+                .issue(crate::InputKind::Syntax, "orphan continuation")
+            })?;
             prev.text.push(' ');
             prev.text.push_str(extra.trim());
         } else if !(i == 0 && title(line)) {
@@ -145,7 +155,7 @@ pub fn number(raw: &str) -> Result<f64> {
                 | "amp"
                 | "r"
         ),
-        "unsupported suffix in '{raw}'"
+        crate::InputKind::Unsupported.detail(format!("unsupported suffix in '{raw}'"))
     );
     let result = value * factor;
     let zero_literal = mantissa
@@ -203,14 +213,14 @@ pub fn params(fields: &[&str], allowed: &[&str]) -> Result<BTreeMap<String, f64>
         let key = pair[0].to_ascii_uppercase();
         ensure!(
             allowed.contains(&key.as_str()),
-            "unsupported parameter {key}"
+            crate::InputKind::Unsupported.detail(format!("unsupported parameter {key}"))
         );
         let Some(value) = pair.get(1) else {
             bail!("missing value for {key}")
         };
         ensure!(
             out.insert(key.clone(), number(value)?).is_none(),
-            "duplicate parameter {key}"
+            crate::InputKind::Duplicate.detail(format!("duplicate parameter {key}"))
         );
     }
     Ok(out)

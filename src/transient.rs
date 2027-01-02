@@ -39,12 +39,13 @@ impl Limits {
             let maximum = s.max_samples.unwrap_or(10_000_000);
             ensure!(
                 (job.stop / dt).ceil() + 1. <= maximum as f64,
-                "uniform output exceeds max_samples ({maximum})"
+                crate::InputKind::SampleLimit
+                    .detail(format!("uniform output exceeds max_samples ({maximum})"))
             );
         }
         ensure!(
             min > 0. && min <= first && first <= job.max_step,
-            "min_step <= initial_step <= max_step required"
+            crate::InputKind::Step.detail("min_step <= initial_step <= max_step required")
         );
 
         let tol = |value: Option<String>, unit: &str, default| {
