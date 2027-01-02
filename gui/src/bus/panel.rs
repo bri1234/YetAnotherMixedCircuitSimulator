@@ -6,6 +6,9 @@ use eframe::egui::*;
 impl App {
     /// Update current and comparison lanes from the shared definitions.
     pub(super) fn bus_changed(&mut self) {
+        if self.message == "valid_job" {
+            self.message.clear();
+        }
         let buses = &self.run.project.measurements.buses;
         self.data.sync_buses(buses);
         if let Some(old) = &mut self.comparison {

@@ -147,7 +147,9 @@ impl Project {
 
     /// Apply only the reviewed revision, validating pending settings before replacement.
     pub fn apply_refresh(&self, preview: kicad::Refresh) -> Result<PathBuf> {
-        preview.apply(Some(&self.spec))?;
+        let mut pending = self.spec.clone();
+        crate::bus::save(&mut pending, &self.measurements.buses);
+        preview.apply(Some(&pending))?;
         Ok(self.file.clone())
     }
 

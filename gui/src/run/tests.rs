@@ -99,3 +99,34 @@ fn replacing_a_project_is_transactional() {
         .unwrap();
     assert!(!run.project.modified());
 }
+
+/// Validate unsaved bus definitions against the proposed netlist before publishing it.
+#[test]
+fn refresh_checks_live_bus_definitions() {
+    let source = Path::new("../examples/kicad/divider.xml");
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::project::Project::import_kicad(source, dir.path()).unwrap();
+    let (mut project, _) = crate::project::Project::open(&file).unwrap();
+    let circuit = dir.path().join("circuit.yacs_ckt");
+    let original = fs::read(&circuit).unwrap();
+    let changed = dir.path().join("changed.xml");
+    let xml =
+        fs::read_to_string(source)
+            .unwrap()
+            .replacen("<value>1k</value>", "<value>2k</value>", 1);
+    fs::write(&changed, xml).unwrap();
+    project.measurements.buses.push(crate::bus::Bus {
+        name: "word".into(),
+        bits: vec!["missing0".into(), "missing1".into()],
+        radix: 16,
+        visible: true,
+    });
+    let (preview, _) = project.preview_refresh(&changed).unwrap();
+    let error = project.apply_refresh(preview).unwrap_err();
+    assert!(format!("{error:#}").contains("missing0"), "{error:#}");
+    assert_eq!(fs::read(&circuit).unwrap(), original);
+    project.measurements.buses.clear();
+    let (preview, _) = project.preview_refresh(&changed).unwrap();
+    project.apply_refresh(preview).unwrap();
+    assert_ne!(fs::read(&circuit).unwrap(), original);
+}
