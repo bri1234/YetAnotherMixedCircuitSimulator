@@ -127,3 +127,12 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - **R21** – Die digitale Simulation löst pro Delta-Zyklus zuerst alle Treiber auf. Anschließend werden geänderte Gatter ausgewertet, Verzögerungen angewendet und Änderungen ausgegeben. Ein bereits geplanter Übergang behält bei unverändertem Ziel seinen Zeitpunkt.
 - **R22** – `Unknowns` und `Branches` indizieren die analogen Unbekannten und Bauteilzweige. Die Reihenfolge der Matrixspalten und der Stromsummen bleibt erhalten. Rust-Aufrufer können `Analog::names` und `Analog::parts` weiterhin als Slices lesen. Direkte Änderungen an den früheren Vektoren sind durch die neuen Typen eingeschränkt.
 - **R23** – Die Busdefinition und die Erkennung zusammenhängender Bitfolgen liegen in `gui/src/bus.rs`. Darunter trennen `stream.rs`, `editor.rs` und `panel.rs` die inkrementelle Berechnung, den Dialog und die Seitenleiste.
+
+## Refactoring R24 bis R29
+
+- **R24** – Der Ergebnisleser prüft die CSV-Kopfzeilen, die zeitliche Reihenfolge und die Breite und Zeichen digitaler Werte. Innerhalb eines Zeitpunkts gilt für digitale Änderungen die Reihenfolge nach Delta-Zyklus und Kanal. Die Live-Ansicht übernimmt nur vollständige Zeilen bis zum veröffentlichten Zeitpunkt.
+- **R25** – `InputIssue` und `SourceLine` geben Fehlerart und Quellzeile an die Oberfläche weiter. Der ausführliche Fehlertext bleibt für die Diagnose erhalten.
+- **R26** – Das Dokument des Modelleditors verwaltet Entwurf, Validierung, Rückgängig-Funktion und Speichern. Das Textfeld kann unveränderten Quelltext direkt aus dem Dokument lesen.
+- **R27** – Der Vergleich mit einem früheren Lauf indiziert Kurven und digitale Kanäle nach Namen. Änderungen an Anzeigebussen aktualisieren den digitalen Index.
+- **R28** – Der KiCad-Import gruppiert Anschlüsse nach Bauteil und prüft die Pinbelegung bei der Modellzuordnung. Beim LTspice-Import sind Anweisungen, Modellzuordnung und das Anlegen der Bauteile getrennt.
+- **R29** – Unter `src/output/` liegen CSV-Ausgabe, Komprimierung, Statistik, Diagnosen und Statusverwaltung in eigenen Modulen. `Output` koordiniert die Reihenfolge. Erst nach dem Schreiben beider CSV-Datenströme wird der Fortschritt in `metadata.json` veröffentlicht.

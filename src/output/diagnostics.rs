@@ -117,4 +117,51 @@ impl Output {
             "failed"
         })
     }
+
+    /// Bound diagnostic storage even if many transitions need endpoint sampling.
+    pub(crate) fn threshold_fallback(&mut self, time: f64, reason: &'static str) {
+        self.threshold_fallbacks
+            .entry(reason)
+            .or_insert((time, 0))
+            .1 += 1;
+    }
+
+    /// Count out-of-range voltages only on accepted states.
+    pub fn extrapolation(&mut self, part: &str, u: f64) {
+        let e = self
+            .ranges
+            .entry(part.to_string())
+            .or_insert((self.time.unwrap_or(0.), 0, u, u));
+        e.1 += 1;
+        e.2 = e.2.min(u);
+        e.3 = e.3.max(u);
+    }
+
+    /// Append aggregated warnings and write the optional diagnostic report.
+    pub(super) fn write_diagnostics(&mut self) -> Result<()> {
+        for (part, (first, count, low, high)) in &self.ranges {
+            let id = part.split('.').next().unwrap_or(part);
+            self.diagnostics.push(
+                json!({"severity":"warning","code":"EXTRAPOLATION","time_s":first,
+                "message":format!("{part}: {count} extrapolations, {low} to {high} V"),
+                "components":[id],"nodes":[],"action":"tangent"}),
+            );
+        }
+        for (reason, (first, count)) in &self.threshold_fallbacks {
+            let msg = format!(
+                "Sampled logic at the accepted step endpoint {count} time(s) ({reason}). Edge timing may be less precise."
+            );
+            writeln!(self.log, "THRESHOLD_FALLBACK at {first} s: {msg}")?;
+            self.diagnostics.push(json!({"severity":"warning","code":"THRESHOLD_FALLBACK",
+                "time_s":first, "message":msg, "components":[], "nodes":[], "action":"sample endpoint"}));
+        }
+        if self.meta.diagnostics() {
+            super::status::save(
+                &self.dir,
+                "diagnostics.json",
+                &json!({"schema_version":1,"entries":self.diagnostics}),
+            )?;
+        }
+        Ok(())
+    }
 }
