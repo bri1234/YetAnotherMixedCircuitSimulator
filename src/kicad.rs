@@ -278,8 +278,10 @@ fn save_link(dir: &Path, drawing: &Value) -> Result<()> {
 /// Create a project whose drawing can be reopened without running KiCad again.
 pub fn import_project(source: &Path, dir: &Path) -> Result<()> {
     let (circuit, drawing) = read_source(source)?;
-    write_project(dir, &circuit)?;
-    save_link(dir, &drawing)
+    crate::import::create(dir, |staging| {
+        stage_project(staging, &circuit)?;
+        save_link(staging, &drawing)
+    })
 }
 
 /// Attach a schematic to an existing XML import only after checking its identity.
@@ -327,11 +329,11 @@ fn builtin(name: &str) -> Result<&'static str> {
 }
 /// Save an imported project in a fresh directory, preserving any existing project.
 pub fn write_project(dir: &Path, circuit: &Value) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    ensure!(
-        fs::read_dir(dir)?.next().is_none(),
-        "choose an empty import directory"
-    );
+    crate::import::create(dir, |staging| stage_project(staging, circuit))
+}
+
+/// Prepare all editable files and the original KiCad settings for validation.
+fn stage_project(dir: &Path, circuit: &Value) -> Result<()> {
     let mut nets = BTreeSet::new();
     for c in crate::input::list(&circuit["components"]) {
         for v in c["pins"].as_object().context("missing pins")?.values() {
@@ -457,11 +459,18 @@ impl Refresh {
                 crate::input::Job::from_spec(project.join("simulation.yacs_sim"), preview)?;
             crate::check(&current)?;
         }
-        tmp.persist(path)?;
-        let mut snapshot = tempfile::NamedTempFile::new_in(project)?;
-        serde_json::to_writer_pretty(snapshot.as_file_mut(), &raw)?;
-        snapshot.persist(base_path)?;
-        save_link(project, &drawing)?;
+        let mut files = vec![(path, tmp)];
+        for (path, value) in [
+            (base_path, &raw),
+            (project.join("kicad-view.json"), &drawing),
+        ] {
+            if !value.is_null() || path.try_exists()? {
+                let mut file = tempfile::NamedTempFile::new_in(project)?;
+                serde_json::to_writer_pretty(file.as_file_mut(), value)?;
+                files.push((path, file));
+            }
+        }
+        crate::import::publish(files, true)?;
         Ok(changed)
     }
 }

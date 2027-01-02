@@ -5,7 +5,6 @@ mod models;
 mod sources;
 mod syntax;
 
-use crate::input::Job;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sources::Transient;
@@ -326,36 +325,23 @@ impl Project {
 
     /// Compile the staged project with the real solver before publishing any file.
     pub fn save(&self, dir: &Path) -> Result<()> {
-        let staging = tempfile::tempdir()?;
-        let mut files = vec![
-            ("circuit.yacs_ckt", &self.circuit),
-            ("simulation.yacs_sim", &self.simulation),
-        ];
-        if let Some(lib) = &self.library {
-            files.push(("models.yacs_lib", lib))
-        }
-        let layout;
-        if let Some(view) = &self.layout {
-            layout = serde_json::to_value(view)?;
-            files.push((ltspice::VIEW, &layout));
-        }
-        for (name, doc) in &files {
-            fs::write(staging.path().join(name), serde_json::to_vec_pretty(doc)?)?;
-        }
-        crate::check(&Job::load(&staging.path().join("simulation.yacs_sim"))?)?;
-        fs::create_dir_all(dir)?;
-        ensure!(
-            fs::read_dir(dir)?.next().is_none(),
-            "choose an empty import directory"
-        );
-        for (name, _) in files {
-            let mut f = tempfile::NamedTempFile::new_in(dir)?;
-            std::io::copy(
-                &mut fs::File::open(staging.path().join(name))?,
-                f.as_file_mut(),
-            )?;
-            f.persist_noclobber(dir.join(name))?;
-        }
-        Ok(())
+        crate::import::create(dir, |staging| {
+            let mut files = vec![
+                ("circuit.yacs_ckt", &self.circuit),
+                ("simulation.yacs_sim", &self.simulation),
+            ];
+            if let Some(lib) = &self.library {
+                files.push(("models.yacs_lib", lib))
+            }
+            let layout;
+            if let Some(view) = &self.layout {
+                layout = serde_json::to_value(view)?;
+                files.push((ltspice::VIEW, &layout));
+            }
+            for (name, doc) in &files {
+                fs::write(staging.join(name), serde_json::to_vec_pretty(doc)?)?;
+            }
+            Ok(())
+        })
     }
 }

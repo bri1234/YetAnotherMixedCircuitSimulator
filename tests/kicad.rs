@@ -119,3 +119,13 @@ fn local_settings() {
     assert!(refresh(&other, tmp.path()).is_err());
     assert_eq!(c, yacs::input::read(&file, "circuit").unwrap());
 }
+
+/// A missing library after a valid one must leave no partial project.
+#[test]
+fn failed_import_keeps_destination_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut net = import(Path::new("examples/kicad/divider.xml")).unwrap();
+    net["libraries"] = serde_json::json!(["analog.yacs_lib", "missing"]);
+    assert!(write_project(dir.path(), &net).is_err());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
