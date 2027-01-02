@@ -575,3 +575,38 @@ fn electrical_domain() {
     let error = yacs::check(&job).unwrap_err();
     assert!(error.to_string().contains("net clk"));
 }
+
+/// Preserve probe order and both current orientations in the public CSV.
+#[test]
+fn ordered_voltage_and_pin_currents() {
+    let mut job = project("divider");
+    job.analog = [
+        "I(R1.n)", "V(in)", "I(V1.p)", "V(out)", "I(R1.p)", "I(V1.n)",
+    ]
+    .map(String::from)
+    .into();
+    let dir = execute(&job, true);
+    let csv = fs::read_to_string(dir.join("analog.csv")).unwrap();
+    assert_eq!(
+        csv.lines().next(),
+        Some("time_s,I(R1.n),V(in),I(V1.p),V(out),I(R1.p),I(V1.n)")
+    );
+    let rows = samples(&dir);
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(&row[1..], &[-0.0025, 5., -0.0025, 2.5, 0.0025, 0.0025]);
+    }
+}
+
+/// A rejected step must leave a readable, structured terminal status.
+#[test]
+fn budget_failure_diagnostics() {
+    let mut job = project("rc");
+    job.spec["analysis"]["solver"]["max_steps"] = json!(1);
+    let dir = execute(&job, false);
+    assert_eq!(report(&dir, "metadata")["status"], "failed");
+    let diagnostics = report(&dir, "diagnostics");
+    let entry = &diagnostics["entries"][0];
+    assert_eq!(entry["code"], "BUDGET_EXCEEDED");
+    assert_eq!(entry["time_s"], 0.);
+}

@@ -13,6 +13,8 @@ mod i18n;
 mod panes;
 mod run;
 mod schematic;
+#[cfg(test)]
+mod ui_tests;
 mod view;
 mod worker;
 mod workspace;
