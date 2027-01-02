@@ -68,6 +68,23 @@ fn ports(v: &Value) -> Vec<String> {
     list(v).map(|p| text(p).to_string()).collect()
 }
 impl Function {
+    /// Resolve inline and named functions using the same port rules in both domains.
+    pub(crate) fn for_model(job: &crate::input::Job, model: &Value, pins: &Value) -> Result<Self> {
+        let electrical = model["kind"] == "gate";
+        let names = pins
+            .as_object()
+            .ok_or_else(|| anyhow::anyhow!("missing pins"))?
+            .keys()
+            .filter(|pin| !electrical || !matches!(pin.as_str(), "GND" | "VCC"))
+            .cloned()
+            .collect::<Vec<_>>();
+        let logic = if electrical { &model["logic"] } else { model };
+        let function = logic["function"]
+            .as_str()
+            .map_or(logic, |name| &job.lib["functions"][name]);
+        Self::compile(function, &names)
+    }
+
     /// Convert inline gates or a named function to a validated primitive.
     pub fn compile(f: &Value, pins: &[String]) -> Result<Self> {
         if f["kind"] == "counter" {

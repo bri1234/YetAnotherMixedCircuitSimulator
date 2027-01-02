@@ -121,6 +121,18 @@ impl Sensor {
 impl Analog {
     /// Stamp input loads and controlled branches between each power rail and the output.
     pub fn gate(&mut self, job: &Job, c: &Value, m: &Value) -> Result<()> {
+        let function = crate::logic::Function::for_model(job, m, &c["pins"])?;
+        self.gate_ports(job, c, m, &function)
+    }
+
+    /// Stamp in the exact port order of the already validated digital primitive.
+    pub(crate) fn gate_ports(
+        &mut self,
+        job: &Job,
+        c: &Value,
+        m: &Value,
+        def: &crate::logic::Function,
+    ) -> Result<()> {
         let family = &job.lib["families"][text(&m["family"])];
         let input = &family["input"];
         let profile = &family["output"];
@@ -128,23 +140,9 @@ impl Analog {
         let pins = &c["pins"];
         let vcc = self.node(text(&pins["VCC"]));
         let gnd = self.node(text(&pins["GND"]));
-        let logic = &m["logic"];
-        let f = if let Some(name) = logic["function"].as_str() {
-            &job.lib["functions"][name]
-        } else {
-            logic
-        };
-        let names: Vec<_> = pins
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|x| !matches!(x.as_str(), "VCC" | "GND"))
-            .cloned()
-            .collect();
-        let def = crate::logic::Function::compile(f, &names)?;
-        for pin in def.inputs {
+        for pin in &def.inputs {
             let key = format!("{id}.{pin}");
-            let p = self.node(text(&pins[&pin]));
+            let p = self.node(text(&pins[pin]));
             let th = &input["threshold"];
             let (up, down) = if th.is_object() {
                 (si(&th["rising"], "V")?, si(&th["falling"], "V")?)
@@ -178,7 +176,7 @@ impl Analog {
                 },
             });
         }
-        for port in def.outputs {
+        for port in &def.outputs {
             let pin = port.as_str();
             let y = self.node(text(&pins[pin]));
             for (high, k, p, n) in [(true, "pull_up", vcc, y), (false, "pull_down", y, gnd)] {

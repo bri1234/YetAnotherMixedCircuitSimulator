@@ -89,6 +89,15 @@ impl Analog {
     }
     /// Validate and compile electrical components.
     pub fn compile(job: &Job) -> Result<Self> {
+        Self::compile_with(job, None)
+    }
+
+    /// Standalone callers can build just the electrical network.
+    pub(crate) fn compile_with(
+        job: &Job,
+        digital: Option<&crate::digital::Digital>,
+    ) -> Result<Self> {
+        let functions = digital.map(crate::digital::Digital::functions);
         let mut net = Self {
             names: Unknowns::with_ground(text(&job.circuit["ground"])),
             parts: Branches::default(),
@@ -118,7 +127,12 @@ impl Analog {
                     continue;
                 }
                 if model["kind"] == "gate" {
-                    net.gate(job, c, model)?;
+                    if let Some(functions) = &functions {
+                        let function = functions.get(id).context("missing compiled gate")?;
+                        net.gate_ports(job, c, model, function)?;
+                    } else {
+                        net.gate(job, c, model)?;
+                    }
                     continue;
                 }
                 if model["kind"] == "diode" {

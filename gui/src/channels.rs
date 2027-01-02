@@ -10,9 +10,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 use yacs::{
-    Quantity,
-    analog::Analog,
-    digital::Digital,
+    CompiledCircuit, Quantity,
     input::{self, Job, ModelSource, text},
 };
 
@@ -78,18 +76,16 @@ impl Channels {
                 .libraries
                 .push(job.circuit_file.parent().unwrap().join(text(entry)));
         }
-        let domains = job.domains()?;
-        let analog = domains
-            .values()
-            .any(|d| *d == "analog")
-            .then(|| Analog::compile(job))
-            .transpose()?;
+        let CompiledCircuit {
+            domains,
+            analog,
+            digital,
+        } = CompiledCircuit::compile(job)?;
         for (net, kind) in domains {
             if kind == "analog" && net != text(&job.circuit["ground"]) && !net.contains('[') {
                 choices.add("voltages", format!("V({net})"));
             }
         }
-        let digital = Digital::compile(job)?;
         for name in digital.channels() {
             if digital.signal_width(name) > 1 {
                 choices.wide_signals.insert(name.into());

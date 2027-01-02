@@ -30,6 +30,30 @@ use anyhow::Result;
 use input::Job;
 use std::{borrow::Cow, path::Path};
 
+/// Shared compilation path for channel discovery and simulation.
+pub struct CompiledCircuit<'a> {
+    pub domains: std::collections::BTreeMap<&'a str, &'static str>,
+    pub digital: digital::Digital,
+    pub analog: Option<analog::Analog>,
+}
+impl<'a> CompiledCircuit<'a> {
+    /// Compile each primitive once and let its electrical model borrow the port layout.
+    pub fn compile(job: &'a Job) -> Result<Self> {
+        let domains = job.domains()?;
+        let digital = digital::Digital::compile(job)?;
+        let analog = domains
+            .values()
+            .any(|d| *d == "analog")
+            .then(|| analog::Analog::compile_with(job, Some(&digital)))
+            .transpose()?;
+        Ok(Self {
+            domains,
+            digital,
+            analog,
+        })
+    }
+}
+
 /// A validated one-shot solver instance with immutable access to its request.
 pub struct Simulation<'a> {
     job: Cow<'a, Job>,
@@ -60,11 +84,11 @@ impl<'a> Simulation<'a> {
     /// Compile borrowed and owned requests through the same validation path.
     fn compile(request: Cow<'a, Job>) -> Result<Self> {
         let job = request.as_ref();
-        let domains = job.domains()?;
         let limits = transient::Limits::new(job)?;
-        let digital = digital::Digital::compile(job)?;
-        let analog = if domains.values().any(|d| *d == "analog") {
-            let net = analog::Analog::compile(job)?;
+        let CompiledCircuit {
+            analog, digital, ..
+        } = CompiledCircuit::compile(job)?;
+        let analog = if let Some(net) = analog {
             let probes = probes::ProbePlan::compile(&net, &job.analog)?;
             Some((net, probes))
         } else {
@@ -120,6 +144,22 @@ mod tests {
             Job::load(Path::new(&format!("examples/{name}/simulation.yacs_sim"))).unwrap();
         }
     }
+    /// Sharing port definitions must preserve the order of every matrix column.
+    #[test]
+    fn shared_and_standalone_gate_layouts_match() {
+        for example in ["mixed", "counter", "quad"] {
+            let job = Job::load(Path::new(&format!(
+                "examples/{example}/simulation.yacs_sim"
+            )))
+            .unwrap();
+            let standalone = analog::Analog::compile(&job).unwrap();
+            let shared = CompiledCircuit::compile(&job).unwrap().analog.unwrap();
+            assert_eq!(&*standalone.names, &*shared.names);
+            assert_eq!(standalone.names.quantities(), shared.names.quantities());
+            assert_eq!(standalone.sensors.len(), shared.sensors.len());
+        }
+    }
+
     /// Verify the operating point and source orientation.
     #[test]
     fn divider() {
