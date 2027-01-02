@@ -1,7 +1,7 @@
 //! Event-driven logic with inertial delay and simultaneous updates.
 use crate::{
     input::{Job, list, si, text},
-    logic::{Function, Words, get, width},
+    logic::{Function, Words, width},
     output::Output,
     transient::Limits,
 };
@@ -44,21 +44,8 @@ pub struct Digital {
     probes: Vec<DigitalProbe>,
     pub sensors: Words,
 }
-/// Merge a new driver into the resolved word, independently for each bit.
-fn resolve(a: &str, b: &str) -> String {
-    a.chars()
-        .zip(b.chars())
-        .map(|(x, y)| {
-            if x == 'Z' {
-                y
-            } else if y == 'Z' || x == y {
-                x
-            } else {
-                'X'
-            }
-        })
-        .collect()
-}
+mod events;
+
 /// Treat only roundoff-sized discrepancies as coincident events.
 fn due(a: f64, t: f64) -> bool {
     a <= t + 8. * f64::EPSILON * t.abs()
@@ -237,83 +224,10 @@ impl Digital {
     ) -> Result<()> {
         out.attempt_time = Some(t);
         for delta in 0..limit {
-            let mut values = self.sensors.clone();
-            values.extend(self.floating.clone());
-            let mut conflicts = std::collections::BTreeSet::new();
-            for d in &mut self.drivers {
-                while d.queue.front().is_some_and(|e| due(e.0, t)) {
-                    d.value = d.queue.pop_front().unwrap().1
-                }
-                values
-                    .entry(d.net.clone())
-                    .and_modify(|v| {
-                        if v.bytes()
-                            .zip(d.value.bytes())
-                            .any(|pair| matches!(pair, (b'0', b'1') | (b'1', b'0')))
-                        {
-                            conflicts.insert(d.net.clone());
-                        }
-                        *v = resolve(v, &d.value);
-                    })
-                    .or_insert_with(|| d.value.clone());
-            }
-            if !self.silent {
-                for net in conflicts.difference(&self.conflicts) {
-                    out.diagnostics.push(serde_json::json!({"severity":"warning","code":"DRIVER_CONFLICT","time_s":t,"message":format!("Opposing drivers on {net}"),"components":[],"nodes":[net],"action":"resolve X"}));
-                }
-                self.conflicts = conflicts;
-            }
+            let values = self.resolve_drivers(t, out);
             for gate in &mut self.gates {
-                if !(init && delta == 0)
-                    && gate
-                        .inputs
-                        .values()
-                        .all(|n| values.get(n) == self.nets.get(n))
-                {
-                    continue;
-                }
-                let inputs = gate
-                    .inputs
-                    .iter()
-                    .map(|(pin, net)| (pin.clone(), get(&values, net)))
-                    .collect();
-                if let Some(m) = &mut gate.monitor {
-                    m.update(&inputs, t, init, out);
-                }
-                let desired = gate.logic.evaluate(inputs, init);
-                if gate.logic.released {
-                    out.diagnostics.push(serde_json::json!({"severity":"warning","code":"SIMULTANEOUS_RELEASE","time_s":t,"message":format!("{}: simultaneous release",gate.id),"components":[gate.id],"nodes":[],"action":"apply release rule"}));
-                }
-                for (&index, want) in gate.drivers.iter().zip(desired) {
-                    let driver = &mut self.drivers[index];
-                    if driver.queue.front().is_some_and(|(_, v)| v == &want) {
-                        continue;
-                    }
-                    driver.queue.clear();
-                    if want == driver.value {
-                        continue;
-                    }
-                    let delay = if init {
-                        0.
-                    } else if want == "1" {
-                        gate.rise
-                    } else if want == "0" {
-                        gate.fall
-                    } else {
-                        gate.rise.max(gate.fall)
-                    };
-                    let delay = if !init && let Some(m) = &gate.monitor {
-                        if want.bytes().all(|v| v == b'Z') {
-                            m.disable.unwrap_or(delay)
-                        } else if driver.value.bytes().all(|v| v == b'Z') {
-                            m.enable.unwrap_or(delay)
-                        } else {
-                            delay
-                        }
-                    } else {
-                        delay
-                    };
-                    driver.queue.push_back((t + delay, want));
+                if init && delta == 0 || gate.changed(&self.nets, &values) {
+                    gate.evaluate(&values, &mut self.drivers, t, init, out);
                 }
             }
             if !init {
@@ -325,22 +239,34 @@ impl Digital {
             self.nets = values;
             let settled = !due(self.next_time(), t);
             if (!init || settled) && !self.silent {
-                for probe in &mut self.probes {
-                    let name = &probe.name;
-                    let value = self
-                        .nets
-                        .get(&probe.net)
-                        .with_context(|| format!("unresolved digital signal {name}"))?;
-                    if probe.last.as_ref() != Some(value) {
-                        out.event(t, if init { 0 } else { delta }, name, value)?;
-                        probe.last = Some(value.clone());
-                    }
-                }
+                self.emit_changes(t, if init { 0 } else { delta }, out)?;
             }
             if settled {
                 return Ok(());
             }
         }
+        self.delta_limit(t)
+    }
+
+    /// Emit each alias once per changed value, preserving requested column order.
+    fn emit_changes(&mut self, t: f64, delta: u64, out: &mut Output) -> Result<()> {
+        for probe in &mut self.probes {
+            let name = &probe.name;
+            let value = self
+                .nets
+                .get(&probe.net)
+                .with_context(|| format!("unresolved digital signal {name}"))?;
+            if probe.last.as_ref() != Some(value) {
+                out.event(t, delta, name, value)?;
+                probe.last = Some(value.clone());
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Identify only the aliases of drivers still scheduled for this instant.
+    fn delta_limit(&self, t: f64) -> Result<()> {
         let switching = self
             .drivers
             .iter()
