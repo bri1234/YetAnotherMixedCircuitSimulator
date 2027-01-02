@@ -690,7 +690,7 @@ fn delta_v_toolbar_measures_two_nodes_and_ground() {
         &AtomicBool::new(false),
     )
     .unwrap();
-    app.open(dir.path());
+    app.open(dir.path()).unwrap();
     app.reset_channels(crate::channels::Selection::Clear);
     app.desktop.panes.layout = crate::panes::Layout::Left;
     let ctx = Context::default();
@@ -807,7 +807,7 @@ fn compact_toolbar_tools_are_not_duplicated_in_the_sheet_menu() {
         &AtomicBool::new(false),
     )
     .unwrap();
-    app.open(dir.path());
+    app.open(dir.path()).unwrap();
     app.hide_left = false;
     app.desktop.panes.layout = crate::panes::Layout::Left;
     let visible = app.run.project.measurements.visible.clone();

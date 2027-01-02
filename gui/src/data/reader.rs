@@ -59,10 +59,11 @@ impl Data {
     }
     /// Consume new rows once, preserving user selections across live updates.
     pub fn refresh(&mut self) -> Result<()> {
-        let read = |name: &str| -> Result<Value> {
-            Ok(serde_json::from_slice(&fs::read(self.dir.join(name))?)?)
-        };
-        let m = read("metadata.json")?;
+        /// Read one complete JSON document from the result directory.
+        fn read(dir: &Path, name: &str) -> Result<Value> {
+            Ok(serde_json::from_slice(&fs::read(dir.join(name))?)?)
+        }
+        let m = read(&self.dir, "metadata.json")?;
         ensure!(
             m["schema_version"] == 1 && m["stop_s"].as_f64().is_some_and(|t| t > 0.),
             "unknown_format"
@@ -98,15 +99,49 @@ impl Data {
                 "unknown_format"
             );
         }
+        if let Some(last) = m["last_time_s"].as_f64() {
+            self.append_rows(last, list(&m["analog"]).count())?;
+        }
         self.meta = m;
         if self.meta["status"] != "running" {
-            self.stats = read("statistics.json").unwrap_or_default();
-            self.diagnostics = read("diagnostics.json").unwrap_or_default();
+            self.stats = read(&self.dir, "statistics.json").unwrap_or_default();
+            self.diagnostics = read(&self.dir, "diagnostics.json").unwrap_or_default();
         }
-        let Some(last) = self.meta["last_time_s"].as_f64() else {
-            return Ok(());
-        };
-        let count = list(&self.meta["analog"]).count();
+        Ok(())
+    }
+
+    /// Roll back only appended rows on a read error. Never clone the sample history.
+    fn append_rows(&mut self, last: f64, count: usize) -> Result<()> {
+        let offsets = (self.reader.analog, self.reader.digital);
+        let points = self
+            .analog
+            .iter()
+            .take(count)
+            .map(|c| c.points.len())
+            .collect::<Vec<_>>();
+        let events = self
+            .digital
+            .iter()
+            .take(self.reader.lanes.len())
+            .map(|c| c.events.len())
+            .collect::<Vec<_>>();
+        if let Err(error) = self.read_rows(last, count) {
+            (self.reader.analog, self.reader.digital) = offsets;
+            for (c, len) in self.analog.iter_mut().zip(points) {
+                c.points.truncate(len);
+            }
+            for (c, len) in self.digital.iter_mut().zip(events) {
+                c.events.truncate(len);
+            }
+            return Err(error);
+        }
+        self.derive();
+        self.refresh_buses();
+        Ok(())
+    }
+
+    /// Read raw rows only. Derived curves wait until both streams have succeeded.
+    fn read_rows(&mut self, last: f64, count: usize) -> Result<()> {
         let mut values = Vec::with_capacity(count);
         rows(
             self.dir.join("analog.csv"),
@@ -127,7 +162,6 @@ impl Data {
                 Ok(())
             },
         )?;
-        self.derive();
         rows(
             self.dir.join("digital.csv"),
             &mut self.reader.digital,
@@ -141,9 +175,7 @@ impl Data {
                 self.digital[index].events.push((t, delta, word.into()));
                 Ok(())
             },
-        )?;
-        self.refresh_buses();
-        Ok(())
+        )
     }
 }
 
@@ -186,7 +218,23 @@ mod tests {
             data.digital[1].events,
             [(0., 0, "1".into()), (1., 1, "0".into())]
         );
-        writeln!(f, "1,2,missing,0").unwrap();
+        let offset = f.metadata().unwrap().len();
+        publish(2.);
+        writeln!(f, "2,0,a,1\n2,1,missing,0").unwrap();
         assert_eq!(data.refresh().unwrap_err().to_string(), "unknown_signal");
+        assert_eq!(data.last(), 1.);
+        assert_eq!(data.digital[1].events.len(), 2);
+        f.set_len(offset).unwrap();
+        drop(f);
+        writeln!(
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(dir.path().join("digital.csv"))
+                .unwrap(),
+            "2,0,a,1"
+        )
+        .unwrap();
+        data.refresh().unwrap();
+        assert_eq!(data.digital[1].events.len(), 3);
     }
 }

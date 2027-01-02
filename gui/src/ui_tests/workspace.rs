@@ -246,7 +246,7 @@ fn run_statistics_toggle_and_show_only_available_measurements() {
         preferences: Preferences::load(None, "de"),
         ..Default::default()
     };
-    app.open(Path::new("../examples/divider/results"));
+    app.open(Path::new("../examples/divider/results")).unwrap();
     let tab = "Laufstatistik";
     let labels = click(&ctx, &mut app, &[tab]);
     assert_eq!(app.console, Some("statistics"));
@@ -255,7 +255,7 @@ fn run_statistics_toggle_and_show_only_available_measurements() {
     assert!(labels["Akzeptierte Schritte"].x > labels["Berechnungsdauer"].x);
     click(&ctx, &mut app, &[tab]);
     assert_eq!(app.console, None);
-    app.open(Path::new("../examples/digital/results"));
+    app.open(Path::new("../examples/digital/results")).unwrap();
     let labels = click(&ctx, &mut app, &[tab]);
     assert!(labels.contains_key("—"));
     assert!(labels.contains_key("4"));
@@ -278,7 +278,7 @@ fn run_statistics_fit_the_smallest_window() {
             preferences: Preferences::load(None, locale),
             ..Default::default()
         };
-        app.open(Path::new("../examples/divider/results"));
+        app.open(Path::new("../examples/divider/results")).unwrap();
         let l = app.preferences.language();
         app.console = Some("statistics");
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(760., 500.));
@@ -326,7 +326,7 @@ fn switch_in_open_job() {
     app.run
         .load(Path::new("../examples/counter/simulation.yacs_sim"))
         .unwrap();
-    app.open(Path::new("../examples/digital/results"));
+    app.open(Path::new("../examples/digital/results")).unwrap();
     let saved = app.view.cursor;
     let ctx = eframe::egui::Context::default();
     crate::design::setup(&ctx);

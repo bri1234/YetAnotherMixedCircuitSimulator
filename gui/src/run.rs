@@ -4,7 +4,6 @@ use crate::{
     channels::{self, Channels},
     data::Data,
     i18n::Language,
-    view::View,
     worker::{Worker, WorkerState},
 };
 use anyhow::{Result, ensure};
@@ -184,10 +183,7 @@ impl App {
         } else if w.dir.join("metadata.json").is_file() {
             Data::open(&w.dir).map(|mut d| {
                 self.run.project.measurements.apply_to(&mut d);
-                self.data = d;
-                self.view = View::default();
-                self.view.fit(&self.data);
-                self.message.clear();
+                self.install_results(d);
             })
         } else {
             Ok(())

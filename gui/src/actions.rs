@@ -3,21 +3,23 @@ use super::*;
 use anyhow::{Result, ensure};
 use yacs::input;
 impl App {
-    /// Open a result directory and reset the time window.
-    pub(crate) fn open(&mut self, path: &Path) {
-        match Data::open(path) {
-            Ok(d) => {
-                self.data = d;
-                self.view = View::default();
-                self.view.fit(&self.data);
-                self.run.attempts.clear();
-                self.page = Page::Work;
-                self.message.clear();
-                self.console = None;
-            }
-            Err(e) => self.message = format!("{e:#}"),
-        }
+    /// Publish only a fully loaded result, keeping live step history intact.
+    pub(crate) fn install_results(&mut self, data: Data) {
+        self.data = data;
+        self.view = View::default();
+        self.view.fit(&self.data);
+        self.message.clear();
     }
+
+    /// Opening a directory explicitly starts a new workspace history.
+    pub(crate) fn open(&mut self, path: &Path) -> Result<()> {
+        self.install_results(Data::open(path)?);
+        self.run.attempts.clear();
+        self.page = Page::Work;
+        self.console = None;
+        Ok(())
+    }
+
     /// Confirm before replacing unsaved simulation settings.
     pub(crate) fn can_replace(&self) -> bool {
         let l = self.preferences.language();
@@ -240,24 +242,22 @@ impl App {
                 if !self.can_replace() {
                     return Ok(());
                 }
-                self.open(&dir);
-                if self.message.is_empty() {
-                    self.previous = None;
-                    self.comparison = None;
-                    self.run = run::Run::default();
-                    if let Some(path) = self.data.meta["simulation"].as_str() {
-                        let _ = self.run.load(&dir.join(path));
-                    }
-                    if !self.run.project.spec.is_null() {
-                        self.run.project.measurements.apply_to(&mut self.data);
-                    }
-                    self.run.project.measurements.visible = self.data.selection();
-                    self.hide_left = false;
-                    self.step = self.step.map(|_| 6);
+                self.open(&dir)?;
+                self.previous = None;
+                self.comparison = None;
+                self.run = run::Run::default();
+                if let Some(path) = self.data.meta["simulation"].as_str() {
+                    let _ = self.run.load(&dir.join(path));
                 }
+                if !self.run.project.spec.is_null() {
+                    self.run.project.measurements.apply_to(&mut self.data);
+                }
+                self.run.project.measurements.visible = self.data.selection();
+                self.hide_left = false;
+                self.step = self.step.map(|_| 6);
             }
             Reload => {
-                self.open(&self.data.dir.clone());
+                self.open(&self.data.dir.clone())?;
                 self.run.project.measurements.apply_to(&mut self.data);
             }
             Library(file) => self.editor.open_file(&file, l)?,
@@ -317,4 +317,17 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// A failed reload must not reapply stale selections to the last good data.
+#[test]
+fn reload_preserves_view_on_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::default();
+    app.open(Path::new("../examples/divider/results")).unwrap();
+    app.data.dir = dir.path().into();
+    app.data.analog[0].visible = true;
+    let selection = app.data.selection();
+    assert!(app.perform(Action::Reload).is_err());
+    assert_eq!(app.data.selection(), selection);
 }

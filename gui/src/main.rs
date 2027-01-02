@@ -233,7 +233,8 @@ fn render() {
     let ctx = Context::default();
     let mut app = App::default();
     for dir in ["divider", "digital"] {
-        app.open(Path::new(&format!("../examples/{dir}/results")));
+        app.open(Path::new(&format!("../examples/{dir}/results")))
+            .unwrap();
         let output = ctx.run(RawInput::default(), |ctx| app.show(ctx));
         assert!(app.message.is_empty() && output.shapes.len() > 20);
     }
