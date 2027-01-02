@@ -17,7 +17,7 @@ fn fixture(name: &str) -> (tempfile::TempDir, Job, Channels, Viewer) {
     let xml = source.join(format!("{name}.xml"));
     kicad::import_project(&xml, &dir).unwrap();
     let job = Job::load(&dir.join("simulation.yacs_sim")).unwrap();
-    let channels = Channels::discover(job.clone()).unwrap();
+    let channels = Channels::discover(&job).unwrap();
     assert!(
         Viewer::load(&job, &channels)
             .unwrap()
@@ -303,7 +303,7 @@ fn automatic_example_sheets() {
                 .join("simulation.yacs_sim"),
         )
         .unwrap();
-        let channels = Channels::discover(job.clone()).unwrap();
+        let channels = Channels::discover(&job).unwrap();
         let mut viewer = Viewer::load(&job, &channels).unwrap();
         assert!(viewer.drawing.generated_layout());
         let sheet = &viewer.drawing.sheets[0];
@@ -402,7 +402,7 @@ fn automatic_example_sheets() {
 #[test]
 fn generated_counter_probes() {
     let job = Job::load(Path::new("../examples/counter/simulation.yacs_sim")).unwrap();
-    let channels = Channels::discover(job.clone()).unwrap();
+    let channels = Channels::discover(&job).unwrap();
     let viewer = Viewer::load(&job, &channels).unwrap();
     let sheet = &viewer.drawing.sheets[0];
     let find = |id: &str| sheet.parts.iter().find(|p| p.name == id).unwrap();
@@ -672,7 +672,7 @@ FLAG 160 96 0";
     let err = yacs::spice::Project::read(&source).err().unwrap();
     assert!(format!("{err:#}").contains("bulk"));
     let job = Job::load(&output.join("simulation.yacs_sim")).unwrap();
-    let channels = Channels::discover(job.clone()).unwrap();
+    let channels = Channels::discover(&job).unwrap();
     let viewer = Viewer::load(&job, &channels).unwrap();
     let m = &viewer.drawing.sheets[0].parts[0];
     assert_eq!(m.pins[0].net, "G");
@@ -1024,7 +1024,7 @@ fn component_voltage_shortcuts_work_before_and_after_a_run() {
 fn component_voltages_use_pin_polarity_and_require_only_non_ground_nodes() {
     let mut job = Job::load(Path::new("../examples/diode-rc/simulation.yacs_sim")).unwrap();
     job.circuit["components"][1]["pins"] = json!({"p":"0","n":"out"});
-    let channels = Channels::discover(job).unwrap();
+    let channels = Channels::discover(&job).unwrap();
     let mut data = Data::open(Path::new("../examples/divider/results")).unwrap();
     let visible = json!({"analog":["U(R1)", "U(D1)","U(C1)"],"digital":[]});
     data.apply_visibility(&SignalList::read(&visible), &channels);

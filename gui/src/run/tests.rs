@@ -106,7 +106,9 @@ fn refresh_checks_live_bus_definitions() {
     let source = Path::new("../examples/kicad/divider.xml");
     let dir = tempfile::tempdir().unwrap();
     let file = crate::project::Project::import_kicad(source, dir.path()).unwrap();
-    let (mut project, _) = crate::project::Project::open(&file).unwrap();
+    let mut run = Run::default();
+    run.load(&file).unwrap();
+    let project = &mut run.project;
     let circuit = dir.path().join("circuit.yacs_ckt");
     let original = fs::read(&circuit).unwrap();
     let changed = dir.path().join("changed.xml");

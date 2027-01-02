@@ -78,21 +78,18 @@ pub struct Project {
 }
 
 impl Project {
-    /// Build the replacement before changing the current document or drawing.
-    pub fn open(path: &Path) -> Result<(Self, Job)> {
-        let job = Job::load(path)?;
-        let channels = Channels::discover(job.clone())?;
-        let spec = &job.spec;
-        let project = Self {
+    /// Take ownership after channel discovery and drawing import have borrowed the job.
+    pub fn from_job(job: Job, channels: Channels) -> Self {
+        let spec = job.spec;
+        Self {
             duration: DurationInput::from_stop(&spec["analysis"]["stop"], job.stop),
-            file: job.file.clone(),
-            measurements: Measurements::new(channels, spec),
-            spec: spec.clone(),
+            file: job.file,
+            measurements: Measurements::new(channels, &spec),
             original: spec.clone(),
-            original_buses: crate::bus::load(spec),
+            original_buses: crate::bus::load(&spec),
+            spec,
             automatic: false,
-        };
-        Ok((project, job))
+        }
     }
 
     /// Compare only persisted project edits, as before the worker was separated.

@@ -278,7 +278,6 @@ impl App {
     }
 
     pub fn workspace(&mut self, ctx: &Context, l: Language) {
-        let checked = (self.message == "valid_job").then(|| self.run.project.spec.clone());
         self.status(ctx, l);
         if let Some(source) = self.run.drawing.as_mut().and_then(|d| d.update_source(ctx)) {
             TopBottomPanel::top("source_changed").show(ctx, |ui| {
@@ -399,12 +398,15 @@ impl App {
                     ) {
                         match action {
                             TraceAction::Move(name, destination) => {
-                                self.run.project.measurements.plots.move_trace(
+                                let changed = self.run.project.measurements.plots.move_trace(
                                     &self.data,
                                     &name,
                                     destination,
                                     &mut self.run.project.spec,
                                 );
+                                if changed && self.message == "valid_job" {
+                                    self.message.clear();
+                                }
                                 self.view.reveal = Some(name);
                             }
                             TraceAction::HideAll => self.reset_channels(Selection::Clear),
@@ -428,9 +430,6 @@ impl App {
                     }
                 }
             });
-        if checked.is_some_and(|s| s != self.run.project.spec) {
-            self.message.clear();
-        }
     }
     fn overview(&mut self, ui: &mut Ui, l: Language) {
         ScrollArea::vertical().show(ui, |ui| {

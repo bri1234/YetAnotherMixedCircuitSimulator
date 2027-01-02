@@ -67,7 +67,8 @@ pub fn domain(name: &str) -> &'static str {
     }
 }
 impl Channels {
-    pub fn discover(job: Job) -> Result<Self> {
+    /// Borrow the loaded netlist and retain only data needed by the UI.
+    pub fn discover(job: &Job) -> Result<Self> {
         let mut choices = Self {
             ground: job.ground_voltage(),
             ..Default::default()
@@ -81,14 +82,14 @@ impl Channels {
         let analog = domains
             .values()
             .any(|d| *d == "analog")
-            .then(|| Analog::compile(&job))
+            .then(|| Analog::compile(job))
             .transpose()?;
         for (net, kind) in domains {
             if kind == "analog" && net != text(&job.circuit["ground"]) && !net.contains('[') {
                 choices.add("voltages", format!("V({net})"));
             }
         }
-        let digital = Digital::compile(&job)?;
+        let digital = Digital::compile(job)?;
         for name in digital.channels() {
             if digital.signal_width(name) > 1 {
                 choices.wide_signals.insert(name.into());
@@ -126,7 +127,7 @@ impl Channels {
                     .is_some_and(|g| g.contains(n))
             })
         });
-        choices.model_sources = job.model_sources;
+        choices.model_sources = job.model_sources.clone();
         choices.recording = recording(&job.spec);
         Ok(choices)
     }
@@ -501,7 +502,7 @@ mod tests {
                 "../examples/{example}/simulation.yacs_sim"
             )))
             .unwrap();
-            let channels = Channels::discover(job.clone()).unwrap();
+            let channels = Channels::discover(&job).unwrap();
             let mut spec = job.spec.clone();
             for kind in ["analog", "digital"] {
                 let all = channels

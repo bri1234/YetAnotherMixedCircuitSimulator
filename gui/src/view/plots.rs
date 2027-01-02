@@ -26,7 +26,7 @@ impl Plots {
         name: &str,
         destination: Destination,
         spec: &mut Value,
-    ) {
+    ) -> bool {
         let mut groups = self.0.clone();
         let mut known = HashSet::new();
         for group in &mut groups {
@@ -41,7 +41,7 @@ impl Plots {
             Destination::Join(n) | Destination::Before(n) | Destination::After(n) => n,
         };
         if target == name || !known.contains(name) || !known.contains(target) {
-            return;
+            return false;
         }
         for group in &mut groups {
             group.retain(|n| n != name);
@@ -55,8 +55,13 @@ impl Plots {
         }
         self.0 = groups;
         if !spec.is_null() {
-            spec["plot_groups"] = json!(self.0);
+            let updated = json!(self.0);
+            if spec["plot_groups"] != updated {
+                spec["plot_groups"] = updated;
+                return true;
+            }
         }
+        false
     }
 
     pub(super) fn rows<'a>(

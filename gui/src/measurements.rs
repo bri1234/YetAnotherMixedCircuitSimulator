@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn differences_follow_the_shared_selection() {
         let job = Job::load(Path::new("../examples/divider/simulation.yacs_sim")).unwrap();
-        let mut m = Measurements::new(Channels::discover(job.clone()).unwrap(), &job.spec);
+        let mut m = Measurements::new(Channels::discover(&job).unwrap(), &job.spec);
         let mut data = Data::open(Path::new("../examples/divider/results")).unwrap();
         let pair = ["V(out)".to_owned(), m.channels.ground.clone()];
         let name = format!("{} − {}", pair[0], pair[1]);

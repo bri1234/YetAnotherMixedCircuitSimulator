@@ -85,15 +85,16 @@ impl Run {
     /// Install a complete replacement and optionally restore an edited import.
     pub fn replace(&mut self, path: &Path, refresh: bool) -> Result<()> {
         ensure!(!self.busy(), "busy");
-        let (mut project, job) = crate::project::Project::open(path)?;
-        let channels = &project.measurements.channels;
-        let (mut drawing, issue) = match crate::schematic::Viewer::load(&job, channels) {
+        let job = Job::load(path)?;
+        let channels = Channels::discover(&job)?;
+        let (mut drawing, issue) = match crate::schematic::Viewer::load(&job, &channels) {
             Ok(viewer) => (viewer, String::new()),
             Err(e) => (
-                crate::schematic::Viewer::from_netlist(&job, channels),
+                crate::schematic::Viewer::from_netlist(&job, &channels),
                 format!("{e:#}"),
             ),
         };
+        let mut project = crate::project::Project::from_job(job, channels);
         if refresh {
             project.restore_edits(&self.project);
             if let Some(old) = self.drawing.take() {
