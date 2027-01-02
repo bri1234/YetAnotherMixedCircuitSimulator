@@ -238,46 +238,6 @@ impl Analog {
         }
         Ok(changed)
     }
-    /// Sum branch currents with consistent orientation at an IC terminal.
-    pub fn pin_current(&self, id: &str, pin: &str, x: &[f64]) -> Result<f64> {
-        let mut sum = 0.;
-        let mut found = false;
-        for b in &self.parts {
-            let Some(port) = b.id.strip_prefix(&format!("{id}.")) else {
-                continue;
-            };
-            match &b.law {
-                Law::Diode { index, .. } => {
-                    if port == pin {
-                        sum += x[*index];
-                        found = true
-                    } else if pin == "GND" {
-                        sum -= x[*index];
-                        found = true
-                    }
-                }
-                Law::Driver { index, .. } => {
-                    let (y, k) = port.split_once('.').unwrap();
-                    let high = k == "pull_up";
-                    if pin == y {
-                        sum += if high { -x[*index] } else { x[*index] };
-                        found = true
-                    }
-                    if pin == "VCC" && high {
-                        sum += x[*index];
-                        found = true
-                    }
-                    if pin == "GND" && !high {
-                        sum -= x[*index];
-                        found = true
-                    }
-                }
-                _ => {}
-            }
-        }
-        ensure!(found, "unknown current {id}.{pin}");
-        Ok(sum)
-    }
 }
 
 #[cfg(test)]

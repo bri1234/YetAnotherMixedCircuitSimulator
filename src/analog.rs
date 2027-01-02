@@ -376,48 +376,9 @@ impl Analog {
             self.names[worst], step.time
         )))
     }
-    /// Resolve all requested analog observations at one accepted state.
+    /// Read an ad hoc set of channels. Repeated solver samples use a prepared plan.
     pub fn sample(&self, job: &Job, x: &[f64], t: f64) -> Result<Vec<f64>> {
-        job.analog
-            .iter()
-            .map(|name| {
-                let key = &name[2..name.len() - 1];
-                if name.starts_with('V') {
-                    return Ok(x[self
-                        .names
-                        .iter()
-                        .position(|s| s == key)
-                        .context("unknown voltage")?]);
-                }
-                let (id, pin) = key.split_once('.').context("invalid probe")?;
-                if self
-                    .parts
-                    .iter()
-                    .any(|b| b.id.starts_with(&format!("{id}.")))
-                {
-                    return self.pin_current(id, pin, x);
-                }
-                let b = self
-                    .parts
-                    .iter()
-                    .find(|b| b.id == id)
-                    .context("unknown branch")?;
-                let current = match &b.law {
-                    Law::Active(a) => return Ok(a.probe(x, pin)),
-                    Law::Driver { index: k, .. }
-                    | Law::Diode { index: k, .. }
-                    | Law::Voltage(_, k)
-                    | Law::Capacitor { index: k, .. } => x[*k],
-                    Law::Resistance(r) => (x[b.p] - x[b.n]) / r,
-                    Law::Current(w) => w.at(t).0,
-                };
-                Ok(if matches!(pin, "p" | "A") {
-                    current
-                } else {
-                    -current
-                })
-            })
-            .collect()
+        Ok(crate::probes::ProbePlan::compile(self, &job.analog)?.sample(self, x, t))
     }
 }
 /// Add the potential difference constraint for a voltage-defined branch.

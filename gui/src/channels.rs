@@ -65,7 +65,7 @@ pub fn domain(name: &str) -> &'static str {
     }
 }
 impl Channels {
-    pub fn discover(mut job: Job) -> Result<Self> {
+    pub fn discover(job: Job) -> Result<Self> {
         let mut choices = Self {
             ground: job.ground_voltage(),
             buses: crate::bus::load(&job.spec),
@@ -97,10 +97,6 @@ impl Channels {
                 name.into(),
             );
         }
-        let zero = analog
-            .as_ref()
-            .map(|a| vec![0.; a.names.len()])
-            .unwrap_or_default();
         for part in input::list(&job.circuit["components"]) {
             let id = text(&part["id"]);
             for pin in part["pins"]
@@ -112,8 +108,7 @@ impl Channels {
                     && !pin.contains('[')
                 {
                     let name = format!("I({id}.{pin})");
-                    job.analog = vec![name.clone()];
-                    if a.sample(&job, &zero, 0.).is_ok() {
+                    if a.supports_probe(&name) {
                         choices.add(id, name);
                     }
                 }

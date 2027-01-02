@@ -7,6 +7,7 @@ use crate::{
     digital::Digital,
     input::{Job, positive_quantity},
     output::{Output, Stats},
+    probes::ProbePlan,
 };
 use anyhow::{Result, ensure};
 
@@ -271,11 +272,13 @@ fn localize(
 pub fn simulate(
     job: &Job,
     net: &mut Analog,
-    digital: Digital,
+    mut digital: Digital,
     out: &mut Output,
     cancel: &dyn Control,
 ) -> Result<()> {
-    simulate_prepared(job, net, digital, out, cancel, Limits::new(job)?)
+    digital.prepare_probes(job)?;
+    let probes = ProbePlan::compile(net, &job.analog)?;
+    simulate_prepared(job, net, digital, out, cancel, Limits::new(job)?, &probes)
 }
 
 /// Execute a validated job using the limits resolved before opening output files.
@@ -286,6 +289,7 @@ pub(crate) fn simulate_prepared(
     out: &mut Output,
     cancel: &dyn Control,
     lim: Limits,
+    probes: &ProbePlan,
 ) -> Result<()> {
     let bdf = lim.method == Method::Bdf2;
     let mut t = 0.;
@@ -305,7 +309,7 @@ pub(crate) fn simulate_prepared(
     digital.silent = true;
     for round in 0..lim.delta {
         net.sense(&mut digital, &x, None);
-        digital.settle(0., true, lim.delta, job, out)?;
+        digital.settle_prepared(0., true, lim.delta, out)?;
         if !net.drive(0., &digital)? {
             break;
         }
@@ -325,8 +329,8 @@ pub(crate) fn simulate_prepared(
         )?;
     }
     digital.silent = false;
-    digital.settle(0., true, lim.delta, job, out)?;
-    let initial = net.sample(job, &x, 0.)?;
+    digital.settle_prepared(0., true, lim.delta, out)?;
+    let initial = probes.sample(net, &x, 0.);
     out.sample(0., &initial)?;
     out.commit(0.)?;
     net.check_ranges(&x, out);
@@ -435,7 +439,7 @@ pub(crate) fn simulate_prepared(
             let old = std::mem::replace(&mut x, fine);
             t = end;
             net.sense(&mut digital, &x, Some(&old));
-            digital.settle(t, false, lim.delta, job, out)?;
+            digital.settle_prepared(t, false, lim.delta, out)?;
             let switched = net.drive(t, &digital)?;
             history = if bdf && !switched && t < boundary {
                 Some((h, old))
@@ -445,7 +449,7 @@ pub(crate) fn simulate_prepared(
             if t == boundary || switched {
                 out.corner()?
             }
-            grid.push(job, out, t, net.sample(job, &x, t)?)?;
+            grid.push(job, out, t, probes.sample(net, &x, t))?;
             out.stats.accept(h);
             net.check_ranges(&x, out);
             if window > 0 && out.stats.accepted.is_multiple_of(window) {

@@ -610,3 +610,40 @@ fn budget_failure_diagnostics() {
     assert_eq!(entry["code"], "BUDGET_EXCEEDED");
     assert_eq!(entry["time_s"], 0.);
 }
+
+/// Independent aliases of a shared net must be emitted once each, in requested order.
+#[test]
+fn digital_aliases_preserve_order_and_changes() {
+    let mut job = project("digital");
+    job.digital = ["U1.A", "a", "A1.y"].map(String::from).into();
+    let dir = execute(&job, true);
+    let csv = fs::read_to_string(dir.join("digital.csv")).unwrap();
+    let lines = csv.lines().skip(1).collect::<Vec<_>>();
+    assert_eq!(lines.len(), 9);
+    for (group, value) in lines.chunks_exact(job.digital.len()).zip(["0", "1", "0"]) {
+        for (row, name) in group.iter().zip(&job.digital) {
+            assert!(row.ends_with(&format!(",{name},{value}")), "{row}");
+            assert_eq!(
+                row.split_once(',').unwrap().0,
+                group[0].split_once(',').unwrap().0
+            );
+        }
+    }
+}
+
+/// Standalone simulation uses the requested outputs even if changed after compilation.
+#[test]
+fn standalone_digital_run_resolves_edited_channels() {
+    let mut job = project("digital");
+    let mut net = yacs::digital::Digital::compile(&job).unwrap();
+    job.digital = vec!["A1.y".into()];
+    let dir = tempfile::tempdir().unwrap();
+    let mut out = yacs::output::Output::create(&job, dir.path()).unwrap();
+    let result = net.run(&job, &mut out, &AtomicBool::new(false));
+    out.finish(&result).unwrap();
+    result.unwrap();
+    let csv = fs::read_to_string(dir.path().join("digital.csv")).unwrap();
+    let rows = csv.lines().skip(1).collect::<Vec<_>>();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row.contains(",A1.y,")));
+}

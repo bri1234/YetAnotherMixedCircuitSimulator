@@ -24,6 +24,13 @@ struct Gate {
     rise: f64,
     fall: f64,
 }
+/// Resolved output net and the last value emitted for this particular CSV signal.
+struct DigitalProbe {
+    name: String,
+    net: String,
+    last: Option<String>,
+}
+
 /// Scheduler state, separate from the analog solver trial state.
 #[derive(Default)]
 pub struct Digital {
@@ -34,7 +41,7 @@ pub struct Digital {
     floating: Words,
     conflicts: std::collections::BTreeSet<String>,
     pub nets: Words,
-    last: Words,
+    probes: Vec<DigitalProbe>,
     pub sensors: Words,
 }
 /// Merge a new driver into the resolved word, independently for each bit.
@@ -158,12 +165,7 @@ impl Digital {
                 d.floating.insert(net.clone(), "Z".repeat(width(net)));
             }
         }
-        for signal in &job.digital {
-            ensure!(
-                d.aliases.contains_key(signal) || d.aliases.values().any(|v| v == signal),
-                "unknown digital channel {signal}"
-            );
-        }
+        d.prepare_probes(job)?;
         for bus in list(&job.spec["display_buses"]) {
             let name = text(&bus["name"]);
             ensure!(
@@ -186,6 +188,32 @@ impl Digital {
             .filter_map(|d| d.queue.front().map(|e| e.0))
             .fold(f64::INFINITY, f64::min)
     }
+    /// Standalone callers can edit the output list between calls. Preserve the
+    /// last reported value for each retained name when its column moves.
+    pub(crate) fn prepare_probes(&mut self, job: &Job) -> Result<()> {
+        if self.probes.iter().map(|p| &p.name).eq(&job.digital) {
+            return Ok(());
+        }
+        let mut probes = Vec::with_capacity(job.digital.len());
+        for signal in &job.digital {
+            ensure!(
+                self.aliases.contains_key(signal) || self.aliases.values().any(|v| v == signal),
+                "unknown digital channel {signal}"
+            );
+            probes.push(DigitalProbe {
+                name: signal.clone(),
+                net: self.aliases.get(signal).unwrap_or(signal).clone(),
+                last: self
+                    .probes
+                    .iter()
+                    .find(|p| &p.name == signal)
+                    .and_then(|p| p.last.clone()),
+            });
+        }
+        self.probes = probes;
+        Ok(())
+    }
+
     /// Resolve all drivers and dispatch only changes to consuming gates.
     pub fn settle(
         &mut self,
@@ -193,6 +221,18 @@ impl Digital {
         init: bool,
         limit: u64,
         job: &Job,
+        out: &mut Output,
+    ) -> Result<()> {
+        self.prepare_probes(job)?;
+        self.settle_prepared(t, init, limit, out)
+    }
+
+    /// The prepared simulation owns the output order, including independent aliases.
+    pub(crate) fn settle_prepared(
+        &mut self,
+        t: f64,
+        init: bool,
+        limit: u64,
         out: &mut Output,
     ) -> Result<()> {
         out.attempt_time = Some(t);
@@ -285,15 +325,15 @@ impl Digital {
             self.nets = values;
             let settled = !due(self.next_time(), t);
             if (!init || settled) && !self.silent {
-                for name in &job.digital {
-                    let net = self.aliases.get(name).unwrap_or(name);
+                for probe in &mut self.probes {
+                    let name = &probe.name;
                     let value = self
                         .nets
-                        .get(net)
+                        .get(&probe.net)
                         .with_context(|| format!("unresolved digital signal {name}"))?;
-                    if self.last.get(name) != Some(value) {
+                    if probe.last.as_ref() != Some(value) {
                         out.event(t, if init { 0 } else { delta }, name, value)?;
-                        self.last.insert(name.clone(), value.clone());
+                        probe.last = Some(value.clone());
                     }
                 }
             }
@@ -324,6 +364,7 @@ impl Digital {
         out: &mut Output,
         cancel: &dyn crate::control::Control,
     ) -> Result<()> {
+        self.prepare_probes(job)?;
         self.run_prepared(job, out, cancel, Limits::new(job)?)
     }
 
@@ -338,7 +379,7 @@ impl Digital {
         let mut time = 0.;
         for _ in 0..lim.budget {
             cancel.checkpoint(out)?;
-            self.settle(time, time == 0., lim.delta, job, out)?;
+            self.settle_prepared(time, time == 0., lim.delta, out)?;
             out.commit(time)?;
             let next = self.next_time();
             if next > job.stop {

@@ -15,6 +15,7 @@ pub mod logic;
 pub mod matrix;
 pub mod output;
 pub mod package;
+mod probes;
 pub mod spice;
 pub mod spline;
 mod timing;
@@ -27,7 +28,7 @@ use std::path::Path;
 /// A validated one-shot solver instance with immutable access to its request.
 pub struct Simulation<'a> {
     job: &'a Job,
-    analog: Option<analog::Analog>,
+    analog: Option<(analog::Analog, probes::ProbePlan)>,
     digital: digital::Digital,
     limits: transient::Limits,
 }
@@ -39,8 +40,8 @@ impl<'a> Simulation<'a> {
         let digital = digital::Digital::compile(job)?;
         let analog = if domains.values().any(|d| *d == "analog") {
             let net = analog::Analog::compile(job)?;
-            net.sample(job, &vec![0.; net.names.len()], 0.)?;
-            Some(net)
+            let probes = probes::ProbePlan::compile(&net, &job.analog)?;
+            Some((net, probes))
         } else {
             anyhow::ensure!(
                 job.analog.is_empty(),
@@ -58,8 +59,16 @@ impl<'a> Simulation<'a> {
     /// Run the compiled project once and finalize the result even on failure.
     pub fn execute(mut self, dir: &Path, cancel: &dyn control::Control) -> Result<()> {
         let mut out = output::Output::create(self.job, dir)?;
-        let result = if let Some(net) = &mut self.analog {
-            transient::simulate_prepared(self.job, net, self.digital, &mut out, cancel, self.limits)
+        let result = if let Some((net, probes)) = &mut self.analog {
+            transient::simulate_prepared(
+                self.job,
+                net,
+                self.digital,
+                &mut out,
+                cancel,
+                self.limits,
+                probes,
+            )
         } else {
             self.digital
                 .run_prepared(self.job, &mut out, cancel, self.limits)

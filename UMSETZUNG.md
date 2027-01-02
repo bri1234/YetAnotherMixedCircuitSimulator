@@ -92,3 +92,16 @@ Neue Aufträge unter `examples/counter` und `examples/quad`. Die Aufteilung eine
 - Das Hauptblatt und die geladenen Unterblätter werden während der Sitzung auf Änderungen geprüft. Eine Aktualisierung prüft den gespeicherten Auftrag und die Auswahl für den nächsten Lauf vor dem Ersetzen. Änderungen der Geometrie werden nach Bestätigung neu eingelesen. Die ursprünglichen KiCad-Dateien bleiben unverändert.
 - Abnahme unter Windows mit KiCad 10.0.3 am Spannungsteiler und am mehrseitigen Beispiel. Der manuelle Test mit R1 zeigte bei 5 V Eingang 2,5 V am Ausgang und 2,5 mA durch den Widerstand. Die Tests prüfen unter anderem Pin- und Netzauswahl, Blattinstanzen, Messrichtung, Differenzkurven, fehlende Werte und Kreuzungen.
 - Die optionale Verbindung verwendet [KiCad-Python](https://docs.kicad.org/kicad-python/schematic.html) zum Ermitteln des gespeicherten Hauptblatts. Die Pfadauflösung und das Abweisen ungespeicherter Änderungen wurden mit einem Testobjekt geprüft. Ein laufender KiCad-11-Editor stand für die Abnahme nicht zur Verfügung.
+
+## Refactoring R1 bis R7
+
+- Die Tests für die Oberfläche liegen nach Arbeitsbereich, Diagrammen und Simulation getrennt unter `gui/src/ui_tests/`. Die Darstellung unter `gui/src/view/` trennt analoge und digitale Kurven, Cursor, Navigation, Diagnose und Kanalauswahl.
+- `SimulationError` beschreibt Laufzeitfehler. Die Schrittsteuerung prüft die Fehlervariante. Die Texte und Fehlercodes für Protokoll und Diagnosedatei entstehen bei der Ausgabe.
+- `Measurements` bündelt den Messkanalkatalog mit Aufzeichnungsfilter, sichtbaren Signalen, Busdefinitionen, Spannungsdifferenzen und Diagrammgruppen. Die Ergebnisdaten halten Messreihen und die für die Darstellung benötigten Sichtbarkeitsmerkmale. Eine Änderung der Anzeige lässt die Aufzeichnung unverändert.
+- `Worker` kapselt den Hintergrundthread und unterscheidet eine angeforderte von einer bestätigten Pause. `Run` verwaltet den Auftrag und verhindert das Ersetzen eines aktiven Laufs.
+- `config::Analysis` und `SolverSettings` beschreiben die Analyse im Dateiformat. `Simulation::prepare` ermittelt die numerischen Grenzen in SI-Einheiten und löst die Messkanäle auf. Analoge Messungen verwenden vorberechnete Indizes und Stromrichtungen. Digitale Aliase teilen sich ein Netz und speichern den zuletzt ausgegebenen Wert pro Signal.
+- Bei direkter Verwendung von `Digital::run`, `Digital::settle` oder `transient::simulate` wird eine nachträglich geänderte Liste digitaler Ausgabekanäle vor der Auswertung neu aufgelöst.
+
+### Laufzeitvergleich der Messkanäle
+
+`python tools/benchmark_probes.py VORHER_EXE NACHHER_EXE` vergleicht zwei Release-Versionen an einer Widerstandskette mit 48 Widerständen und 146 Messkanälen. Das Skript wechselt die Reihenfolge der beiden Programme ab. Es prüft die analogen CSV-Dateien byteweise und vergleicht die Statistik ohne das Feld `runtime_s`. Nach einem Aufwärmlauf je Version gibt es den Median von sieben gemessenen Simulationszeiten aus. Die Werte hängen von Schaltung, Rechner und Auslastung ab.
